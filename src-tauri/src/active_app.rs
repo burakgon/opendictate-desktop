@@ -10,7 +10,13 @@
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::{process::Command, sync::OnceLock, time::Duration};
+    use std::{
+        collections::HashSet,
+        path::PathBuf,
+        process::Command,
+        sync::OnceLock,
+        time::{Duration, SystemTime},
+    };
 
     use parking_lot::Mutex;
     use tokio::sync::Notify;
@@ -165,6 +171,123 @@ mod linux {
         };
         app.filter(|a| !a.is_empty())
     }
+
+    struct DesktopInfo {
+        hidden: bool,
+        terminal_emulator: bool,
+        wm_class: Option<String>,
+    }
+
+    fn desktop_dirs() -> Vec<PathBuf> {
+        let mut dirs = Vec::new();
+        let mut push = |p: PathBuf| {
+            if !dirs.contains(&p) {
+                dirs.push(p);
+            }
+        };
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        if let Some(data_home) = std::env::var_os("XDG_DATA_HOME").filter(|s| !s.is_empty()).map(PathBuf::from) {
+            push(data_home.join("applications"));
+        } else if let Some(h) = &home {
+            push(h.join(".local/share/applications"));
+        }
+        let data_dirs = std::env::var("XDG_DATA_DIRS").ok().filter(|s| !s.is_empty());
+        let data_dirs = data_dirs.as_deref().unwrap_or("/usr/local/share:/usr/share");
+        for d in data_dirs.split(':').filter(|s| !s.is_empty()) {
+            push(PathBuf::from(d).join("applications"));
+        }
+        if let Some(h) = &home {
+            push(h.join(".local/share/flatpak/exports/share/applications"));
+        }
+        push(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
+        push(PathBuf::from("/var/lib/snapd/desktop/applications"));
+        dirs
+    }
+
+    fn parse_desktop_entry(contents: &str) -> DesktopInfo {
+        let mut info = DesktopInfo { hidden: false, terminal_emulator: false, wm_class: None };
+        let mut in_entry = false;
+        for raw in contents.trim_start_matches('\u{feff}').lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if line.starts_with('[') && line.ends_with(']') {
+                in_entry = line == "[Desktop Entry]";
+                continue;
+            }
+            if !in_entry {
+                continue;
+            }
+            let Some((key, val)) = line.split_once('=') else { continue };
+            let key = key.trim();
+            let val = val.trim();
+            match key {
+                "Hidden" => info.hidden = val.eq_ignore_ascii_case("true"),
+                "Categories" => {
+                    info.terminal_emulator = val.split(';').any(|c| c.trim() == "TerminalEmulator");
+                }
+                "StartupWMClass" if !val.is_empty() => {
+                    info.wm_class = Some(val.to_lowercase());
+                }
+                _ => {}
+            }
+        }
+        info
+    }
+
+    pub(super) fn scan_desktop_dirs(dirs: &[PathBuf]) -> HashSet<String> {
+        let mut terminals = HashSet::new();
+        let mut seen = HashSet::new();
+        for dir in dirs {
+            let Ok(entries) = std::fs::read_dir(dir) else { continue };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
+                    continue;
+                }
+                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+                let id = stem.to_lowercase();
+                // Earlier XDG directories override later ones for the same desktop id.
+                if seen.contains(&id) {
+                    continue;
+                }
+                let Ok(contents) = std::fs::read_to_string(&path) else { continue };
+                seen.insert(id.clone());
+                let info = parse_desktop_entry(&contents);
+                if info.hidden || !info.terminal_emulator {
+                    continue;
+                }
+                terminals.insert(id);
+                if let Some(wm_class) = info.wm_class {
+                    terminals.insert(wm_class);
+                }
+            }
+        }
+        terminals
+    }
+
+    struct DesktopCache {
+        stamp: Vec<(PathBuf, Option<SystemTime>)>,
+        terminals: HashSet<String>,
+    }
+
+    pub fn is_desktop_terminal(app: &str) -> bool {
+        static CACHE: OnceLock<Mutex<Option<DesktopCache>>> = OnceLock::new();
+        let dirs = desktop_dirs();
+        let stamp: Vec<(PathBuf, Option<SystemTime>)> = dirs
+            .iter()
+            .map(|d| (d.clone(), std::fs::metadata(d).and_then(|m| m.modified()).ok()))
+            .collect();
+        let mut guard = CACHE.get_or_init(|| Mutex::new(None)).lock();
+        let fresh = guard.as_ref().is_some_and(|c| c.stamp == stamp);
+        if !fresh {
+            let terminals = scan_desktop_dirs(&dirs);
+            log::debug!("discovered {} terminal desktop ids", terminals.len());
+            *guard = Some(DesktopCache { stamp, terminals });
+        }
+        guard.as_ref().is_some_and(|c| c.terminals.contains(app))
+    }
 }
 
 /// The focused application: its id/class (lower-cased) on Linux, its name on macOS.
@@ -188,15 +311,32 @@ const TERMINALS: &[&str] = &[
     "urxvt", "rxvt", "alacritty", "kitty", "foot", "footclient", "wezterm", "wezterm-gui", "ghostty", "tilix",
     "terminator", "xfce4-terminal", "lxterminal", "mate-terminal", "qterminal", "st", "st-256color", "guake", "tilda",
     "warp", "dev.warp.warp", "tabby", "hyper", "cool-retro-term", "blackbox", "contour", "rio", "termite", "sakura",
-    "terminology", "deepin-terminal", "cosmic-term", "waveterm", "wave", "kermit", "zutty", "terminal",
+    "terminology", "deepin-terminal", "cosmic-term", "waveterm", "wave", "kermit", "zutty", "terminal", "rex-rune",
 ];
 
-/// True for terminal emulators, given an app id like `org.kde.konsole` or `com.mitchellh.ghostty`.
+/// True for terminal emulators, given an app id like `org.kde.konsole`, `com.mitchellh.ghostty`
+/// or `dev.shuv.rex-rune`.
+///
+/// Checks the built-in list first and, on Linux, falls back to installed `.desktop` entries
+/// declaring the `TerminalEmulator` category (by desktop id or `StartupWMClass`).
 pub fn is_terminal(app: &str) -> bool {
-    let app = app.to_lowercase();
-    let app = app.trim_end_matches(".desktop");
+    let lower = app.trim().to_lowercase();
+    let app = lower.rsplit('/').next().unwrap_or(&lower).trim_end_matches(".desktop");
+    if app.is_empty() {
+        return false;
+    }
     let last = app.rsplit('.').next().unwrap_or(app);
-    TERMINALS.contains(&app) || TERMINALS.contains(&last) || last.ends_with("terminal") || last.ends_with("-term")
+    if TERMINALS.contains(&app) || TERMINALS.contains(&last) || last.ends_with("terminal") || last.ends_with("-term") {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::is_desktop_terminal(app)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -205,11 +345,71 @@ mod tests {
 
     #[test]
     fn detects_terminals() {
-        for t in ["org.kde.konsole", "com.mitchellh.ghostty", "kitty", "Alacritty", "org.gnome.Ptyxis", "org.wezfurlong.wezterm", "io.elementary.terminal", "xfce4-terminal"] {
+        for t in [
+            "org.kde.konsole",
+            "com.mitchellh.ghostty",
+            "kitty",
+            "Alacritty",
+            "org.gnome.Ptyxis",
+            "org.wezfurlong.wezterm",
+            "io.elementary.terminal",
+            "xfce4-terminal",
+            "dev.shuv.rex-rune",
+            "rex-rune",
+        ] {
             assert!(is_terminal(t), "{t}");
         }
         for t in ["firefox", "org.kde.kate", "code", "brave-browser", "org.telegram.desktop", "vivaldi-stable", "obsidian"] {
             assert!(!is_terminal(t), "{t}");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn discovers_terminals_from_desktop_entries() {
+        let root = std::env::temp_dir().join(format!("opendictate-desktop-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let user = root.join("user");
+        let sys = root.join("sys");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(&sys).unwrap();
+
+        std::fs::write(
+            sys.join("com.example.AcmeShell.desktop"),
+            "[Desktop Entry]\nType=Application\nCategories=System;TerminalEmulator;\nStartupWMClass=AcmeShell\n",
+        )
+        .unwrap();
+        // TUI apps set Terminal=true (run inside a terminal) without the TerminalEmulator category.
+        std::fs::write(
+            sys.join("htop.desktop"),
+            "[Desktop Entry]\nType=Application\nTerminal=true\nCategories=System;Monitor;\n",
+        )
+        .unwrap();
+        // Categories inside a Desktop Action section must not mark the app as a terminal.
+        std::fs::write(
+            sys.join("editor.desktop"),
+            "[Desktop Entry]\nType=Application\nCategories=Development;IDE;\n\n[Desktop Action Term]\nCategories=TerminalEmulator;\n",
+        )
+        .unwrap();
+        // A user entry overrides a system entry with the same desktop id (e.g. Hidden=true).
+        std::fs::write(
+            sys.join("hidden-term.desktop"),
+            "[Desktop Entry]\nType=Application\nCategories=TerminalEmulator;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            user.join("hidden-term.desktop"),
+            "[Desktop Entry]\nType=Application\nHidden=true\nCategories=TerminalEmulator;\n",
+        )
+        .unwrap();
+
+        let found = super::linux::scan_desktop_dirs(&[user, sys]);
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(found.contains("com.example.acmeshell"));
+        assert!(found.contains("acmeshell"));
+        assert!(!found.contains("htop"));
+        assert!(!found.contains("editor"));
+        assert!(!found.contains("hidden-term"));
     }
 }
