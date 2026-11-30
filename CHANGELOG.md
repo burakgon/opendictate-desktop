@@ -2,6 +2,11 @@
 
 All notable changes to OpenDictate are documented here.
 
+## [0.2.5] - 2026-12-01
+
+### Fixed
+- Linux terminal detection now also reads installed `.desktop` entries with the `TerminalEmulator` category (matching both desktop ID and `StartupWMClass`) and recognizes Rex Rune (`dev.shuv.rex-rune`). Terminals not on the built-in list now receive `Ctrl+Shift+V` and `Ctrl+Shift+C` instead of `Ctrl+V` and `Ctrl+C`, so CLI tools such as `agy` no longer receive a raw `Ctrl+V`.
+
 ## [0.2.4] - 2026-11-10
 
 ### Changed
