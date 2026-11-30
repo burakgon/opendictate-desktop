@@ -1,6 +1,6 @@
 {
   "name": "opendictate",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
