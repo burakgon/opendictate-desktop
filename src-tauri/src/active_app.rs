@@ -326,16 +326,14 @@ pub fn is_terminal(app: &str) -> bool {
         return false;
     }
     let last = app.rsplit('.').next().unwrap_or(app);
-    if TERMINALS.contains(&app) || TERMINALS.contains(&last) || last.ends_with("terminal") || last.ends_with("-term") {
-        return true;
-    }
+    let known = TERMINALS.contains(&app) || TERMINALS.contains(&last) || last.ends_with("terminal") || last.ends_with("-term");
     #[cfg(target_os = "linux")]
     {
-        linux::is_desktop_terminal(app)
+        known || linux::is_desktop_terminal(app)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        false
+        known
     }
 }
 
