@@ -7,7 +7,10 @@ use base64::Engine;
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::settings::{ProviderConfig, Providers};
+use crate::{
+    meetings::stt,
+    settings::{ProviderConfig, Providers},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -118,6 +121,48 @@ pub fn info(id: &str) -> Option<&'static ProviderInfo> {
     PROVIDERS.iter().find(|p| p.id == id)
 }
 
+/// Nobody answered: the computer is offline, the address is wrong, or it took too long. Trying
+/// again later may help.
+#[derive(Debug)]
+pub struct Unreachable(String);
+
+impl Unreachable {
+    pub fn new(who: &str, hint: &str, e: &reqwest::Error) -> Self {
+        log::info!("no answer from {who}: {e:?}");
+        Self(if e.is_timeout() && !e.is_connect() { format!("{who} took too long to answer.") } else { format!("Couldn't reach {who}. {hint}") })
+    }
+}
+
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unreachable {}
+
+/// The provider said no.
+#[derive(Debug)]
+pub struct Refused {
+    pub status: u16,
+    text: String,
+}
+
+impl Refused {
+    /// A key, the account or the choice of model is wrong: trying again won't help.
+    pub fn needs_settings(&self) -> bool {
+        matches!(self.status, 401..=404)
+    }
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for Refused {}
+
 /// A resolved endpoint: base URL + key + behaviour.
 pub struct Endpoint {
     pub info: &'static ProviderInfo,
@@ -132,13 +177,21 @@ impl Endpoint {
         let base_url = if cfg.base_url.trim().is_empty() { info.base_url.to_string() } else { normalize_base_url(&cfg.base_url) };
         let api_key = cfg.api_key.trim().to_string();
         if info.needs_key && api_key.is_empty() {
-            bail!("No API key set for {}. Add one under Models.", info.name);
+            return Err(Refused { status: 401, text: format!("No API key set for {}. Add one under Models.", info.name) }.into());
         }
         Ok(Self { info, base_url: base_url.trim_end_matches('/').to_string(), api_key })
     }
 
     pub fn url(&self, path: &str) -> String {
         format!("{}/{}", self.base_url, path.trim_start_matches('/'))
+    }
+
+    pub fn unreachable(&self, e: &reqwest::Error) -> anyhow::Error {
+        match self.info.id {
+            "custom" => Unreachable::new(&self.base_url, "Is the server running?", e),
+            _ => Unreachable::new(self.info.name, "Check your internet connection.", e),
+        }
+        .into()
     }
 
     pub fn auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -206,14 +259,15 @@ pub async fn error_from(resp: reqwest::Response, what: &str) -> anyhow::Error {
         429 => " - rate limited, try again in a moment",
         _ => "",
     };
-    anyhow!("{what} failed ({status}){hint}: {detail}")
+    Refused { status: status.as_u16(), text: format!("{what} failed ({status}){hint}: {detail}") }.into()
 }
 
 pub struct SttRequest<'a> {
     pub model: &'a str,
     pub wav: Vec<u8>,
     pub language: Option<&'a str>,
-    pub prompt: Option<&'a str>,
+    /// Names and terms to listen for.
+    pub terms: &'a [String],
 }
 
 /// Statuses worth retrying: rate limits and transient upstream failures.
@@ -260,6 +314,9 @@ pub async fn transcribe(http: &reqwest::Client, ep: &Endpoint, req: SttRequest<'
                 if let Some(lang) = req.language {
                     body["language"] = json!(lang);
                 }
+                if !req.terms.is_empty() && stt::known(ep, req.model).is_some_and(|a| a.terms) {
+                    body["keyterms"] = json!(req.terms);
+                }
                 ep.auth(ep.http_post(http, "audio/transcriptions")).json(&body).timeout(timeout)
             }
             SttStyle::Multipart => {
@@ -272,8 +329,8 @@ pub async fn transcribe(http: &reqwest::Client, ep: &Endpoint, req: SttRequest<'
                 if let Some(lang) = req.language {
                     form = form.text("language", lang.to_string());
                 }
-                if let Some(prompt) = req.prompt {
-                    form = form.text("prompt", prompt.to_string());
+                if !req.terms.is_empty() {
+                    form = form.text("prompt", req.terms.join(", "));
                 }
                 ep.auth(ep.http_post(http, "audio/transcriptions")).multipart(form).timeout(timeout)
             }
@@ -281,7 +338,7 @@ pub async fn transcribe(http: &reqwest::Client, ep: &Endpoint, req: SttRequest<'
     };
     let mut attempt = 1;
     let resp = loop {
-        let resp = build()?.send().await?;
+        let resp = build()?.send().await.map_err(|e| ep.unreachable(&e))?;
         if retryable(resp.status()) && attempt < ATTEMPTS {
             let wait = backoff(resp, attempt).await;
             log::warn!("transcription attempt {attempt} was rate limited or failed upstream; retrying in {wait:?}");
@@ -409,7 +466,8 @@ pub async fn chat(http: &reqwest::Client, ep: &Endpoint, model: &str, messages: 
             .json(&body)
             .timeout(options.timeout)
             .send()
-            .await?;
+            .await
+            .map_err(|e| ep.unreachable(&e))?;
         if retryable(resp.status()) && attempt < ATTEMPTS {
             let wait = backoff(resp, attempt).await;
             log::warn!("language model attempt {attempt} was rate limited or failed upstream; retrying in {wait:?}");
@@ -450,7 +508,7 @@ pub async fn chat(http: &reqwest::Client, ep: &Endpoint, model: &str, messages: 
         if idx != start {
             reasoning_cache().lock().insert(cache_key, idx);
         }
-        let v: Value = resp.json().await?;
+        let v: Value = resp.json().await.map_err(|e| ep.unreachable(&e))?;
         let content = v.pointer("/choices/0/message/content");
         let text = match content {
             Some(Value::String(s)) => s.clone(),
@@ -531,7 +589,7 @@ pub async fn list_models(http: &reqwest::Client, ep: &Endpoint, kind: &str) -> R
         ("openrouter", "stt") => "models?output_modalities=transcription",
         _ => "models",
     };
-    let resp = ep.auth(http.get(ep.url(path))).timeout(Duration::from_secs(20)).send().await?;
+    let resp = ep.auth(http.get(ep.url(path))).timeout(Duration::from_secs(20)).send().await.map_err(|e| ep.unreachable(&e))?;
     if !resp.status().is_success() {
         return Err(error_from(resp, "Listing models").await);
     }
@@ -587,7 +645,7 @@ pub async fn list_models(http: &reqwest::Client, ep: &Endpoint, kind: &str) -> R
 pub async fn test_provider(http: &reqwest::Client, ep: &Endpoint) -> Result<usize> {
     if ep.info.id == "openrouter" {
         // /models is public on OpenRouter; /key actually validates the key.
-        let resp = ep.auth(http.get(ep.url("key"))).timeout(Duration::from_secs(15)).send().await?;
+        let resp = ep.auth(http.get(ep.url("key"))).timeout(Duration::from_secs(15)).send().await.map_err(|e| ep.unreachable(&e))?;
         if !resp.status().is_success() {
             return Err(error_from(resp, "Key check").await);
         }

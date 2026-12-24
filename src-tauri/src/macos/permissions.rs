@@ -55,13 +55,15 @@ pub fn request_microphone() {
     }
 }
 
-/// Opens System Settings at the given privacy pane: `accessibility`, `microphone` or
-/// `input_monitoring`.
+/// Opens System Settings at the given privacy pane: `accessibility`, `microphone`,
+/// `input_monitoring` or `system_audio`.
 pub fn open_privacy_pane(pane: &str) -> anyhow::Result<()> {
     let anchor = match pane {
         "accessibility" => "Privacy_Accessibility",
         "microphone" => "Privacy_Microphone",
         "input_monitoring" => "Privacy_ListenEvent",
+        // "Screen & System Audio Recording"
+        "system_audio" => "Privacy_ScreenCapture",
         other => anyhow::bail!("unknown privacy pane '{other}'"),
     };
     super::system::open_url(&format!("x-apple.systempreferences:com.apple.preference.security?{anchor}"))

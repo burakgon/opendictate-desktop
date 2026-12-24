@@ -3,7 +3,10 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>OpenDictate listens while you hold or toggle your dictation shortcut, and turns your speech into text.</string>
+  <string>OpenDictate listens while you dictate or record a meeting, and turns what is said into text.</string>
+  <!-- Asked for the first time a call is recorded (macOS 14.4 and later). -->
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>When you record a call, OpenDictate also listens to what your Mac plays, so that everyone in the call is written down.</string>
   <!-- A menu bar app: the Dock icon appears only while the OpenDictate window is open. -->
   <key>LSUIElement</key>
   <true/>

@@ -161,6 +161,7 @@ fn path(x: &dyn Fn(usize, usize) -> Complex32, y: &dyn Fn(usize) -> Complex32, f
 }
 
 /// Solves R h = p for a Hermitian R, of which only the upper half is filled in.
+#[allow(clippy::needless_range_loop)] // two rows of the same matrix at a time
 fn solve(mut r: [[Complex32; TAPS]; TAPS], mut p: [Complex32; TAPS]) -> Option<[Complex32; TAPS]> {
     // R = U^H U
     for i in 0..TAPS {

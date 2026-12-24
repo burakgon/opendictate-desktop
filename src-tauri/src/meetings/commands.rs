@@ -1,0 +1,412 @@
+//! Meetings and the rest of the app: what the window can ask for, and what is said when nobody is
+//! looking at it.
+
+use std::{path::Path, sync::Arc};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+
+use super::{
+    import,
+    store::{Hit, Kind, Trouble},
+    summary::{Summary, Template},
+    trouble, Brief, Meetings, News, Now, View, Why,
+};
+use crate::{
+    engine::{Engine, Notice},
+    tray,
+};
+
+type Shared<'a> = State<'a, Arc<Meetings>>;
+type R<T> = Result<T, Trouble>;
+
+fn say(e: impl Into<anyhow::Error>) -> Trouble {
+    trouble(&e.into())
+}
+
+fn problem(text: &str, fix: Option<&str>) -> Trouble {
+    Trouble { text: text.into(), fix: fix.map(Into::into) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Telling the user
+// ---------------------------------------------------------------------------------------------
+
+/// The window is open and in front: it shows everything itself.
+fn watched(app: &AppHandle) -> bool {
+    app.get_webview_window(tray::MAIN_WINDOW).is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false))
+}
+
+pub fn on_news(app: &AppHandle, news: &News) {
+    let (Some(meetings), Some(engine)) = (app.try_state::<Arc<Meetings>>(), app.try_state::<Arc<Engine>>()) else { return };
+    if !matches!(news, News::Changed(_)) {
+        let now = meetings.now();
+        let _ = app.emit("od://recording", &now);
+        tray::set_meeting(app, now.as_ref());
+    }
+    let id = match news {
+        News::Tick | News::Switched => return,
+        News::Changed(id) | News::Started(id) | News::Stopped(id, _) | News::Written(id) | News::Stuck(id) => id,
+    };
+    let _ = app.emit("od://meeting", id);
+    let quiet = watched(app);
+    let meeting = meetings.store.get(id).ok();
+    let minutes = engine.settings.read().meetings.quiet_minutes;
+    let notice = match news {
+        News::Started(_) => Notice { text: "Recording the meeting".into(), recording: true, ..Default::default() },
+        News::Stopped(_, Why::Asked) => Notice { text: "Meeting recorded".into(), detail: Some("The summary follows in a moment.".into()), ..Default::default() },
+        News::Stopped(_, Why::Quiet) => {
+            Notice { text: "Meeting recorded".into(), detail: Some(format!("Nobody has spoken for {minutes} minutes.")), ..Default::default() }
+        }
+        News::Stopped(_, Why::TooLong) => Notice { text: "Meeting recorded".into(), detail: Some("It ran for eight hours.".into()), ..Default::default() },
+        News::Stopped(_, Why::Broken) => Notice { text: "The recording had to end".into(), detail: Some("Is the disk full?".into()), error: true, ..Default::default() },
+        News::Written(_) => Notice { text: "The summary is ready".into(), detail: meeting.map(|m| m.title).filter(|t| !t.is_empty()), ..Default::default() },
+        News::Stuck(_) => {
+            let Some(t) = meeting.and_then(|m| m.trouble) else { return };
+            Notice { text: "The meeting needs you".into(), detail: Some(t.text), error: true, ..Default::default() }
+        }
+        _ => return,
+    };
+    if !quiet {
+        engine.notify(notice);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Starting and stopping, from wherever
+// ---------------------------------------------------------------------------------------------
+
+/// macOS asks the user once for each of these, and wants to be waited for.
+#[cfg(target_os = "macos")]
+async fn ask_permission(kind: Kind) -> R<()> {
+    use crate::macos::{permissions, system_audio};
+    use std::time::Duration;
+
+    const MIC: &str = "OpenDictate may not use the microphone. Allow it in System Settings → Privacy & Security → Microphone.";
+    const SYSTEM: &str = "OpenDictate may not record what this Mac plays. Allow it in System Settings → Privacy & Security → Screen & System Audio Recording.";
+    if crate::audio::test_audio().is_none() {
+        if permissions::microphone_status() == "undetermined" {
+            permissions::request_microphone();
+            for _ in 0..600 {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                if permissions::microphone_status() != "undetermined" {
+                    break;
+                }
+            }
+        }
+        if permissions::microphone_status() != "granted" {
+            return Err(problem(MIC, Some("microphone")));
+        }
+    }
+    if kind == Kind::Computer && !super::capture::replaying(super::capture::Track::System) {
+        match system_audio::permission() {
+            "unsupported" => return Err(problem("Recording what this Mac plays needs macOS 14.4 or later. Meetings in the room can be recorded.", None)),
+            "undetermined" => {
+                let (answered, answer) = tokio::sync::oneshot::channel();
+                let answered = parking_lot::Mutex::new(Some(answered));
+                system_audio::request_permission(move |granted| {
+                    if let Some(a) = answered.lock().take() {
+                        let _ = a.send(granted);
+                    }
+                });
+                if !answer.await.unwrap_or(false) {
+                    return Err(problem(SYSTEM, Some("system_audio")));
+                }
+            }
+            "denied" => return Err(problem(SYSTEM, Some("system_audio"))),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+pub async fn start(app: &AppHandle, kind: Kind, company: bool) -> R<String> {
+    #[cfg(target_os = "macos")]
+    ask_permission(kind).await?;
+    let meetings = app.state::<Arc<Meetings>>().inner().clone();
+    meetings.start(kind, company).await.map_err(say)
+}
+
+/// For the shortcut, the menu and the command line: there is no window to show an error in.
+pub fn toggle(app: &AppHandle, kind: Option<Kind>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let meetings = app.state::<Arc<Meetings>>().inner().clone();
+        if meetings.recording() {
+            meetings.stop().await;
+            return;
+        }
+        // Whatever it was the last time.
+        let last = meetings.store.all().into_iter().find(|m| m.kind != Kind::File);
+        let company = last.as_ref().is_some_and(|m| m.company);
+        let kind = kind.or(last.map(|m| m.kind)).unwrap_or_default();
+        if let Err(t) = start(&app, kind, company && kind == Kind::Computer).await {
+            log::error!("the meeting is not being recorded: {}", t.text);
+            app.state::<Arc<Engine>>().notify(Notice { text: "The meeting isn't being recorded".into(), detail: Some(t.text), error: true, ..Default::default() });
+        }
+    });
+}
+
+/// `opendictate meeting …`
+pub fn from_args<'a>(app: &AppHandle, mut args: impl Iterator<Item = &'a str>) -> bool {
+    let meetings = app.state::<Arc<Meetings>>().inner().clone();
+    let action = args.next().unwrap_or("toggle");
+    let kind = |word: Option<&str>| match word {
+        Some("room") => Some(Kind::Room),
+        Some("computer" | "call") => Some(Kind::Computer),
+        _ => None,
+    };
+    match action {
+        "toggle" => toggle(app, kind(args.next())),
+        "computer" | "call" | "room" if !meetings.recording() => toggle(app, kind(Some(action))),
+        "start" if !meetings.recording() => toggle(app, kind(args.next())),
+        "stop" if meetings.recording() => toggle(app, None),
+        "pause" => meetings.pause(true),
+        "resume" => meetings.pause(false),
+        "mute" => meetings.mute(true),
+        "unmute" => meetings.mute(false),
+        "start" | "stop" | "computer" | "call" | "room" => {}
+        _ => return false,
+    }
+    true
+}
+
+/// Quits, unless a meeting is being recorded and the user would rather go on with it.
+pub fn quit(app: &AppHandle) {
+    let recording = app.try_state::<Arc<Meetings>>().is_some_and(|m| m.recording());
+    if !recording {
+        return app.exit(0);
+    }
+    let handle = app.clone();
+    app.dialog()
+        .message("What has been recorded so far is kept, and its summary is written when OpenDictate runs again.")
+        .title("A meeting is being recorded")
+        .buttons(MessageDialogButtons::OkCancelCustom("Quit".into(), "Go On Recording".into()))
+        .show(move |quit| {
+            if quit {
+                handle.exit(0);
+            }
+        });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Commands
+// ---------------------------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn meetings_list(meetings: Shared) -> Vec<Brief> {
+    meetings.list()
+}
+
+#[tauri::command]
+pub async fn meetings_search(meetings: Shared<'_>, query: String) -> R<Vec<Hit>> {
+    let m = meetings.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || m.store.search(&query)).await.map_err(say)
+}
+
+#[tauri::command]
+pub fn meeting_names(meetings: Shared) -> Vec<String> {
+    meetings.store.names()
+}
+
+#[tauri::command]
+pub fn meeting_templates(meetings: Shared) -> Vec<Template> {
+    meetings.templates()
+}
+
+#[tauri::command]
+pub fn meeting_now(meetings: Shared) -> Option<Now> {
+    meetings.now()
+}
+
+#[tauri::command]
+pub async fn meeting_start(app: AppHandle, kind: Kind, company: bool) -> R<String> {
+    start(&app, kind, company).await
+}
+
+#[tauri::command]
+pub async fn meeting_stop(meetings: Shared<'_>) -> R<Option<String>> {
+    Ok(meetings.stop().await)
+}
+
+#[tauri::command]
+pub fn meeting_pause(meetings: Shared, paused: bool) {
+    meetings.pause(paused);
+}
+
+#[tauri::command]
+pub fn meeting_mute(meetings: Shared, muted: bool) {
+    meetings.mute(muted);
+}
+
+#[tauri::command]
+pub async fn meeting_discard(meetings: Shared<'_>) -> R<()> {
+    meetings.discard().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn meeting_get(meetings: Shared, id: String) -> R<View> {
+    meetings.view(&id).map_err(say)
+}
+
+#[tauri::command]
+pub async fn meeting_delete(meetings: Shared<'_>, id: String) -> R<()> {
+    meetings.delete(&id).await.map_err(say)
+}
+
+#[tauri::command]
+pub fn meeting_rename(meetings: Shared, id: String, title: String) -> R<()> {
+    meetings.rename(&id, &title).map_err(say)
+}
+
+#[tauri::command]
+pub fn meeting_notes(meetings: Shared, id: String, notes: String) -> R<()> {
+    meetings.set_notes(&id, notes).map_err(say)
+}
+
+#[tauri::command]
+pub fn meeting_action(meetings: Shared, id: String, index: usize, done: bool) -> R<()> {
+    meetings.set_done(&id, index, done).map_err(say)
+}
+
+#[tauri::command]
+pub fn meeting_record(meetings: Shared, id: String, summary: Summary) -> R<()> {
+    meetings.set_summary(&id, summary).map_err(say)
+}
+
+#[tauri::command]
+pub fn meeting_name_speaker(meetings: Shared, id: String, speaker: u32, name: String) -> R<()> {
+    meetings.name_speaker(&id, speaker, &name).map_err(say)
+}
+
+#[tauri::command]
+pub fn meeting_me(meetings: Shared, id: String, speaker: u32) -> R<()> {
+    meetings.this_is_me(&id, speaker).map_err(say)
+}
+
+/// Lines `from..to` were said by `speaker`, or by someone new.
+#[tauri::command]
+pub fn meeting_reassign(meetings: Shared, id: String, from: usize, to: usize, speaker: Option<u32>) -> R<()> {
+    meetings.reassign(&id, from..to, speaker).map_err(say)
+}
+
+#[tauri::command]
+pub fn meeting_replace(meetings: Shared, id: String, from: String, to: String) -> R<usize> {
+    meetings.replace(&id, &from, &to).map_err(say)
+}
+
+#[tauri::command]
+pub fn meeting_summarize(meetings: Shared, id: String, template: Option<String>, wishes: Option<String>) -> R<()> {
+    meetings.summarize(&id, template, wishes).map_err(say)
+}
+
+#[tauri::command]
+pub fn meeting_retry(meetings: Shared, id: String) -> R<()> {
+    meetings.retry(&id).map_err(say)
+}
+
+#[tauri::command]
+pub async fn meeting_ask(meetings: Shared<'_>, id: String, question: String) -> R<String> {
+    meetings.ask(&id, &question).await.map_err(say)
+}
+
+#[tauri::command]
+pub fn meeting_forget_answer(meetings: Shared, id: String, index: usize) -> R<()> {
+    meetings.forget_answer(&id, index).map_err(say)
+}
+
+/// `record`, `transcript`, or both and the notes as `everything`.
+#[tauri::command]
+pub fn meeting_copy(engine: State<'_, Arc<Engine>>, meetings: Shared, id: String, what: String) -> R<()> {
+    let done = match what.as_str() {
+        "transcript" => meetings.spoken(&id).and_then(|t| engine.output.set_clipboard(&t)),
+        what => meetings.documents(&id, what == "everything").and_then(|(markdown, html)| engine.output.set_clipboard_rich(&markdown, &html)),
+    };
+    done.map_err(say)
+}
+
+/// Asks where to save a meeting as a Markdown file. Returns the path, or nothing if the user
+/// thought better of it.
+#[tauri::command]
+pub async fn meeting_save(app: AppHandle, meetings: Shared<'_>, id: String) -> R<Option<String>> {
+    let (name, (markdown, _)) = (meetings.file_name(&id).map_err(say)?, meetings.documents(&id, true).map_err(say)?);
+    let (chosen, choice) = tokio::sync::oneshot::channel();
+    app.dialog().file().set_file_name(name).add_filter("Markdown", &["md"]).save_file(move |p| drop(chosen.send(p)));
+    let Some(path) = choice.await.ok().flatten() else { return Ok(None) };
+    let path = path.into_path().map_err(say)?;
+    std::fs::write(&path, markdown).map_err(say)?;
+    Ok(Some(path.display().to_string()))
+}
+
+#[tauri::command]
+pub fn meeting_delete_sound(meetings: Shared, id: String) -> R<()> {
+    meetings.delete_sound(&id).map_err(say)
+}
+
+/// Where the sound is, for players that can read a file.
+#[tauri::command]
+pub fn meeting_sound_path(meetings: Shared, id: String) -> R<Option<String>> {
+    meetings.store.get(&id).map_err(say)?;
+    Ok(meetings.store.sound(&id).map(|p| p.display().to_string()))
+}
+
+/// The sound itself, for the others.
+#[tauri::command]
+pub async fn meeting_sound(meetings: Shared<'_>, id: String) -> R<tauri::ipc::Response> {
+    meetings.store.get(&id).map_err(say)?;
+    let path = meetings.store.sound(&id).ok_or_else(|| problem("The sound of this meeting was deleted.", None))?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || std::fs::read(path)).await.map_err(say)?.map_err(say)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Reads a recording from a file, or asks for one. Returns the new meeting's id.
+#[tauri::command]
+pub async fn meeting_import(app: AppHandle, meetings: Shared<'_>, path: Option<String>) -> R<Option<String>> {
+    let path = match path {
+        Some(p) => std::path::PathBuf::from(p),
+        None => {
+            let (chosen, choice) = tokio::sync::oneshot::channel();
+            app.dialog().file().add_filter("Recordings", import::EXTENSIONS).pick_file(move |p| drop(chosen.send(p)));
+            let Some(path) = choice.await.ok().flatten() else { return Ok(None) };
+            path.into_path().map_err(say)?
+        }
+    };
+    let m = meetings.inner().clone();
+    let read = move || {
+        let (title, made) = import::about(&path);
+        m.import(&title, made, |out| import::read(&path, out))
+    };
+    tauri::async_runtime::spawn_blocking(read).await.map_err(say)?.map(Some).map_err(say)
+}
+
+#[tauri::command]
+pub async fn pick_folder(app: AppHandle, start: String) -> R<Option<String>> {
+    let (chosen, choice) = tokio::sync::oneshot::channel();
+    let mut dialog = app.dialog().file();
+    if Path::new(&start).is_dir() {
+        dialog = dialog.set_directory(start);
+    }
+    dialog.pick_folder(move |p| drop(chosen.send(p)));
+    let Some(path) = choice.await.ok().flatten() else { return Ok(None) };
+    Ok(Some(path.into_path().map_err(say)?.display().to_string()))
+}
+
+/// What recording a call needs on this computer, for the settings.
+#[derive(Serialize)]
+pub struct Hearing {
+    /// `granted`, `denied`, `undetermined` or `unsupported`.
+    system: &'static str,
+}
+
+#[tauri::command]
+pub fn meeting_hearing() -> Hearing {
+    #[cfg(target_os = "macos")]
+    let system = crate::macos::system_audio::permission();
+    #[cfg(target_os = "linux")]
+    let system = if super::capture::can_monitor() { "granted" } else { "unsupported" };
+    #[cfg(target_os = "windows")]
+    let system = "granted";
+    Hearing { system }
+}

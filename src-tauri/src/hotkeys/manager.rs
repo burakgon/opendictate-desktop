@@ -38,7 +38,7 @@ impl HotkeyManager {
     /// Applies the hotkey settings. Returns which bindings are modifier-only.
     pub fn apply(&self, app: &AppHandle, settings: &Settings, tx: EventTx) -> HashMap<Slot, bool> {
         let hk = &settings.hotkeys;
-        let binds = bindings(&hk.dictate, &hk.command, settings.command.enabled);
+        let binds = bindings(hk, settings.command.enabled);
         let modifier_only = binds.iter().map(|b| (b.slot, b.modifier_only())).collect();
         let _ = app;
         #[cfg(target_os = "linux")]
