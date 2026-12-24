@@ -29,7 +29,7 @@ jobs:
           # This version's section of the changelog (without its heading).
           awk -v v="$version" 'index($0, "## [" v "]") == 1 { f = 1; next } /^## \[/ && f { exit } f' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "See the [changelog](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)." > notes.md
-          printf '\nInstallation notes: see the [README](https://github.com/%s#install). OpenDictate %s and later update themselves.\n' "${{ github.repository }}" "$version" >> notes.md
+          printf '\nInstallation notes: see the [README](https://github.com/%s#installing). OpenDictate %s and later update themselves.\n' "${{ github.repository }}" "$version" >> notes.md
           id=$(gh api "repos/${{ github.repository }}/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -1)
           if [ -z "$id" ]; then
             id=$(gh api "repos/${{ github.repository }}/releases" -f tag_name="$TAG" -f name="OpenDictate $TAG" -F draft=true -F body=@notes.md --jq .id)
