@@ -1,132 +1,137 @@
-import { AudioLines, History as HistoryIcon, Home as HomeIcon, KeyRound, Settings2, Wand2 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
-import { TitleBar } from "./components/TitleBar";
-import { StatusDot, ToastProvider, cx } from "./components/ui";
-import { api, useEvent, type Status } from "./lib/api";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useEffect, useRef } from "react";
+import { Welcome } from "./components/ChatGpt";
+import { Back } from "./components/icons";
+import { Recorder, RecordingProvider, useRecording } from "./components/Recorder";
+import { FIND } from "./components/Sheet";
+import { IconButton, Messages, cx } from "./components/ui";
+import { WindowButtons } from "./components/WindowButtons";
+import { useEvent } from "./lib/api";
+import { useNow } from "./lib/live";
+import { NavProvider, routeOf, useNav, type Route } from "./lib/nav";
 import { isMac } from "./lib/platform";
 import { StoreProvider, useStore } from "./lib/store";
-import { Commands } from "./pages/Commands";
-import { Dictation } from "./pages/Dictation";
-import { History } from "./pages/History";
-import { Home } from "./pages/Home";
+import { Dictations } from "./pages/Dictations";
+import { MeetingPage } from "./pages/Meeting";
+import { Meetings } from "./pages/Meetings";
 import { Onboarding } from "./pages/Onboarding";
-import { Providers } from "./pages/Providers";
 import { SettingsPage } from "./pages/Settings";
 
-type Page = "home" | "dictation" | "commands" | "providers" | "history" | "settings";
-
-const NAV: { id: Page; label: string; icon: ReactNode }[] = [
-  { id: "home", label: "Home", icon: <HomeIcon className="size-[18px]" /> },
-  { id: "dictation", label: "Dictation", icon: <AudioLines className="size-[18px]" /> },
-  { id: "commands", label: "Commands", icon: <Wand2 className="size-[18px]" /> },
-  { id: "providers", label: "Providers", icon: <KeyRound className="size-[18px]" /> },
-  { id: "history", label: "History", icon: <HistoryIcon className="size-[18px]" /> },
-  { id: "settings", label: "Settings", icon: <Settings2 className="size-[18px]" /> },
+const PAGES: { name: string; to: Route; is: (r: Route) => boolean }[] = [
+  { name: "Meetings", to: { page: "meetings" }, is: (r) => r.page === "meetings" || r.page === "meeting" },
+  { name: "Dictations", to: { page: "dictations" }, is: (r) => r.page === "dictations" },
+  { name: "Settings", to: { page: "settings", tab: "dictation" }, is: (r) => r.page === "settings" },
 ];
 
-function Shell() {
-  const { settings, system, saveError } = useStore();
-  const [page, setPage] = useState<Page>(() => {
-    const h = window.location.hash.slice(1);
-    return NAV.some((n) => n.id === h) ? (h as Page) : "home";
-  });
-  const [status, setStatus] = useState<Status | null>(null);
-  const [onboarding, setOnboarding] = useState(!settings.onboarded);
-
-  useEffect(() => {
-    api.lastStatus().then((s) => s && setStatus(s));
-  }, []);
-  useEvent<Status>("od://status", setStatus);
-  useEvent<string>("od://navigate", (p) => {
-    if (NAV.some((n) => n.id === p)) setPage(p as Page);
-  });
-
-  if (onboarding) return <Onboarding onDone={() => setOnboarding(false)} />;
-
-  const navigate = (p: string) => setPage(p as Page);
-  const live = status?.phase === "recording" || status?.phase === "processing";
-  const healthy = !!system && system.hotkeys.ok && system.injection_ok;
-
+function Bar() {
+  const { route, go, back } = useNav();
   return (
-    <div className="app-frame flex h-full overflow-hidden rounded-[14px] border border-white/10">
-      {/* Sidebar */}
-      <aside className="flex w-[232px] shrink-0 flex-col border-r border-white/[0.06] bg-black/20">
-        {/* Room for the macOS traffic lights. */}
-        {isMac && <div data-tauri-drag-region className="h-9 shrink-0" />}
-        <div data-tauri-drag-region className={cx("flex items-center gap-3 px-5", isMac ? "h-[60px]" : "h-[72px]")}>
-          <img src="/logo.svg" alt="" className="pointer-events-none size-9" />
-          <div className="pointer-events-none">
-            <div className="text-[15.5px] font-semibold tracking-tight text-white">OpenDictate</div>
-            <div className="text-[11.5px] text-white/35">Speak. It types.</div>
-          </div>
-        </div>
-        <nav className="mt-2 flex-1 space-y-0.5 px-3">
-          {NAV.map((n) => (
-            <button
-              key={n.id}
-              onClick={() => setPage(n.id)}
-              className={cx(
-                "group relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[14px] font-medium transition",
-                page === n.id ? "bg-white/[0.08] text-white" : "text-white/50 hover:bg-white/[0.04] hover:text-white/85",
-              )}
-            >
-              {page === n.id && <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-full brand-gradient" />}
-              <span className={cx(page === n.id ? "text-brand-300" : "text-white/40 group-hover:text-white/70")}>{n.icon}</span>
-              {n.label}
-            </button>
-          ))}
+    <header
+      data-tauri-drag-region
+      className="entry relative z-10 h-[52px] shrink-0 items-center"
+      // Double-clicking a drag region already zooms the window on macOS.
+      onDoubleClick={isMac ? undefined : (e) => e.target === e.currentTarget && getCurrentWindow().toggleMaximize()}
+    >
+      <div data-tauri-drag-region className="flex justify-end pr-3">
+        {route.page === "meeting" && (
+          <IconButton label="Back" onClick={back}>
+            <Back />
+          </IconButton>
+        )}
+      </div>
+      <div data-tauri-drag-region className={cx("flex items-center pl-[18px]", isMac ? "pr-4" : "pr-2")}>
+        <nav className="flex gap-1">
+          {PAGES.map((p) => {
+            const here = p.is(route);
+            return (
+              <button
+                key={p.name}
+                type="button"
+                aria-current={here ? "page" : undefined}
+                className={cx("rounded-md px-2.5 py-1", here ? "font-medium text-ink" : "text-ink-2 hover:text-ink")}
+                onClick={() => go(p.to)}
+              >
+                {p.name}
+              </button>
+            );
+          })}
         </nav>
-        <div className="m-3 rounded-xl border border-white/[0.06] bg-white/[0.03] px-3.5 py-3">
-          <div className="flex items-center gap-2 text-[12.5px] font-medium text-white/75">
-            {live ? (
-              <>
-                <span className="relative flex size-2.5">
-                  <span className="absolute inset-0 animate-ping rounded-full bg-rose-400/70" />
-                  <span className="relative size-2.5 rounded-full bg-rose-400" />
-                </span>
-                {status?.phase === "recording" ? "Listening…" : "Working…"}
-              </>
-            ) : (
-              <>
-                <StatusDot ok={healthy} warn={!!system && !healthy} />
-                {healthy ? "Ready" : "Needs attention"}
-              </>
-            )}
-          </div>
-          <div className="mt-1 truncate text-[11.5px] text-white/35">
-            {saveError ? (
-              <span className="text-rose-300">{saveError}</span>
-            ) : (
-              `v${system?.version ?? ""} · ${system?.hotkeys.backend === "native" && isMac ? "macOS" : (system?.hotkeys.backend ?? "")} shortcuts`
-            )}
-          </div>
-        </div>
-      </aside>
+        <div data-tauri-drag-region className="h-8 flex-1" />
+        <Recorder />
+        {!isMac && <WindowButtons />}
+      </div>
+    </header>
+  );
+}
 
-      {/* Content */}
-      <main className="flex min-w-0 flex-1 flex-col">
-        <TitleBar os={system?.environment.os} />
-        <div className="scroll-area flex-1 px-10 pb-10 pt-1">
-          <div key={page} className="mx-auto max-w-[980px] animate-fade-in">
-            {page === "home" && <Home status={status} navigate={navigate} />}
-            {page === "dictation" && <Dictation navigate={navigate} />}
-            {page === "commands" && <Commands navigate={navigate} />}
-            {page === "providers" && <Providers />}
-            {page === "history" && <History />}
-            {page === "settings" && <SettingsPage />}
-          </div>
-        </div>
-      </main>
-    </div>
+function Commands() {
+  const { route, go, back } = useNav();
+  const { record, stop, open } = useRecording();
+  const running = useNow((n) => !!n);
+
+  const run = (name: string) => {
+    if (name === "record-call") return void (running || record("computer"));
+    if (name === "record-room") return void (running || record("room"));
+    if (name === "record-stop") return void (running && stop());
+    if (name === "import") return void open();
+    if (name === "find") {
+      if (route.page === "settings") go({ page: "meetings" });
+      window.setTimeout(() => window.dispatchEvent(new Event(FIND)), 30);
+      return;
+    }
+    const to = routeOf(name);
+    if (to) go(to);
+  };
+  useEvent<string>("od://navigate", run);
+
+  const act = useRef(run);
+  act.current = run;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement).closest?.("input, textarea, [contenteditable]");
+      if (e.key === "Escape" && !typing && route.page === "meeting" && !document.querySelector("dialog")) return back();
+      if ((isMac ? e.metaKey : e.ctrlKey) && e.key === "[") return back();
+      // On a Mac the rest is in the menu bar.
+      if (isMac || !e.ctrlKey || e.altKey) return;
+      const names: Record<string, string> = { r: e.shiftKey ? "record-room" : "record-call", ".": "record-stop", o: "import", f: "find", "1": "meetings", "2": "dictations", ",": "settings" };
+      const name = names[e.key.toLowerCase()];
+      if (!name) return;
+      e.preventDefault();
+      act.current(name);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [route, back]);
+  return null;
+}
+
+function Shell() {
+  const { settings, update } = useStore();
+  const { route } = useNav();
+  if (!settings.onboarded) return <Onboarding onDone={() => update((s) => void (s.onboarded = true))} />;
+  return (
+    <RecordingProvider>
+      <Commands />
+      <Welcome />
+      <div className="frame">
+        <Bar />
+        {route.page === "meetings" && <Meetings />}
+        {route.page === "meeting" && <MeetingPage key={route.id} id={route.id} line={route.line} />}
+        {route.page === "dictations" && <Dictations />}
+        {route.page === "settings" && <SettingsPage tab={route.tab} />}
+      </div>
+    </RecordingProvider>
   );
 }
 
 export default function App() {
   return (
-    <ToastProvider>
-      <StoreProvider fallback={<div className="app-frame h-full rounded-[14px]" />}>
-        <Shell />
+    <Messages>
+      <StoreProvider fallback={<div className="frame" />}>
+        <NavProvider>
+          <Shell />
+        </NavProvider>
       </StoreProvider>
-    </ToastProvider>
+    </Messages>
   );
 }

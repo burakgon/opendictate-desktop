@@ -6,6 +6,7 @@ use super::{
 };
 
 /// Section titles in the language of the record, so that a shared document speaks one language.
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct Headings {
     pub decisions: &'static str,
     pub actions: &'static str,

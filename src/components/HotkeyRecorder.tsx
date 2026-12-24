@@ -1,26 +1,27 @@
-import { Keyboard, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { buildAccelerator, codeToToken, isModifier } from "../lib/keys";
-import { Button, Keycaps, cx } from "./ui";
+import { Button, Keys, Link } from "./ui";
 
 const MOUSE: Record<number, string> = { 1: "MouseMiddle", 3: "Mouse4", 4: "Mouse5" };
 
+/** Shows a shortcut and takes in a new one as it is pressed. */
 export function HotkeyRecorder({
   value,
   onChange,
   os,
-  allowMouse,
+  allowNone,
 }: {
   value: string;
   onChange: (accel: string) => void;
   os?: string;
-  allowMouse?: boolean;
+  allowNone?: boolean;
 }) {
   const [recording, setRecording] = useState(false);
   const [live, setLive] = useState<string[]>([]);
   const down = useRef(new Set<string>());
   const all = useRef<string[]>([]);
+  const allowMouse = os === "linux" || os === "macos";
 
   useEffect(() => {
     if (!recording) return;
@@ -75,49 +76,31 @@ export function HotkeyRecorder({
     };
   }, [recording, onChange, allowMouse]);
 
+  if (!recording) {
+    return (
+      <span className="inline-flex items-center gap-3">
+        <Keys accel={value} os={os} />
+        <Button onClick={() => setRecording(true)}>{value ? "Change" : "Set"}</Button>
+        {allowNone && value && <Link onClick={() => onChange("")}>Remove</Link>}
+      </span>
+    );
+  }
   return (
-    <div className="flex items-center gap-2">
-      <div
-        className={cx(
-          "flex h-10 min-w-48 items-center justify-center rounded-xl border px-3 transition",
-          recording ? "border-brand-400/60 bg-brand-500/10 ring-4 ring-brand-500/10" : "border-white/10 bg-black/25",
-        )}
-      >
-        {recording ? (
-          live.length ? (
-            <Keycaps accel={live.join("+")} os={os} size="sm" />
-          ) : (
-            <span className="animate-pulse text-[13px] text-brand-300">Press your shortcut…</span>
-          )
-        ) : (
-          <Keycaps accel={value} os={os} size="sm" />
-        )}
-      </div>
-      {recording ? (
-        <>
-          {/* macOS doesn't pass the fn (🌐) key to web content, so it can't be recorded by pressing it. */}
-          {os === "macos" && (
-            <Button
-              size="sm"
-              variant="secondary"
-              title="Use the fn (🌐) key on its own"
-              onClick={() => {
-                setRecording(false);
-                onChange("Fn");
-              }}
-            >
-              fn 🌐
-            </Button>
-          )}
-          <Button size="sm" variant="ghost" icon={<X className="size-3.5" />} onClick={() => setRecording(false)}>
-            Cancel
-          </Button>
-        </>
-      ) : (
-        <Button size="sm" variant="secondary" icon={<Keyboard className="size-3.5" />} onClick={() => setRecording(true)}>
-          Change
+    <span className="inline-flex items-center gap-3">
+      {live.length ? <Keys accel={live.join("+")} os={os} /> : <span className="text-ink-2">Press the keys…</span>}
+      {/* macOS doesn't pass the fn (🌐) key to web content, so it can't be recorded by pressing it. */}
+      {os === "macos" && (
+        <Button
+          title="The fn key on its own"
+          onClick={() => {
+            setRecording(false);
+            onChange("Fn");
+          }}
+        >
+          Use fn
         </Button>
       )}
-    </div>
+      <Button onClick={() => setRecording(false)}>Cancel</Button>
+    </span>
   );
 }

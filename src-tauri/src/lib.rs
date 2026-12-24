@@ -53,7 +53,7 @@ Commands (sent to the running instance; it is started if needed):
   retry                Retry the last recording whose transcription failed
   action <id>          Apply a quick action to the selected text (e.g. `action fix`)
   meeting [what]       Record a meeting, or end it: call, room, stop, pause, resume, mute, unmute
-  show [page]          Open the main window (library, meetings, dictations, dictation, commands,
+  show [page]          Open the main window (meetings, dictations, dictation, commands,
                        meeting-settings, models, settings)
   update               Install the latest version (macOS, Windows, AppImage) and restart
   quit                 Quit OpenDictate
@@ -107,6 +107,10 @@ pub fn run() {
     if args.iter().any(|a| a == "-V" || a == "--version") {
         println!("opendictate {}", env!("CARGO_PKG_VERSION"));
         return;
+    }
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    if let Some(dir) = std::env::var_os("OD_STRIPS") {
+        return macos::overlay::draw_every_state(dir.as_ref());
     }
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("opendictate_lib=info,warn"))
@@ -272,6 +276,7 @@ pub fn run() {
             commands::mic_test,
             commands::fix_permissions,
             commands::show_window,
+            commands::confirm,
             commands::quit,
             commands::pause_hotkeys,
             commands::open_shortcut_settings,

@@ -156,6 +156,8 @@ pub struct View {
     /// The sound is there to be played.
     pub sound: bool,
     pub work: Option<Progress>,
+    /// The section titles in the language of the record.
+    pub headings: export::Headings,
 }
 
 struct Session {
@@ -721,6 +723,7 @@ impl Meetings {
             written: t.done as f32 / speech::RATE as f32,
             sound: self.store.sound(id).is_some(),
             work: self.work.lock().get(id).map(|w| w.progress.clone()),
+            headings: export::headings(meeting.summary.as_ref().map_or("en", |s| &s.language)),
             meeting,
         })
     }

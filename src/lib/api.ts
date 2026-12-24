@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 // Types (mirror src-tauri/src/settings.rs and friends)
 // ---------------------------------------------------------------------------------------------
 
-export type ProviderId = "openrouter" | "openai" | "groq" | "mistral" | "gemini" | "anthropic" | "custom";
+export type ProviderId = "chatgpt" | "openrouter" | "openai" | "groq" | "mistral" | "gemini" | "anthropic" | "custom";
 
 export interface ProviderConfig {
   api_key: string;
@@ -37,6 +37,14 @@ export type OutputMethod = "paste" | "type" | "clipboard";
 export type PasteShortcut = "auto" | "ctrl_v" | "ctrl_shift_v" | "shift_insert";
 export type OverlayPosition = "bottom" | "top";
 export type Reasoning = "off" | "low" | "default";
+export type Theme = "system" | "light" | "dark";
+
+/** What kind of meeting it is, and what its record should look like. */
+export interface Template {
+  id: string;
+  name: string;
+  prompt: string;
+}
 
 export interface Settings {
   version: number;
@@ -71,6 +79,26 @@ export interface Settings {
     command_mode: HotkeyMode;
     hold_threshold_ms: number;
     escape_cancels: boolean;
+    /** Starts and ends the recording of a meeting; empty = no shortcut. */
+    meeting: string;
+  };
+  meetings: {
+    stt: ModelRef;
+    llm: ModelRef;
+    language: string;
+    /** The language of the record, by its English name; empty = the one people spoke. */
+    record_language: string;
+    my_name: string;
+    template: string;
+    templates: Template[];
+    instructions: string;
+    check: boolean;
+    /** Days; 0 = delete the sound once it is written down, null = never. */
+    keep_audio_days: number | null;
+    /** End a recording after this many minutes without a word; 0 = never. */
+    quiet_minutes: number;
+    folder: string;
+    remind: boolean;
   };
   audio: {
     input_device: string;
@@ -93,7 +121,7 @@ export interface Settings {
     history_enabled: boolean;
     history_limit: number;
     start_hidden: boolean;
-    theme: string;
+    theme: Theme;
     check_updates: boolean;
   };
 }
@@ -116,7 +144,7 @@ export interface ModelInfo {
 }
 
 export type Mode = "dictate" | "command" | "pending" | "action";
-export type Phase = "idle" | "recording" | "processing" | "done" | "error" | "cancelled";
+export type Phase = "idle" | "recording" | "processing" | "done" | "error" | "cancelled" | "notice";
 
 export interface Status {
   phase: Phase;
@@ -127,6 +155,11 @@ export interface Status {
   selection_chars: number | null;
   step: "transcribing" | "thinking" | "polishing" | "inserting" | null;
   retryable: boolean;
+  /** The second line of a notice. */
+  detail: string | null;
+  about: "" | "recording" | "error" | "done";
+  /** What a click on a notice does (only on macOS, where the strip can be clicked). */
+  act: "record_call" | { show: string } | null;
 }
 
 export interface HistoryEntry {
@@ -166,6 +199,135 @@ export interface UpdateInfo {
 export interface UpdateProgress {
   downloaded: number;
   total: number | null;
+}
+
+// Meetings (src-tauri/src/meetings) ----------------------------------------------------------
+
+/** A call, people around one microphone, or a recording made with something else. */
+export type MeetingKind = "computer" | "room" | "file";
+export type MeetingState = "recording" | "transcribing" | "summarizing" | "ready" | "failed";
+
+/** What went wrong, and where it can be put right. */
+export interface Trouble {
+  text: string;
+  fix: "models" | "chatgpt" | "usage" | "microphone" | "system_audio" | null;
+}
+
+export interface Brief {
+  id: string;
+  started: number;
+  secs: number;
+  kind: MeetingKind;
+  state: MeetingState;
+  title: string;
+  people: string[];
+  overview: string;
+  open: number;
+  trouble: boolean;
+}
+
+/** A statement, and the lines of the transcript that show it. */
+export interface Point {
+  text: string;
+  refs: number[];
+}
+
+export interface Action {
+  task: string;
+  owner: string | null;
+  due: string | null;
+  due_date: string | null;
+  refs: number[];
+  done: boolean;
+}
+
+export interface Summary {
+  overview: string;
+  topics: { title: string; points: Point[] }[];
+  decisions: Point[];
+  actions: Action[];
+  questions: Point[];
+  language: string;
+  template: string;
+  model: string;
+  written: number;
+}
+
+export interface Line {
+  start: number;
+  end: number;
+  speaker: number | null;
+  text: string;
+}
+
+export interface Person {
+  id: number;
+  label: string;
+  /** The label is a name, not a number. */
+  known: boolean;
+  me: boolean;
+  secs: number;
+}
+
+export interface Progress {
+  doing: "transcribing" | "reading" | "writing" | "checking";
+  done: number | null;
+  hitch: Trouble | null;
+}
+
+export interface Meeting {
+  id: string;
+  started: number;
+  secs: number;
+  kind: MeetingKind;
+  company: boolean;
+  state: MeetingState;
+  trouble: Trouble | null;
+  title: string;
+  titled: boolean;
+  notes: string;
+  template: string;
+  wishes: string;
+  summary: Summary | null;
+  edited: boolean;
+  asked: { question: string; answer: string }[];
+  people: string[];
+  file: string | null;
+  lines: Line[];
+  speakers: Person[];
+  /** Seconds that are written down. */
+  written: number;
+  sound: boolean;
+  work: Progress | null;
+  /** The section titles in the language of the record. */
+  headings: { decisions: string; actions: string; questions: string; notes: string; transcript: string };
+}
+
+/** The recording that is running. */
+export interface Now {
+  id: string;
+  kind: MeetingKind;
+  company: boolean;
+  secs: number;
+  paused: boolean;
+  muted: boolean;
+  mic: number;
+  system: number;
+  problem: string | null;
+}
+
+export interface Hit {
+  id: string;
+  passage: string;
+  line: number | null;
+}
+
+export interface ChatGpt {
+  access: "signed_out" | "ready" | "plan_off";
+  email: string | null;
+  known: boolean;
+  signing_in: boolean;
+  welcomed: boolean;
 }
 
 export interface SystemStatus {
@@ -232,7 +394,58 @@ export const api = {
   /** macOS: shows the system prompt for a privacy permission. */
   requestPermission: (kind: "accessibility" | "microphone") => invoke<void>("request_permission", { kind }),
   /** macOS: opens System Settings → Privacy & Security at the given pane. */
-  openPrivacySettings: (pane: "accessibility" | "microphone" | "input_monitoring") => invoke<void>("open_privacy_settings", { pane }),
+  openPrivacySettings: (pane: "accessibility" | "microphone" | "input_monitoring" | "system_audio") =>
+    invoke<void>("open_privacy_settings", { pane }),
+  /** A question of the system's own kind. */
+  confirm: (title: string, text: string, yes: string) => invoke<boolean>("confirm", { title, text, yes }),
+  pickFolder: (start: string) => invoke<string | null>("pick_folder", { start }),
+
+  chatgpt: () => invoke<ChatGpt>("chatgpt_status"),
+  /** Opens the browser and waits until the user has signed in there. */
+  chatgptSignIn: (another = false) => invoke<ChatGpt>("chatgpt_sign_in", { another }),
+  chatgptCancel: () => invoke<void>("chatgpt_cancel"),
+  /** Returns whether OpenAI confirmed it. */
+  chatgptSignOut: () => invoke<boolean>("chatgpt_sign_out"),
+  chatgptWelcomed: () => invoke<void>("chatgpt_welcomed"),
+};
+
+/** What can be done with meetings. Errors are `Trouble`s. */
+export const meetings = {
+  list: () => invoke<Brief[]>("meetings_list"),
+  search: (query: string) => invoke<Hit[]>("meetings_search", { query }),
+  names: () => invoke<string[]>("meeting_names"),
+  templates: () => invoke<Template[]>("meeting_templates"),
+  now: () => invoke<Now | null>("meeting_now"),
+  start: (kind: MeetingKind, company: boolean) => invoke<string>("meeting_start", { kind, company }),
+  stop: () => invoke<string | null>("meeting_stop"),
+  pause: (paused: boolean) => invoke<void>("meeting_pause", { paused }),
+  mute: (muted: boolean) => invoke<void>("meeting_mute", { muted }),
+  discard: () => invoke<void>("meeting_discard"),
+  get: (id: string) => invoke<Meeting>("meeting_get", { id }),
+  delete: (id: string) => invoke<void>("meeting_delete", { id }),
+  rename: (id: string, title: string) => invoke<void>("meeting_rename", { id, title }),
+  notes: (id: string, notes: string) => invoke<void>("meeting_notes", { id, notes }),
+  action: (id: string, index: number, done: boolean) => invoke<void>("meeting_action", { id, index, done }),
+  record: (id: string, summary: Summary) => invoke<void>("meeting_record", { id, summary }),
+  /** A name somebody else in the meeting has already makes the two one person. */
+  nameSpeaker: (id: string, speaker: number, name: string) => invoke<void>("meeting_name_speaker", { id, speaker, name }),
+  me: (id: string, speaker: number) => invoke<void>("meeting_me", { id, speaker }),
+  /** Lines `from..to` were said by `speaker`, or (null) by someone new. */
+  reassign: (id: string, from: number, to: number, speaker: number | null) => invoke<void>("meeting_reassign", { id, from, to, speaker }),
+  replace: (id: string, from: string, to: string) => invoke<number>("meeting_replace", { id, from, to }),
+  summarize: (id: string, template: string | null, wishes: string | null) => invoke<void>("meeting_summarize", { id, template, wishes }),
+  retry: (id: string) => invoke<void>("meeting_retry", { id }),
+  ask: (id: string, question: string) => invoke<string>("meeting_ask", { id, question }),
+  forgetAnswer: (id: string, index: number) => invoke<void>("meeting_forget_answer", { id, index }),
+  copy: (id: string, what: "record" | "transcript" | "everything") => invoke<void>("meeting_copy", { id, what }),
+  /** Returns the path, or null if the user thought better of it. */
+  save: (id: string) => invoke<string | null>("meeting_save", { id }),
+  deleteSound: (id: string) => invoke<void>("meeting_delete_sound", { id }),
+  soundPath: (id: string) => invoke<string | null>("meeting_sound_path", { id }),
+  sound: (id: string) => invoke<ArrayBuffer>("meeting_sound", { id }),
+  /** Without a path, the user is asked for a file. */
+  import: (path: string | null) => invoke<string | null>("meeting_import", { path }),
+  hearing: () => invoke<{ system: "granted" | "denied" | "undetermined" | "unsupported" }>("meeting_hearing"),
 };
 
 /** Subscribes to a backend event for the lifetime of the component. */
@@ -255,8 +468,17 @@ export function useEvent<T>(name: string, handler: (payload: T) => void) {
 
 export function errorText(e: unknown): string {
   if (typeof e === "string") return e;
-  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
+  if (e && typeof e === "object") {
+    if ("text" in e) return String((e as Trouble).text);
+    if ("message" in e) return String((e as { message: unknown }).message);
+  }
   return String(e);
+}
+
+/** An error with the way to put it right, when it came with one. */
+export function asTrouble(e: unknown): Trouble {
+  if (e && typeof e === "object" && "text" in e) return e as Trouble;
+  return { text: errorText(e), fix: null };
 }
 
 /** Built-in prompts, loaded once (custom prompts are stored only when edited). */

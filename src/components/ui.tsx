@@ -1,276 +1,202 @@
-import { ChevronDown, Check, Eye, EyeOff, Loader2 } from "lucide-react";
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
+  type Ref,
   type TextareaHTMLAttributes,
 } from "react";
-import { isCopilotKey, prettyToken, splitAccelerator } from "../lib/keys";
+import { prettyToken, splitAccelerator } from "../lib/keys";
+import { Down } from "./icons";
 
-export function cx(...classes: (string | false | null | undefined)[]) {
-  return classes.filter(Boolean).join(" ");
+export function cx(...parts: (string | false | null | undefined)[]): string {
+  return parts.filter(Boolean).join(" ");
 }
 
 // ---------------------------------------------------------------------------------------------
-// Buttons
+// The page
 // ---------------------------------------------------------------------------------------------
 
-type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "subtle";
-
-export function Button({
-  variant = "secondary",
-  size = "md",
-  loading,
-  icon,
+/** One line of the pad: `who` and `when` in the margin, and what in the page. */
+export function Entry({
+  aside,
+  who,
+  when,
+  onWhen,
+  whenTitle,
   className,
   children,
-  disabled,
-  ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: ButtonVariant;
-  size?: "sm" | "md" | "lg";
-  loading?: boolean;
-  icon?: ReactNode;
+}: {
+  aside?: ReactNode;
+  who?: ReactNode;
+  when?: string;
+  onWhen?: () => void;
+  whenTitle?: string;
+  className?: string;
+  children?: ReactNode;
 }) {
-  const base =
-    "inline-flex items-center justify-center gap-2 font-medium rounded-xl transition-all duration-150 select-none disabled:opacity-50 disabled:pointer-events-none active:scale-[0.98] whitespace-nowrap";
-  const sizes = { sm: "h-8 px-3 text-[13px]", md: "h-10 px-4 text-sm", lg: "h-12 px-6 text-[15px]" };
-  const variants: Record<ButtonVariant, string> = {
-    primary:
-      "brand-gradient text-white shadow-[0_8px_24px_-8px_rgba(124,58,237,0.7)] hover:brightness-110 hover:shadow-[0_10px_30px_-8px_rgba(124,58,237,0.9)]",
-    secondary: "bg-white/[0.07] text-white/90 border border-white/10 hover:bg-white/[0.11] hover:border-white/15",
-    ghost: "text-white/70 hover:text-white hover:bg-white/[0.06]",
-    subtle: "bg-brand-500/15 text-brand-300 hover:bg-brand-500/25",
-    danger: "bg-rose-500/15 text-rose-300 border border-rose-500/20 hover:bg-rose-500/25",
-  };
   return (
-    <button className={cx(base, sizes[size], variants[variant], className)} disabled={disabled || loading} {...rest}>
-      {loading ? <Loader2 className="size-4 animate-spin" /> : icon}
-      {children}
-    </button>
+    <div className={cx("entry", className)}>
+      <div className="aside">
+        {aside}
+        {(who || when) && (
+          <div className="flex items-baseline justify-end gap-2">
+            <span className="min-w-0 truncate font-medium">{who}</span>
+            {when &&
+              (onWhen ? (
+                <button className="shrink-0 tabular-nums text-ink-3 hover:text-link" onClick={onWhen} title={whenTitle}>
+                  {when}
+                </button>
+              ) : (
+                <span className="shrink-0 tabular-nums text-ink-3">{when}</span>
+              ))}
+          </div>
+        )}
+      </div>
+      <div className="main">{children}</div>
+    </div>
   );
 }
 
-export function IconButton({
+/** A setting: its name in the margin, its control on the page. */
+export function Setting({ name, hint, children, className }: { name?: ReactNode; hint?: ReactNode; children?: ReactNode; className?: string }) {
+  return (
+    <div className={cx("entry py-2", className)}>
+      <div className="aside pt-[4.5px] text-ink-2">{name}</div>
+      <div className="main">
+        {children && <div className="flex min-h-7 flex-wrap items-center gap-2">{children}</div>}
+        {hint && <div className="mt-1 max-w-[62ch] text-small text-ink-2">{hint}</div>}
+      </div>
+    </div>
+  );
+}
+
+/** The title of a part of a page. */
+export function Heading({ children, className, action }: { children: ReactNode; className?: string; action?: ReactNode }) {
+  return (
+    <div className={cx("entry", className)}>
+      <div />
+      <div className="main flex items-baseline justify-between gap-4">
+        <h2 className="text-read font-semibold">{children}</h2>
+        {action}
+      </div>
+    </div>
+  );
+}
+
+/** Something that needs the user, and what to do about it. */
+export function Notice({ children, action, className }: { children: ReactNode; action?: ReactNode; className?: string }) {
+  return (
+    <div role="status" className={cx("flex flex-wrap items-center gap-x-3 gap-y-2", className)}>
+      <div className="min-w-[24ch] flex-1 text-amber">{children}</div>
+      {action && <div className="flex shrink-0 gap-2">{action}</div>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Controls
+// ---------------------------------------------------------------------------------------------
+
+export function Button({
+  primary,
+  busy,
   className,
   children,
-  title,
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { title: string }) {
+}: { primary?: boolean; busy?: boolean; ref?: Ref<HTMLButtonElement> } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button
-      title={title}
-      aria-label={title}
+      type="button"
+      {...rest}
+      disabled={rest.disabled || busy}
       className={cx(
-        "inline-flex size-8 items-center justify-center rounded-lg text-white/55 transition hover:bg-white/[0.08] hover:text-white",
+        "control inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-3",
+        primary ? "border-transparent bg-accent text-on-accent active:brightness-90" : "press",
         className,
       )}
-      {...rest}
     >
       {children}
     </button>
   );
 }
 
-// ---------------------------------------------------------------------------------------------
-// Layout
-// ---------------------------------------------------------------------------------------------
-
-export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
-  return (
-    <div className="mb-7 flex items-end justify-between gap-6">
-      <div>
-        <h1 className="text-[26px] font-semibold tracking-tight text-white">{title}</h1>
-        {description && <p className="mt-1.5 max-w-2xl text-[14px] leading-relaxed text-white/50">{description}</p>}
-      </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
-    </div>
-  );
+/** Text that does something. */
+export function Link({ className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" {...rest} className={cx("link disabled:opacity-45 disabled:hover:no-underline", className)} />;
 }
 
-export function Section({
-  title,
-  description,
-  icon,
-  children,
-  actions,
-  className,
-}: {
-  title?: string;
-  description?: ReactNode;
-  icon?: ReactNode;
-  children: ReactNode;
-  actions?: ReactNode;
-  className?: string;
-}) {
+export function IconButton({ label, className, ...rest }: { label: string; ref?: Ref<HTMLButtonElement> } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <section className={cx("card mb-5 p-6 animate-fade-in", className)}>
-      {(title || actions) && (
-        <div className="mb-5 flex items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            {icon && (
-              <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-brand-300">
-                {icon}
-              </div>
-            )}
-            <div>
-              {title && <h2 className="text-[15px] font-semibold text-white">{title}</h2>}
-              {description && <p className="mt-1 text-[13px] leading-relaxed text-white/45">{description}</p>}
-            </div>
-          </div>
-          {actions}
-        </div>
-      )}
-      {children}
-    </section>
-  );
-}
-
-export function Row({
-  label,
-  description,
-  children,
-  className,
-}: {
-  label: ReactNode;
-  description?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div className={cx("flex items-center justify-between gap-8 border-t border-white/[0.05] py-4 first:border-t-0 first:pt-0 last:pb-0", className)}>
-      <div className="min-w-0">
-        <div className="text-[14px] font-medium text-white/90">{label}</div>
-        {description && <div className="mt-0.5 text-[12.5px] leading-relaxed text-white/45">{description}</div>}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">{children}</div>
-    </div>
-  );
-}
-
-export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
-  return (
-    <label className="block">
-      <div className="mb-1.5 text-[12.5px] font-medium text-white/60">{label}</div>
-      {children}
-      {hint && <div className="mt-1.5 text-[12px] text-white/40">{hint}</div>}
-    </label>
-  );
-}
-
-// ---------------------------------------------------------------------------------------------
-// Inputs
-// ---------------------------------------------------------------------------------------------
-
-export const inputClass =
-  "w-full h-10 rounded-xl bg-black/25 border border-white/10 px-3.5 text-[14px] text-white placeholder:text-white/25 outline-none transition focus:border-brand-400/60 focus:bg-black/35 focus:ring-4 focus:ring-brand-500/10";
-
-export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className={cx(inputClass, className)} spellCheck={false} {...rest} />;
-}
-
-export function SecretInput({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
-  const [show, setShow] = useState(false);
-  return (
-    <div className="relative">
-      <input
-        className={cx(inputClass, "pr-10 font-mono text-[13px]")}
-        type={show ? "text" : "password"}
-        value={value}
-        placeholder={placeholder}
-        spellCheck={false}
-        autoComplete="off"
-        onChange={(e) => onChange(e.target.value)}
-      />
-      <button
-        type="button"
-        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-white/35 hover:text-white/80"
-        onClick={() => setShow((s) => !s)}
-        title={show ? "Hide" : "Show"}
-      >
-        {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-      </button>
-    </div>
-  );
-}
-
-export function TextArea({ className, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return (
-    <textarea
-      className={cx(
-        "w-full rounded-xl bg-black/25 border border-white/10 px-3.5 py-3 text-[13.5px] leading-relaxed text-white placeholder:text-white/25 outline-none transition focus:border-brand-400/60 focus:bg-black/35 focus:ring-4 focus:ring-brand-500/10",
-        className,
-      )}
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
       {...rest}
+      className={cx("inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-2 hover:bg-well hover:text-ink disabled:opacity-40", className)}
     />
   );
 }
 
-export function Toggle({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={cx(
-        "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 disabled:opacity-40",
-        checked ? "brand-gradient" : "bg-white/12",
-      )}
-    >
-      <span
-        className={cx(
-          "inline-block size-5 rounded-full bg-white shadow-md transition-transform duration-200",
-          checked ? "translate-x-[22px]" : "translate-x-0.5",
-        )}
-      />
-    </button>
-  );
-}
-
-export function Segmented<T extends string>({
-  value,
+export function Check({
+  checked,
   onChange,
-  options,
-  size = "md",
+  disabled,
+  children,
+  hint,
 }: {
-  value: T;
-  onChange: (v: T) => void;
-  options: { value: T; label: ReactNode; title?: string }[];
-  size?: "sm" | "md";
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  disabled?: boolean;
+  children: ReactNode;
+  hint?: ReactNode;
 }) {
   return (
-    <div className="inline-flex rounded-xl border border-white/10 bg-black/25 p-1">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          title={o.title}
-          onClick={() => onChange(o.value)}
-          className={cx(
-            "rounded-lg font-medium transition-all",
-            size === "sm" ? "px-2.5 py-1 text-[12px]" : "px-3.5 py-1.5 text-[13px]",
-            value === o.value ? "bg-white/[0.12] text-white shadow-sm" : "text-white/50 hover:text-white/80",
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
+    <div>
+      <label className={cx("flex items-start gap-2 py-[4.5px]", disabled && "text-ink-3")}>
+        <input type="checkbox" className="mt-[2.5px]" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+        <span>{children}</span>
+      </label>
+      {hint && <div className="ml-[22px] max-w-[60ch] text-small text-ink-2">{hint}</div>}
     </div>
   );
 }
 
-export interface SelectOption<T extends string> {
+/** A choice between few things, all of them in sight. */
+export function Choice<T extends string>({
+  value,
+  onChange,
+  options,
+  disabled,
+}: {
   value: T;
-  label: ReactNode;
-  description?: ReactNode;
+  onChange: (v: T) => void;
+  options: { value: T; label: ReactNode; hint?: ReactNode }[];
+  disabled?: boolean;
+}) {
+  const name = useId();
+  return (
+    <div role="radiogroup" className="-my-px">
+      {options.map((o) => (
+        <div key={o.value}>
+          <label className="flex items-start gap-2 py-[3.5px]">
+            <input type="radio" name={name} className="mt-[2.5px]" checked={o.value === value} disabled={disabled} onChange={() => onChange(o.value)} />
+            <span>
+              {o.label}
+              {o.hint && <span className="text-ink-2">. {o.hint}</span>}
+            </span>
+          </label>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function Select<T extends string>({
@@ -278,178 +204,330 @@ export function Select<T extends string>({
   onChange,
   options,
   className,
-  placeholder,
+  disabled,
+  label,
 }: {
   value: T;
   onChange: (v: T) => void;
-  options: SelectOption<T>[];
+  options: { value: T; label: string }[];
   className?: string;
-  placeholder?: string;
+  disabled?: boolean;
+  label?: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", esc);
-    return () => {
-      window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", esc);
-    };
-  }, [open]);
-  const current = options.find((o) => o.value === value);
   return (
-    <div ref={ref} className={cx("relative", className)}>
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className={cx(inputClass, "flex items-center justify-between gap-2 text-left", open && "border-brand-400/60")}
+    <span className={cx("relative inline-flex", className)}>
+      <select
+        aria-label={label}
+        className="control press w-full appearance-none truncate pl-2.5 pr-7"
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value as T)}
       >
-        <span className={cx("truncate", !current && "text-white/30")}>{current?.label ?? placeholder ?? "Select…"}</span>
-        <ChevronDown className={cx("size-4 shrink-0 text-white/40 transition", open && "rotate-180")} />
-      </button>
-      {open && (
-        <div className="absolute z-50 mt-1.5 max-h-72 w-full min-w-56 overflow-y-auto rounded-xl border border-white/10 bg-ink-800/95 p-1 shadow-2xl shadow-black/60 backdrop-blur-xl scroll-area animate-fade-in">
-          {options.map((o) => (
-            <button
-              key={o.value}
-              type="button"
-              onClick={() => {
-                onChange(o.value);
-                setOpen(false);
-              }}
-              className={cx(
-                "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13.5px] transition",
-                o.value === value ? "bg-brand-500/15 text-white" : "text-white/75 hover:bg-white/[0.06] hover:text-white",
-              )}
-            >
-              <div className="min-w-0 flex-1">
-                <div className="truncate">{o.label}</div>
-                {o.description && <div className="truncate text-[12px] text-white/40">{o.description}</div>}
-              </div>
-              {o.value === value && <Check className="size-4 shrink-0 text-brand-300" />}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function Slider({
-  value,
-  onChange,
-  min,
-  max,
-  step,
-  className,
-}: {
-  value: number;
-  onChange: (v: number) => void;
-  min: number;
-  max: number;
-  step: number;
-  className?: string;
-}) {
-  const pct = ((value - min) / (max - min)) * 100;
-  return (
-    <input
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      onChange={(e) => onChange(Number(e.target.value))}
-      className={cx("h-1.5 w-40 cursor-pointer appearance-none rounded-full accent-brand-500", className)}
-      style={{ background: `linear-gradient(90deg, #8b5cf6 ${pct}%, rgba(255,255,255,0.12) ${pct}%)` }}
-    />
-  );
-}
-
-export function Badge({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <span className={cx("inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium", className ?? "bg-white/[0.08] text-white/60")}>
-      {children}
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-ink-2">
+        <Down size={12} />
+      </span>
     </span>
   );
 }
 
-export function Keycaps({ accel, os, size = "md" }: { accel: string; os?: string; size?: "sm" | "md" | "lg" }) {
-  // The Copilot key on recent laptops reports itself as Shift+Super+F23.
-  const parts = isCopilotKey(accel) ? ["Copilot"] : splitAccelerator(accel);
-  const s = { sm: "text-[11px] px-1.5 py-0.5 min-w-6", md: "text-[12.5px] px-2 py-1 min-w-8", lg: "text-[15px] px-3 py-1.5 min-w-10" }[size];
-  if (parts.length === 0) return <span className="text-white/30">Not set</span>;
+export function Text({ className, ...rest }: { ref?: Ref<HTMLInputElement> } & InputHTMLAttributes<HTMLInputElement>) {
+  return <input type="text" spellCheck={false} autoComplete="off" {...rest} className={cx("control field w-full", className)} />;
+}
+
+/** A key: shown while it is edited, dots otherwise. */
+export function Secret({ value, onChange, placeholder, label }: { value: string; onChange: (v: string) => void; placeholder?: string; label?: string }) {
+  const [open, setOpen] = useState(false);
   return (
-    <span className="inline-flex items-center gap-1">
-      {parts.map((p, i) => (
-        <span key={i} className="inline-flex items-center gap-1">
-          {i > 0 && <span className="text-white/30">+</span>}
-          <kbd className={cx("kbd inline-flex items-center justify-center text-white/90", s)}>{prettyToken(p, os)}</kbd>
-        </span>
+    <Text
+      aria-label={label}
+      type={open || !value ? "text" : "password"}
+      className="font-mono text-small"
+      value={value}
+      placeholder={placeholder}
+      onFocus={() => setOpen(true)}
+      onBlur={() => setOpen(false)}
+      onChange={(e) => onChange(e.target.value.trim())}
+    />
+  );
+}
+
+/** A text field that grows with what is in it. */
+export function Area({ bare, className, value, minRows = 2, ...rest }: { bare?: boolean; minRows?: number } & TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.height = "auto";
+      el.style.height = `${el.scrollHeight + (bare ? 0 : 2)}px`;
+    };
+    fit();
+    const seen = new ResizeObserver(() => el.offsetWidth !== width && ((width = el.offsetWidth), fit()));
+    let width = el.offsetWidth;
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [value, bare]);
+  return <textarea ref={ref} rows={minRows} value={value} {...rest} className={cx("block w-full overflow-hidden", bare ? "bare" : "control field", className)} />;
+}
+
+export function Slider({
+  value,
+  min,
+  max,
+  step,
+  onChange,
+  label,
+  shown,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (v: number) => void;
+  label: string;
+  shown?: string;
+}) {
+  return (
+    <>
+      <input type="range" aria-label={label} className="w-44" value={value} min={min} max={max} step={step} onChange={(e) => onChange(Number(e.target.value))} />
+      {shown && <span className="tabular-nums text-ink-2">{shown}</span>}
+    </>
+  );
+}
+
+/** Text that can be changed where it stands. Leaving it saves; Escape takes the change back.
+ *  `hint`: what could be filled in where there is nothing, shown to those who point at the line. */
+export function Editable({ value, onChange, className, label, hint }: { value: string; onChange: (v: string) => void; className?: string; label: string; hint?: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (ref.current && ref.current.textContent !== value && document.activeElement !== ref.current) ref.current.textContent = value;
+  }, [value]);
+  return (
+    <span
+      ref={ref}
+      role="textbox"
+      aria-label={label}
+      data-hint={hint}
+      contentEditable="plaintext-only"
+      suppressContentEditableWarning
+      className={className}
+      onMouseDown={(e) => {
+        // In an empty one there is nothing a click could put the cursor into: it would end up in
+        // the text next to it.
+        const el = e.currentTarget;
+        if (el.textContent || document.activeElement === el) return;
+        e.preventDefault();
+        el.focus({ preventScroll: true });
+        window.getSelection()?.selectAllChildren(el);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          e.currentTarget.blur();
+        } else if (e.key === "Escape") {
+          e.stopPropagation();
+          e.currentTarget.textContent = value;
+          e.currentTarget.blur();
+        }
+      }}
+      onBlur={(e) => {
+        const text = (e.currentTarget.textContent ?? "").replace(/\s+/g, " ").trim();
+        // Emptied by hand, a line break may be left in it.
+        if (!text) e.currentTarget.textContent = "";
+        if (text !== value) onChange(text);
+      }}
+    />
+  );
+}
+
+/** The keys of a shortcut. */
+export function Keys({ accel, os }: { accel: string; os?: string }) {
+  const parts = splitAccelerator(accel);
+  if (!parts.length) return <span className="text-ink-3">None</span>;
+  return (
+    <span className="inline-flex gap-1">
+      {parts.map((p) => (
+        <kbd key={p} className="key font-sans">
+          {prettyToken(p, os)}
+        </kbd>
       ))}
     </span>
   );
 }
 
-export function StatusDot({ ok, warn }: { ok: boolean; warn?: boolean }) {
+// ---------------------------------------------------------------------------------------------
+// Menus and pop-overs
+// ---------------------------------------------------------------------------------------------
+
+/** Opens next to the button it belongs to. `children` gets a function that closes it. */
+export function Popover({
+  button,
+  children,
+  align = "start",
+  className,
+  onClose,
+}: {
+  button: (props: { onClick: () => void; "aria-expanded": boolean; ref: Ref<HTMLButtonElement> }) => ReactNode;
+  children: (close: () => void) => ReactNode;
+  align?: "start" | "end";
+  className?: string;
+  onClose?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [place, setPlace] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+
+  const close = useCallback(() => {
+    setOpen(false);
+    setPlace(null);
+    onClose?.();
+  }, [onClose]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const settle = () => {
+      const a = anchor.current?.getBoundingClientRect();
+      const p = panel.current;
+      if (!a || !p) return;
+      const gap = 5;
+      const edge = 10;
+      const [w, h] = [p.offsetWidth, p.scrollHeight + 2];
+      const left = Math.max(edge, Math.min(align === "end" ? a.right - w : a.left, window.innerWidth - w - edge));
+      const below = window.innerHeight - a.bottom - gap - edge;
+      const above = a.top - gap - edge;
+      const down = h <= below || below >= above;
+      const maxHeight = down ? below : above;
+      setPlace({ left, top: down ? a.bottom + gap : a.top - gap - Math.min(h, maxHeight), maxHeight });
+    };
+    settle();
+    const seen = new ResizeObserver(settle);
+    if (panel.current) seen.observe(panel.current);
+    window.addEventListener("resize", settle);
+    return () => {
+      seen.disconnect();
+      window.removeEventListener("resize", settle);
+    };
+  }, [open, align]);
+
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: Event) => {
+      const t = e.target as Node;
+      if (!panel.current?.contains(t) && !anchor.current?.contains(t)) close();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        close();
+        anchor.current?.focus({ preventScroll: true });
+      }
+    };
+    window.addEventListener("mousedown", outside, true);
+    window.addEventListener("scroll", outside, true);
+    window.addEventListener("blur", close);
+    window.addEventListener("keydown", key, true);
+    return () => {
+      window.removeEventListener("mousedown", outside, true);
+      window.removeEventListener("scroll", outside, true);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("keydown", key, true);
+    };
+  }, [open, close]);
+
   return (
-    <span className="relative inline-flex size-2.5">
-      <span
-        className={cx(
-          "absolute inset-0 rounded-full",
-          ok ? "bg-emerald-400" : warn ? "bg-amber-400" : "bg-rose-400",
-          ok && "animate-pulse",
-        )}
-      />
-    </span>
+    <>
+      {button({ onClick: () => (open ? close() : setOpen(true)), "aria-expanded": open, ref: anchor })}
+      {open && (
+        <div
+          ref={panel}
+          className={cx("fixed z-50 overflow-y-auto rounded-lg bg-raised text-left font-normal text-ink shadow-pop", className)}
+          style={place ?? { left: 0, top: 0, visibility: "hidden" }}
+        >
+          {children(close)}
+        </div>
+      )}
+    </>
+  );
+}
+
+export function MenuItem({ onClick, children, keys, disabled }: { onClick: () => void; children: ReactNode; keys?: string; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={disabled}
+      onClick={onClick}
+      className="flex min-h-7 w-full items-center justify-between gap-6 rounded-md px-2.5 py-1 text-left hover:bg-well focus-visible:outline-offset-[-2px] disabled:text-ink-3 disabled:hover:bg-transparent"
+    >
+      <span>{children}</span>
+      {keys && <span className="text-ink-3">{keys}</span>}
+    </button>
+  );
+}
+
+export const MenuLine = () => <div className="mx-2.5 my-1 h-px bg-rule" />;
+
+/** A question in the middle of the window. */
+export function Dialog({ title, children, actions, onClose }: { title: string; children: ReactNode; actions: ReactNode; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => ref.current?.showModal(), []);
+  return (
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onMouseDown={(e) => e.target === ref.current && onClose()}
+      className="m-auto w-[440px] max-w-[calc(100vw-48px)] rounded-lg bg-raised p-0 text-ink shadow-pop backdrop:bg-shade"
+    >
+      <div className="px-6 pb-5 pt-5">
+        <h2 className="text-read font-semibold">{title}</h2>
+        <div className="mt-2">{children}</div>
+        <div className="mt-5 flex justify-end gap-2">{actions}</div>
+      </div>
+    </dialog>
   );
 }
 
 // ---------------------------------------------------------------------------------------------
-// Toasts
+// Short messages
 // ---------------------------------------------------------------------------------------------
 
-interface Toast {
-  id: number;
-  text: string;
-  kind: "info" | "success" | "error";
-}
+type Say = (text: string, problem?: boolean) => void;
+const SayContext = createContext<Say>(() => {});
 
-const ToastCtx = createContext<(text: string, kind?: Toast["kind"]) => void>(() => {});
-
-export function ToastProvider({ children }: { children: ReactNode }) {
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  const push = useCallback((text: string, kind: Toast["kind"] = "info") => {
-    const id = Date.now() + Math.random();
-    setToasts((t) => [...t.slice(-3), { id, text, kind }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === "error" ? 6000 : 3000);
+export function Messages({ children }: { children: ReactNode }) {
+  const [message, setMessage] = useState<{ text: string; problem: boolean } | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const say = useCallback<Say>((text, problem = false) => {
+    setMessage({ text, problem });
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setMessage(null), problem ? 7000 : 2200);
   }, []);
   return (
-    <ToastCtx.Provider value={push}>
+    <SayContext.Provider value={say}>
       {children}
-      <div className="pointer-events-none fixed bottom-6 left-1/2 z-[100] flex -translate-x-1/2 flex-col items-center gap-2">
-        {toasts.map((t) => (
-          <div
-            key={t.id}
-            className={cx(
-              "pointer-events-auto max-w-lg animate-fade-in rounded-xl border px-4 py-2.5 text-[13.5px] shadow-2xl backdrop-blur-xl",
-              t.kind === "error" && "border-rose-500/30 bg-rose-950/80 text-rose-100",
-              t.kind === "success" && "border-emerald-500/25 bg-emerald-950/80 text-emerald-100",
-              t.kind === "info" && "border-white/10 bg-ink-800/90 text-white/90",
-            )}
-          >
-            {t.text}
+      <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-16 z-[60] flex justify-center px-10">
+        {message && (
+          <div className="max-w-[560px] rounded-lg bg-ink px-3.5 py-2 text-paper shadow-pop">
+            {message.text}
           </div>
-        ))}
+        )}
       </div>
-    </ToastCtx.Provider>
+    </SayContext.Provider>
   );
 }
 
-export function useToast() {
-  return useContext(ToastCtx);
+/** Says something at the bottom of the window for a moment. */
+export function useSay(): Say {
+  return useContext(SayContext);
 }

@@ -78,6 +78,9 @@ pub fn save_settings(app: AppHandle, engine: State<'_, Arc<Engine>>, state: Stat
         tray::refresh_menu(&app, &settings);
     }
     sync_tray_icon(&app, &settings);
+    if old.general.theme != settings.general.theme {
+        tray::sync_theme(&app, &settings);
+    }
     let _ = app.emit("od://settings", &settings);
     Ok(())
 }
@@ -85,12 +88,15 @@ pub fn save_settings(app: AppHandle, engine: State<'_, Arc<Engine>>, state: Stat
 #[tauri::command]
 pub fn reset_settings(app: AppHandle, engine: State<'_, Arc<Engine>>, state: State<'_, AppState>) -> R<Settings> {
     let old = engine.settings.read().clone();
-    // Keep keys and onboarding state; reset behaviour.
-    let fresh = Settings { providers: old.providers, onboarded: old.onboarded, ..Settings::default() };
+    // Keep keys, the user's name and onboarding state; reset behaviour. (Which models can be used
+    // is up to the window: it knows the good ones of every provider.)
+    let mut fresh = Settings { providers: old.providers, onboarded: old.onboarded, ..Settings::default() };
+    fresh.meetings.my_name = old.meetings.my_name;
     fresh.save(&state.settings_path).map_err(err)?;
     *engine.settings.write() = fresh.clone();
     apply_settings(&app, &engine, &state);
     sync_tray_icon(&app, &fresh);
+    tray::sync_theme(&app, &fresh);
     let _ = app.emit("od://settings", &fresh);
     Ok(fresh)
 }
@@ -318,6 +324,24 @@ pub async fn fix_permissions(app: AppHandle, input_group: bool) -> R<String> {
 #[tauri::command]
 pub fn show_window(app: AppHandle) {
     tray::show_main(&app, None);
+}
+
+/// Asks the user in a dialog of the system. `yes` names what is about to happen.
+#[tauri::command]
+pub async fn confirm(window: tauri::WebviewWindow, title: String, text: String, yes: String) -> bool {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    window
+        .dialog()
+        .message(text)
+        .title(title)
+        .parent(&window)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(yes, "Cancel".into()))
+        .show(move |sure| {
+            let _ = answer.send(sure);
+        });
+    answered.await.unwrap_or(false)
 }
 
 /// Quits OpenDictate: without the tray icon there is no menu to do it from.
