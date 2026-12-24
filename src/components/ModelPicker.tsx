@@ -1,226 +1,166 @@
-import { AlertTriangle, ChevronDown, Loader2, RefreshCw, Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, errorText, type ModelInfo, type ModelRef, type ProviderId } from "../lib/api";
-import { LLM_SUGGESTIONS, STT_SUGGESTIONS, TAG_STYLE } from "../lib/catalog";
-import { hasKey, useStore } from "../lib/store";
-import { Badge, Select, cx, inputClass } from "./ui";
+import { firstModel, modelName, suggestions, type Job } from "../lib/catalog";
+import { useNav } from "../lib/nav";
+import { providerName, useStore, useUsable } from "../lib/store";
+import { UsingPlan, useSignIn } from "./ChatGpt";
+import { Down } from "./icons";
+import { Link, Popover, Select, cx } from "./ui";
 
-const cache = new Map<string, ModelInfo[]>();
+const seen = new Map<string, ModelInfo[]>();
 
-export function ModelPicker({
-  kind,
-  value,
-  onChange,
-  onNavigate,
-}: {
-  kind: "stt" | "llm";
-  value: ModelRef;
-  onChange: (v: ModelRef) => void;
-  onNavigate?: (page: string) => void;
-}) {
-  const { settings, providers } = useStore();
-  const usable = providers.filter((p) => (kind === "stt" ? p.stt !== "none" : p.llm));
-  const keyed = hasKey(settings, providers, value.provider);
-  const suggestions = (kind === "stt" ? STT_SUGGESTIONS : LLM_SUGGESTIONS)[value.provider] ?? [];
-
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [models, setModels] = useState<ModelInfo[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
-  const cacheKey = `${value.provider}:${kind}`;
-
-  const load = async (force = false) => {
-    if (!keyed) return;
-    if (!force && cache.has(cacheKey)) {
-      setModels(cache.get(cacheKey)!);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await api.listModels(value.provider, kind);
-      cache.set(cacheKey, list);
-      setModels(list);
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    setModels(cache.get(cacheKey) ?? null);
-    setError(null);
-  }, [cacheKey]);
-
-  useEffect(() => {
-    if (!open) return;
-    load();
-    const close = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const sug = suggestions.filter((s) => !q || s.id.toLowerCase().includes(q) || s.label.toLowerCase().includes(q));
-    const sugIds = new Set(suggestions.map((s) => s.id));
-    const rest = (models ?? []).filter(
-      (m) => !sugIds.has(m.id) && (!q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)),
-    );
-    return { sug, rest: rest.slice(0, 200), restTotal: rest.length };
-  }, [query, suggestions, models]);
-
-  const currentLabel = suggestions.find((s) => s.id === value.model)?.label;
-  const priceOf = (id: string) => models?.find((m) => m.id === id)?.price ?? null;
-
-  const pick = (id: string) => {
-    onChange({ ...value, model: id });
-    setOpen(false);
-    setQuery("");
-  };
+/** Who does a job: the provider and its model. */
+export function ModelPicker({ job, value, onChange }: { job: Job; value: ModelRef; onChange: (v: ModelRef) => void }) {
+  const { providers } = useStore();
+  const { route, go } = useNav();
+  const usable = useUsable();
+  const { signIn } = useSignIn();
+  const speech = job === "dictation" || job === "meeting_speech";
+  const able = providers.filter((p) => (speech ? p.stt !== "none" : p.llm));
+  const ready = usable(value.provider);
 
   return (
-    <div className="space-y-2">
-      <div className="grid grid-cols-[minmax(170px,0.8fr)_2fr] gap-2.5">
+    <div>
+      <div className="flex flex-wrap gap-2">
         <Select<ProviderId>
+          label="Provider"
+          className="w-44"
           value={value.provider}
-          onChange={(p) => {
-            const first = ((kind === "stt" ? STT_SUGGESTIONS : LLM_SUGGESTIONS)[p] ?? [])[0];
-            onChange({ provider: p, model: first?.id ?? "" });
-          }}
-          options={usable.map((p) => ({
-            value: p.id,
-            label: p.name,
-            description: hasKey(settings, providers, p.id) ? undefined : "No API key yet",
-          }))}
+          onChange={(provider) => onChange({ provider, model: firstModel(job, provider) })}
+          options={able.map((p) => ({ value: p.id, label: usable(p.id) ? p.name : `${p.name} (not set up)` }))}
         />
-        <div ref={ref} className="relative">
-          <button
-            type="button"
-            className={cx(inputClass, "flex items-center justify-between gap-2 text-left", open && "border-brand-400/60")}
-            onClick={() => setOpen((o) => !o)}
-          >
-            <span className="min-w-0 truncate">
-              {value.model ? (
-                <>
-                  {currentLabel && <span className="text-white">{currentLabel}</span>}
-                  <span className={cx("font-mono text-[12.5px]", currentLabel ? "ml-2 text-white/35" : "text-white")}>{value.model}</span>
-                </>
-              ) : (
-                <span className="text-white/30">Choose a model…</span>
-              )}
-            </span>
-            <ChevronDown className={cx("size-4 shrink-0 text-white/40 transition", open && "rotate-180")} />
-          </button>
-          {open && (
-            <div className="absolute z-50 mt-1.5 w-full overflow-hidden rounded-xl border border-white/10 bg-ink-800/95 shadow-2xl shadow-black/60 backdrop-blur-xl animate-fade-in">
-              <div className="flex items-center gap-2 border-b border-white/[0.06] px-3">
-                <Search className="size-4 text-white/35" />
-                <input
-                  autoFocus
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && query.trim()) pick(query.trim());
-                    if (e.key === "Escape") setOpen(false);
-                  }}
-                  placeholder="Search models or type any model ID…"
-                  className="h-10 flex-1 bg-transparent text-[13.5px] text-white outline-none placeholder:text-white/30"
-                  spellCheck={false}
-                />
-                {loading ? (
-                  <Loader2 className="size-4 animate-spin text-white/40" />
-                ) : (
-                  <button title="Refresh" onClick={() => load(true)} className="text-white/35 hover:text-white">
-                    <RefreshCw className="size-3.5" />
-                  </button>
-                )}
-              </div>
-              <div className="max-h-80 overflow-y-auto p-1 scroll-area">
-                {filtered.sug.length > 0 && <div className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-white/30">Recommended</div>}
-                {filtered.sug.map((s) => (
-                  <button
-                    key={s.id}
-                    onClick={() => pick(s.id)}
-                    className={cx(
-                      "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left transition",
-                      s.id === value.model ? "bg-brand-500/15" : "hover:bg-white/[0.06]",
-                    )}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[13.5px] text-white/90">{s.label}</div>
-                      <div className="truncate font-mono text-[11.5px] text-white/35">
-                        {s.id}
-                        {priceOf(s.id) && <span className="ml-2 font-sans text-white/30">· {priceOf(s.id)}</span>}
-                      </div>
-                    </div>
-                    <div className="flex gap-1">
-                      {s.tags?.map((t) => (
-                        <Badge key={t} className={TAG_STYLE[t]}>
-                          {t}
-                        </Badge>
-                      ))}
-                    </div>
-                  </button>
-                ))}
-                {filtered.rest.length > 0 && (
-                  <div className="px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-white/30">
-                    All models · {filtered.restTotal}
-                  </div>
-                )}
-                {filtered.rest.map((m) => (
-                  <button
-                    key={m.id}
-                    onClick={() => pick(m.id)}
-                    className={cx(
-                      "flex w-full items-center rounded-lg px-3 py-1.5 text-left transition",
-                      m.id === value.model ? "bg-brand-500/15" : "hover:bg-white/[0.06]",
-                    )}
-                  >
-                    <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-white/75">{m.id}</span>
-                    {m.price ? (
-                      <span className="ml-3 shrink-0 text-[11.5px] text-white/35">{m.price}</span>
-                    ) : (
-                      m.name !== m.id && <span className="ml-3 max-w-[45%] truncate text-[12px] text-white/35">{m.name}</span>
-                    )}
-                  </button>
-                ))}
-                {error && <div className="px-3 py-3 text-[12.5px] text-rose-300/90">{error}</div>}
-                {!loading && !error && filtered.sug.length === 0 && filtered.rest.length === 0 && (
-                  <div className="px-3 py-3 text-[12.5px] text-white/40">
-                    {query ? (
-                      <>
-                        Press <kbd className="kbd px-1.5 text-[11px]">Enter</kbd> to use “{query}”
-                      </>
-                    ) : keyed ? (
-                      "No models found"
-                    ) : (
-                      "Add an API key to browse models"
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-      {!keyed && (
-        <div className="flex items-center gap-2 text-[12.5px] text-amber-300/90">
-          <AlertTriangle className="size-3.5" />
-          No API key for {providers.find((p) => p.id === value.provider)?.name}.
-          {onNavigate && (
-            <button className="font-medium underline underline-offset-2 hover:text-amber-200" onClick={() => onNavigate("providers")}>
-              Add one
+        <Popover
+          className="w-[430px]"
+          button={(props) => (
+            <button {...props} type="button" className="control press flex w-72 items-center justify-between gap-2 pl-2.5 pr-2 text-left">
+              <span className={cx("truncate", !value.model && "text-ink-3")}>{modelName(job, value.provider, value.model) || "Choose a model"}</span>
+              <span className="text-ink-2">
+                <Down size={12} />
+              </span>
             </button>
           )}
+        >
+          {(close) => (
+            <Models
+              job={job}
+              provider={value.provider}
+              ready={ready}
+              current={value.model}
+              pick={(model) => {
+                onChange({ ...value, model });
+                close();
+              }}
+            />
+          )}
+        </Popover>
+      </div>
+      {value.provider === "chatgpt" ? (
+        <div className="mt-1.5 text-small">
+          {ready ? (
+            <UsingPlan />
+          ) : (
+            <span className="text-amber">
+              You are not signed in. <Link onClick={() => signIn()}>Continue with ChatGPT</Link>
+            </span>
+          )}
         </div>
+      ) : (
+        !ready && (
+          <div className="mt-1 text-small text-amber">
+            {value.provider === "custom" ? "The address of your server is missing." : `There is no key for ${providerName(providers, value.provider)} yet.`}{" "}
+            <Link
+              onClick={() => {
+                const to = () => document.getElementById(`account-${value.provider}`)?.querySelector("input")?.focus();
+                if (route.page === "settings" && route.tab === "models") return to();
+                go({ page: "settings", tab: "models" });
+                window.setTimeout(to, 50);
+              }}
+            >
+              Add it
+            </Link>
+          </div>
+        )
       )}
+    </div>
+  );
+}
+
+/** Which model does a job, and the way to where that is chosen. */
+export function ModelLine({ job, value }: { job: Job; value: ModelRef }) {
+  const { providers } = useStore();
+  const { go } = useNav();
+  return (
+    <>
+      <span>
+        {modelName(job, value.provider, value.model)} <span className="text-ink-2">from {providerName(providers, value.provider)}</span>
+      </span>
+      <Link onClick={() => go({ page: "settings", tab: "models" })}>Change</Link>
+    </>
+  );
+}
+
+function Models({ job, provider, ready, current, pick }: { job: Job; provider: ProviderId; ready: boolean; current: string; pick: (id: string) => void }) {
+  const speech = job === "dictation" || job === "meeting_speech";
+  const key = `${provider}:${speech}`;
+  const [query, setQuery] = useState("");
+  const [models, setModels] = useState<ModelInfo[] | null>(seen.get(key) ?? null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!ready || seen.has(key)) return;
+    api.listModels(provider, speech ? "stt" : "llm").then(
+      (l) => {
+        seen.set(key, l);
+        setModels(l);
+      },
+      (e) => setProblem(errorText(e)),
+    );
+  }, [key, ready, provider, speech]);
+
+  const words = query.trim().toLowerCase();
+  const fits = (...texts: string[]) => !words || texts.some((t) => t.toLowerCase().includes(words));
+  const [good, others] = useMemo(() => {
+    const picked = suggestions(job, provider);
+    const ids = new Set(picked.map((s) => s.id));
+    return [picked.filter((s) => fits(s.id, s.name)), (models ?? []).filter((m) => !ids.has(m.id) && fits(m.id, m.name))];
+  }, [job, provider, models, words]);
+  const price = (id: string) => models?.find((m) => m.id === id)?.price;
+
+  const row = (id: string, name: string, note?: string | null) => (
+    <button
+      key={id}
+      type="button"
+      title={id}
+      onClick={() => pick(id)}
+      className={cx("flex w-full items-baseline justify-between gap-4 rounded-md px-2.5 py-1 text-left hover:bg-well", id === current && "font-medium")}
+    >
+      <span className="truncate">{name}</span>
+      <span className="shrink-0 text-small font-normal text-ink-2">{note}</span>
+    </button>
+  );
+
+  return (
+    <div>
+      <div className="sticky top-0 bg-raised px-3.5 pb-1.5 pt-2.5">
+        <input
+          autoFocus
+          className="bare w-full"
+          value={query}
+          spellCheck={false}
+          placeholder="Find a model, or type its ID"
+          aria-label="Find a model"
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && words && pick(good[0]?.id ?? others.find((m) => m.id.toLowerCase() === words)?.id ?? query.trim())}
+        />
+      </div>
+      <div className="max-h-[340px] overflow-y-auto border-t border-rule p-1">
+        {good.map((s) => row(s.id, s.name, [s.note, price(s.id)].filter(Boolean).join(", ")))}
+        {good.length > 0 && others.length > 0 && <div className="mx-2.5 my-1 h-px bg-rule" />}
+        {others.slice(0, 250).map((m) => row(m.id, m.id, m.price))}
+        {!good.length && !others.length && words && <div className="px-2.5 py-1.5 text-ink-2">Press Enter to use “{query.trim()}”.</div>}
+        {!models && !problem && ready && <div className="px-2.5 py-1.5 text-ink-2">Loading the full list…</div>}
+        {problem && <div className="px-2.5 py-1.5 text-small text-amber">{problem}</div>}
+      </div>
     </div>
   );
 }

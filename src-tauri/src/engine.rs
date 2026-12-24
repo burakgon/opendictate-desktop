@@ -177,10 +177,12 @@ pub struct Status {
     pub act: Option<Act>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Act {
     RecordCall,
+    /// Shows a meeting.
+    Show(String),
 }
 
 /// Something to say that isn't about dictating.
@@ -377,6 +379,12 @@ impl Engine {
                 return;
             }
             let id = engine.next_id.fetch_add(1, Ordering::Relaxed);
+            let time = Duration::from_millis(match notice.act {
+                Some(Act::RecordCall) => 12_000,
+                _ if notice.error => 7000,
+                Some(_) => 5000,
+                None => 3500,
+            });
             let mut st = engine.status("notice", Mode::Dictate, id);
             st.about = if notice.error { "error" } else if notice.recording { "recording" } else { "done" };
             st.message = Some(notice.text);
@@ -384,7 +392,7 @@ impl Engine {
             st.act = notice.act;
             engine.emit_status(st);
             overlay::show(&engine.app, g.overlay_position);
-            engine.hide_later(id, Duration::from_millis(if notice.act.is_some() { 12_000 } else if notice.error { 7000 } else { 3500 }));
+            engine.hide_later(id, time);
         });
     }
 

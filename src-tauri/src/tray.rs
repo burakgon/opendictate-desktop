@@ -10,7 +10,7 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::TrayIconBuilder,
-    AppHandle, Manager, Wry,
+    AppHandle, Manager, Theme, Wry,
 };
 
 use crate::{
@@ -158,9 +158,10 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         "Meeting",
         true,
         &[
-            &MenuItem::with_id(app, "meeting:call", "Record a Call", true, Some("CmdOrCtrl+R"))?,
-            &MenuItem::with_id(app, "meeting:room", "Record the Room", true, Some("CmdOrCtrl+Shift+R"))?,
-            &MenuItem::with_id(app, "meeting:stop", "Stop Recording", true, Some("CmdOrCtrl+."))?,
+            // Through the window, which then shows the meeting, or what is in the way of it.
+            &MenuItem::with_id(app, "nav:record-call", "Record a Call", true, Some("CmdOrCtrl+R"))?,
+            &MenuItem::with_id(app, "nav:record-room", "Record the Room", true, Some("CmdOrCtrl+Shift+R"))?,
+            &MenuItem::with_id(app, "nav:record-stop", "Stop Recording", true, Some("CmdOrCtrl+."))?,
             &sep()?,
             &MenuItem::with_id(app, "nav:import", "Open a Recording…", true, Some("CmdOrCtrl+O"))?,
         ],
@@ -170,9 +171,8 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         "View",
         true,
         &[
-            &MenuItem::with_id(app, "nav:library", "Library", true, Some("CmdOrCtrl+1"))?,
-            &MenuItem::with_id(app, "nav:meetings", "Meetings", true, Some("CmdOrCtrl+2"))?,
-            &MenuItem::with_id(app, "nav:dictations", "Dictations", true, Some("CmdOrCtrl+3"))?,
+            &MenuItem::with_id(app, "nav:meetings", "Meetings", true, Some("CmdOrCtrl+1"))?,
+            &MenuItem::with_id(app, "nav:dictations", "Dictations", true, Some("CmdOrCtrl+2"))?,
             &sep()?,
             &MenuItem::with_id(app, "nav:find", "Find…", true, Some("CmdOrCtrl+F"))?,
         ],
@@ -255,6 +255,21 @@ fn open_url(app: &AppHandle, url: &str) {
     let _ = app.opener().open_url(url, None::<&str>);
 }
 
+/// The theme the user chose for the window, or none to follow the system.
+fn theme(settings: &Settings) -> Option<Theme> {
+    match settings.general.theme.as_str() {
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        _ => None,
+    }
+}
+
+pub fn sync_theme(app: &AppHandle, settings: &Settings) {
+    if let Some(w) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = w.set_theme(theme(settings));
+    }
+}
+
 /// Shows the main window, creating it on first use: when OpenDictate starts hidden in the tray
 /// (e.g. at login) no web view is loaded until the window is actually opened.
 pub fn show_main(app: &AppHandle, route: Option<&str>) {
@@ -276,14 +291,16 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
         Some(r) => format!("index.html#{r}"),
         None => "index.html".to_string(),
     };
+    let theme = app.try_state::<std::sync::Arc<crate::engine::Engine>>().and_then(|e| theme(&e.settings.read()));
     let builder = tauri::WebviewWindowBuilder::new(app, MAIN_WINDOW, tauri::WebviewUrl::App(url.into()))
         .title("OpenDictate")
+        .theme(theme)
         .inner_size(1080.0, 740.0)
         .min_inner_size(820.0, 560.0)
         .center()
         .resizable(true)
         .visible(true);
-    // macOS: a regular window with the native traffic lights over the app's own sidebar,
+    // macOS: a regular window with the native traffic lights over the app's own toolbar,
     // native corners and shadow; opaque, so no private API is needed.
     #[cfg(target_os = "macos")]
     let builder = builder

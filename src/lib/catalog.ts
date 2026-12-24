@@ -1,71 +1,124 @@
-import type { ProviderId } from "./api";
+import type { ModelRef, ProviderId, Settings } from "./api";
 
 export interface Suggestion {
   id: string;
-  label: string;
-  tags?: string[];
+  name: string;
+  /** What it is good for, in a few words. */
+  note?: string;
 }
 
-/** Hand-picked defaults shown before (and above) the live model list. */
-export const STT_SUGGESTIONS: Partial<Record<ProviderId, Suggestion[]>> = {
+type Catalog = Partial<Record<ProviderId, Suggestion[]>>;
+
+/** Shown above the full list of a provider. The first one is what a new user gets. */
+const DICTATION: Catalog = {
   openrouter: [
-    { id: "openai/gpt-transcribe", label: "GPT Transcribe", tags: ["best", "fast"] },
-    { id: "openai/gpt-4o-mini-transcribe", label: "GPT-4o mini Transcribe", tags: ["fast"] },
-    { id: "mistralai/voxtral-mini-transcribe-3-0", label: "Voxtral Mini Transcribe 3", tags: ["fast"] },
-    { id: "openai/whisper-large-v3-turbo", label: "Whisper Large v3 Turbo", tags: ["cheap"] },
-    { id: "elevenlabs/scribe-v2", label: "ElevenLabs Scribe v2", tags: ["accurate"] },
-    { id: "microsoft/mai-transcribe-2", label: "MAI-Transcribe 2", tags: ["multilingual"] },
-    { id: "google/gemini-3.5-transcribe", label: "Gemini 3.5 Transcribe" },
-    { id: "deepgram/nova-3", label: "Deepgram Nova-3" },
-    { id: "nvidia/parakeet-tdt-0.6b-v3", label: "NVIDIA Parakeet TDT v3 (English & European languages)", tags: ["fastest"] },
+    { id: "microsoft/mai-transcribe-2.5", name: "MAI-Transcribe 2.5", note: "Accurate in many languages" },
+    { id: "openai/gpt-transcribe", name: "GPT Transcribe", note: "Accurate and quick" },
+    { id: "elevenlabs/scribe-v3", name: "ElevenLabs Scribe v3", note: "Accurate" },
+    { id: "mistralai/voxtral-mini-transcribe-3-1", name: "Voxtral Mini Transcribe 3.1", note: "Quick" },
+    { id: "cohere/transcribe-2", name: "Cohere Transcribe 2", note: "Quick and inexpensive" },
+    { id: "openai/whisper-large-v3-turbo", name: "Whisper Large v3 Turbo", note: "The least expensive" },
   ],
   openai: [
-    { id: "gpt-transcribe", label: "GPT Transcribe", tags: ["best"] },
-    { id: "gpt-4o-mini-transcribe", label: "GPT-4o mini Transcribe", tags: ["fast"] },
-    { id: "whisper-1", label: "Whisper", tags: ["cheap"] },
+    { id: "gpt-transcribe", name: "GPT Transcribe", note: "Accurate and quick" },
+    { id: "gpt-4o-mini-transcribe", name: "GPT-4o mini Transcribe", note: "Less expensive" },
+    { id: "whisper-1", name: "Whisper" },
   ],
   groq: [
-    { id: "whisper-large-v3-turbo", label: "Whisper Large v3 Turbo", tags: ["fastest"] },
-    { id: "whisper-large-v3", label: "Whisper Large v3", tags: ["accurate"] },
+    { id: "whisper-large-v3-turbo", name: "Whisper Large v3 Turbo", note: "The quickest" },
+    { id: "whisper-large-v3", name: "Whisper Large v3", note: "More accurate" },
   ],
-  mistral: [{ id: "voxtral-mini-latest", label: "Voxtral Mini", tags: ["fast"] }],
+  mistral: [{ id: "voxtral-mini-latest", name: "Voxtral Mini", note: "Quick" }],
   custom: [
-    { id: "whisper-1", label: "whisper-1" },
-    { id: "Systran/faster-whisper-large-v3", label: "faster-whisper large-v3 (speaches)" },
+    { id: "whisper-1", name: "whisper-1" },
+    { id: "Systran/faster-whisper-large-v3", name: "faster-whisper large-v3", note: "For speaches" },
   ],
 };
 
-export const LLM_SUGGESTIONS: Partial<Record<ProviderId, Suggestion[]>> = {
+/** For meetings it matters that voices are told apart. */
+const MEETINGS: Catalog = {
   openrouter: [
-    { id: "anthropic/claude-haiku-5.5", label: "Claude Haiku 5.5", tags: ["fast", "smart"] },
-    { id: "openai/gpt-6-luna", label: "GPT-6 Luna", tags: ["fast", "cheap"] },
-    { id: "google/gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite", tags: ["fastest", "cheap"] },
-    { id: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash", tags: ["smart"] },
-    { id: "deepseek/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", tags: ["cheap"] },
-    { id: "openai/gpt-6.1-terra", label: "GPT-6.1 Terra", tags: ["smart"] },
-    { id: "anthropic/claude-sonnet-5.5", label: "Claude Sonnet 5.5", tags: ["best"] },
+    { id: "microsoft/mai-transcribe-2.5", name: "MAI-Transcribe 2.5", note: "Tells voices apart, many languages" },
+    { id: "elevenlabs/scribe-v3", name: "ElevenLabs Scribe v3", note: "Tells voices apart" },
+    { id: "deepgram/nova-3", name: "Deepgram Nova-3", note: "Tells voices apart" },
+    { id: "openai/whisper-large-v3-turbo", name: "Whisper Large v3 Turbo", note: "Inexpensive, doesn’t tell voices apart" },
   ],
   openai: [
-    { id: "gpt-6-luna", label: "GPT-6 Luna", tags: ["fast", "cheap"] },
-    { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", tags: ["smart"] },
-    { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", tags: ["best"] },
+    { id: "gpt-4o-transcribe-diarize", name: "GPT-4o Transcribe Diarize", note: "Tells voices apart" },
+    { id: "whisper-1", name: "Whisper", note: "Doesn’t tell voices apart" },
+  ],
+  mistral: [{ id: "voxtral-mini-latest", name: "Voxtral Mini", note: "Tells voices apart" }],
+  groq: [{ id: "whisper-large-v3-turbo", name: "Whisper Large v3 Turbo", note: "Quick, doesn’t tell voices apart" }],
+  custom: DICTATION.custom,
+};
+
+const TEXT: Catalog = {
+  chatgpt: [
+    { id: "gpt-6-luna", name: "GPT-6 Luna", note: "Quick" },
+    { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", note: "The best choice for summaries" },
+    { id: "gpt-6.3-astra", name: "GPT-6.3 Astra", note: "The strongest, uses more of your plan" },
+  ],
+  openrouter: [
+    { id: "anthropic/claude-haiku-5.5", name: "Claude Haiku 5.5", note: "Quick" },
+    { id: "openai/gpt-6-luna", name: "GPT-6 Luna", note: "Quick" },
+    { id: "anthropic/claude-sonnet-5.6", name: "Claude Sonnet 5.6", note: "Writes the best summaries" },
+    { id: "openai/gpt-6.2-sol", name: "GPT-6.2 Sol", note: "Good summaries" },
+    { id: "google/gemini-4-hydrogen", name: "Gemini 4 Hydrogen", note: "Good summaries" },
+    { id: "mistralai/mistral-5-flash", name: "Mistral 5 Flash", note: "The least expensive" },
+  ],
+  openai: [
+    { id: "gpt-6-luna", name: "GPT-6 Luna", note: "Quick" },
+    { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", note: "Good summaries" },
+    { id: "gpt-6.1-terra", name: "GPT-6.1 Terra", note: "In between" },
   ],
   anthropic: [
-    { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", tags: ["fast"] },
-    { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", tags: ["smart"] },
-    { id: "claude-opus-5-5", label: "Claude Opus 5.5", tags: ["best"] },
+    { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", note: "Quick" },
+    { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", note: "Writes the best summaries" },
+    { id: "claude-opus-5-6", name: "Claude Opus 5.6", note: "The strongest" },
   ],
   gemini: [
-    { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite", tags: ["fastest"] },
-    { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", tags: ["smart"] },
+    { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash Lite", note: "Quick" },
+    { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", note: "Good summaries" },
   ],
   mistral: [
-    { id: "mistral-small-latest", label: "Mistral Small", tags: ["fast"] },
-    { id: "mistral-large-latest", label: "Mistral Large", tags: ["smart"] },
+    { id: "mistral-small-latest", name: "Mistral Small", note: "Quick" },
+    { id: "mistral-large-latest", name: "Mistral Large", note: "Good summaries" },
   ],
-  groq: [],
-  custom: [],
 };
+
+/** What a model is needed for. */
+export type Job = "dictation" | "polish" | "command" | "meeting_speech" | "meeting_text";
+
+export function suggestions(job: Job, provider: ProviderId): Suggestion[] {
+  return (job === "dictation" ? DICTATION : job === "meeting_speech" ? MEETINGS : TEXT)[provider] ?? [];
+}
+
+export function modelName(job: Job, provider: ProviderId, id: string): string {
+  return suggestions(job, provider).find((s) => s.id === id)?.name ?? id;
+}
+
+/** The model to begin with when a provider is chosen for a job. */
+export function firstModel(job: Job, provider: ProviderId): string {
+  const all = suggestions(job, provider);
+  const good = job === "meeting_text" ? all.find((s) => /summaries/.test(s.note ?? "")) : undefined;
+  return (good ?? all[0])?.id ?? "";
+}
+
+/** Gives every job whose provider isn't set up to one that is. */
+export function fitModels(s: Settings, usable: (id: ProviderId) => boolean) {
+  const choose = (job: Job, now: ModelRef, order: ProviderId[]): ModelRef => {
+    if (usable(now.provider)) return now;
+    const provider = order.find((p) => usable(p) && firstModel(job, p));
+    return provider ? { provider, model: firstModel(job, provider) } : now;
+  };
+  const speech: ProviderId[] = ["openrouter", "openai", "mistral", "groq", "custom"];
+  const text: ProviderId[] = ["chatgpt", "openrouter", "anthropic", "openai", "gemini", "mistral"];
+  s.dictation.stt = choose("dictation", s.dictation.stt, speech);
+  s.meetings.stt = choose("meeting_speech", s.meetings.stt, speech);
+  s.dictation.polish_model = choose("polish", s.dictation.polish_model, text);
+  s.command.llm = choose("command", s.command.llm, text);
+  s.meetings.llm = choose("meeting_text", s.meetings.llm, text);
+}
 
 export const LANGUAGES: { code: string; name: string }[] = [
   { code: "auto", name: "Auto-detect" },
@@ -111,13 +164,3 @@ export const LANGUAGES: { code: string; name: string }[] = [
   { code: "kk", name: "Kazakh" },
   { code: "sw", name: "Swahili" },
 ];
-
-export const TAG_STYLE: Record<string, string> = {
-  fast: "bg-emerald-500/15 text-emerald-300",
-  fastest: "bg-emerald-500/15 text-emerald-300",
-  cheap: "bg-sky-500/15 text-sky-300",
-  accurate: "bg-violet-500/15 text-violet-300",
-  smart: "bg-violet-500/15 text-violet-300",
-  best: "bg-amber-500/15 text-amber-300",
-  multilingual: "bg-fuchsia-500/15 text-fuchsia-300",
-};

@@ -1,6 +1,6 @@
-//! The floating status pill shown while listening / thinking.
+//! The strip shown at the edge of the screen while listening and working.
 //!
-//! On macOS it is a native HUD panel (see `crate::macos::overlay`): no web view, never takes
+//! On macOS it is a native panel (see `crate::macos::overlay`): no web view, never takes
 //! focus, floats above full-screen apps.
 //!
 //! On Wayland compositors that support `wlr-layer-shell` (KDE Plasma, Hyprland, Sway, ...)
@@ -25,8 +25,13 @@ const MARGIN: i32 = 28;
 
 /// Creates the (hidden) overlay. Must be called on the main thread.
 #[cfg(target_os = "macos")]
-pub fn create(_app: &AppHandle, position: OverlayPosition) -> tauri::Result<()> {
-    crate::macos::overlay::create(position);
+pub fn create(app: &AppHandle, position: OverlayPosition) -> tauri::Result<()> {
+    use crate::{engine::Act, meetings, tray};
+    let app = app.clone();
+    crate::macos::overlay::create(position, move |act| match act {
+        Act::RecordCall => meetings::commands::toggle(&app, Some(meetings::store::Kind::Computer)),
+        Act::Show(id) => tray::show_main(&app, Some(&format!("meeting/{id}"))),
+    });
     Ok(())
 }
 

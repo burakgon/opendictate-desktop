@@ -1,202 +1,381 @@
 @import "tailwindcss";
-@import "@fontsource-variable/inter";
-@import "@fontsource-variable/jetbrains-mono";
+
+/*
+ * One page, ruled like a steno pad. The margin says who and when, the other side of the line what.
+ * The line is grey, and red while a meeting is being recorded. Controls take the accent colour of
+ * the system; red means recording, amber means that something needs the user.
+ */
 
 @theme {
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --color-*: initial;
+  --color-paper: var(--paper);
+  --color-raised: var(--raised);
+  --color-well: var(--well);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-rule: var(--rule);
+  --color-edge: var(--edge);
+  --color-accent: var(--accent);
+  --color-link: var(--link);
+  --color-on-accent: var(--on-accent);
+  --color-red: var(--red);
+  --color-amber: var(--amber);
+  --color-shade: rgb(0 0 0 / 0.28);
+  /* On the strip, which is dark in every theme. */
+  --color-white-2: rgb(255 255 255 / 0.6);
+  --color-white-amber: #f0b45e;
 
-  --color-ink-950: #07070c;
-  --color-ink-900: #0c0c14;
-  --color-ink-850: #11111b;
-  --color-ink-800: #161622;
-  --color-ink-700: #1f1f2e;
-  --color-ink-600: #2a2a3d;
+  --font-*: initial;
+  --font-sans: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", Menlo, monospace;
 
-  --color-brand-300: #c4b5fd;
-  --color-brand-400: #a78bfa;
-  --color-brand-500: #8b5cf6;
-  --color-brand-600: #7c3aed;
-  --color-accent-400: #22d3ee;
-  --color-accent-500: #06b6d4;
+  --text-*: initial;
+  --text-small: 12px;
+  --text-small--line-height: 17px;
+  --text-base: 13px;
+  --text-base--line-height: 19px;
+  --text-read: 15px;
+  --text-read--line-height: 24px;
+  --text-title: 22px;
+  --text-title--line-height: 28px;
 
-  --animate-pulse-ring: pulse-ring 1.6s cubic-bezier(0.2, 0.6, 0.4, 1) infinite;
-  --animate-shimmer: shimmer 1.8s linear infinite;
-  /* "backwards", not "both": an animation that keeps applying its last frame keeps the element a
-     stacking context, and the cards after it would then cover any dropdown inside it. */
-  --animate-fade-in: fade-in 0.35s ease-out backwards;
-  --animate-float: float 6s ease-in-out infinite;
+  --spacing: 4px;
 
-  @keyframes pulse-ring {
-    0% {
-      transform: scale(0.85);
-      opacity: 0.7;
-    }
-    100% {
-      transform: scale(2.1);
-      opacity: 0;
-    }
+  --radius-*: initial;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 9px;
+
+  --shadow-*: initial;
+  --shadow-pop: 0 0 0 0.5px rgb(0 0 0 / 0.16), 0 8px 28px rgb(0 0 0 / 0.18);
+
+  --animate-*: initial;
+  --ease-*: initial;
+}
+
+:root {
+  color-scheme: light dark;
+  --margin: clamp(164px, calc(50vw - 372px), 300px);
+
+  --paper: #ffffff;
+  --raised: #ffffff;
+  --well: #f2f2f3;
+  --ink: #1c1c1e;
+  --ink-2: #636368;
+  --ink-3: #8b8b91;
+  --rule: #dedee1;
+  --edge: #c9c9ce;
+  --red: #e0241b;
+  --amber: #9a5700;
+  --accent: #0a66d8;
+  --on-accent: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1e1e20;
+    --raised: #2a2a2d;
+    --well: #2b2b2e;
+    --ink: #eaeaec;
+    --ink-2: #a3a3aa;
+    --ink-3: #7e7e86;
+    --rule: #3a3a3e;
+    --edge: #505056;
+    --red: #ff5147;
+    --amber: #eeb057;
+    --accent: #3f8cff;
   }
-  @keyframes shimmer {
-    0% {
-      background-position: -200% 0;
-    }
-    100% {
-      background-position: 200% 0;
-    }
-  }
-  @keyframes fade-in {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-  @keyframes float {
-    0%,
-    100% {
-      transform: translateY(0);
-    }
-    50% {
-      transform: translateY(-6px);
-    }
+}
+
+/* The colour the user chose for their system, where the web view knows it. What stands on it is
+   white, or black on the light ones. */
+@supports (color: oklch(from AccentColor l c h)) {
+  :root {
+    --accent: AccentColor;
+    --on-accent: oklch(from AccentColor clamp(0, (0.78 - l) * 1000, 1) 0 0);
   }
 }
 
 :root {
-  color-scheme: dark;
-  font-feature-settings: "cv11", "ss01", "ss03";
-  -webkit-font-smoothing: antialiased;
+  --link: color-mix(in oklab, var(--accent) 88%, black);
 }
 
-html,
-body,
-#root {
-  height: 100%;
-  margin: 0;
-  background: transparent;
-  overflow: hidden;
-  user-select: none;
-  -webkit-user-select: none;
+@media (prefers-color-scheme: dark) {
+  :root {
+    --link: color-mix(in oklab, var(--accent) 72%, white);
+  }
 }
 
-body {
-  font-family: var(--font-sans);
-  color: #e7e7f0;
-  cursor: default;
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  html {
+    font: 13px/19px var(--font-sans);
+    color: var(--ink);
+    background: var(--paper);
+    accent-color: var(--accent);
+    -webkit-text-size-adjust: none;
+    font-synthesis: none;
+  }
+
+  /* Linux and Windows: the window draws its own frame, and its corners are see-through. */
+  html:not(.mac):not(.plain) {
+    background: transparent;
+  }
+
+  body {
+    overflow: hidden;
+    cursor: default;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .selectable,
+  .selectable * {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .selectable {
+    cursor: auto;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
+  }
+
+  button {
+    cursor: default;
+  }
+
+  a,
+  .link {
+    color: var(--link);
+  }
+
+  .link:hover,
+  a:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  :focus {
+    outline: none;
+  }
+
+  :focus-visible {
+    outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    outline-offset: 1px;
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    flex: none;
+  }
+
+  textarea {
+    resize: none;
+  }
+
+  html:not(.mac) * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--edge) transparent;
+  }
 }
 
-input,
-textarea,
-[contenteditable],
-.selectable {
-  user-select: text;
-  -webkit-user-select: text;
+@layer components {
+  .frame {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
+    background: var(--paper);
+  }
+
+  html:not(.mac):not(.plain) .frame {
+    border: 1px solid var(--edge);
+    border-radius: 9px;
+  }
+
+  html.maximized .frame {
+    border: 0;
+    border-radius: 0;
+  }
+
+  /* The line. */
+  .frame::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--margin);
+    width: 1px;
+    background: var(--rule);
+    pointer-events: none;
+    z-index: 20;
+  }
+
+  html[data-recording] .frame::before {
+    background: var(--red);
+  }
+
+  .entry {
+    display: grid;
+    grid-template-columns: var(--margin) minmax(0, 1fr);
+  }
+
+  .entry > .aside {
+    padding: 0 20px 0 14px;
+    text-align: right;
+    min-width: 0;
+  }
+
+  .entry > .main {
+    padding: 0 32px 0 28px;
+    max-width: 760px;
+    min-width: 0;
+    overflow-wrap: break-word;
+    text-wrap: pretty;
+  }
+
+  .control {
+    height: 28px;
+    border: 1px solid var(--edge);
+    border-radius: 6px;
+    background: var(--raised);
+    color: var(--ink);
+  }
+
+  .control:disabled,
+  .control[aria-disabled="true"] {
+    opacity: 0.45;
+  }
+
+  .field {
+    padding: 0 8px;
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
+  }
+
+  textarea.field {
+    height: auto;
+    padding: 5px 8px;
+  }
+
+  .field::placeholder,
+  .bare::placeholder {
+    color: var(--ink-3);
+  }
+
+  .field:focus {
+    border-color: var(--accent);
+    outline: 3px solid color-mix(in srgb, var(--accent) 25%, transparent);
+    outline-offset: 0;
+  }
+
+  /* Text that is edited where it stands. */
+  .bare {
+    background: none;
+    border: 0;
+    padding: 0;
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
+  }
+
+  .bare:focus-visible,
+  .bare:focus {
+    outline: none;
+  }
+
+  [contenteditable] {
+    outline: none;
+    cursor: text;
+  }
+
+  [contenteditable]:focus {
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 9%, transparent);
+    border-radius: 1px;
+  }
+
+  /* What could be filled in here, for those who point at the line. */
+  [data-hint]:empty::before {
+    content: attr(data-hint);
+    font-weight: 400;
+    color: var(--ink-3);
+    opacity: 0;
+  }
+
+  .entry:hover [data-hint]:empty::before,
+  [data-hint]:empty:focus::before {
+    opacity: 1;
+  }
+
+  .press:active {
+    background: var(--well);
+  }
+
+  .key {
+    display: inline-block;
+    min-width: 20px;
+    padding: 0 5px;
+    border: 1px solid var(--edge);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    font-size: 12px;
+    line-height: 18px;
+    text-align: center;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+
+  /* At the edge of the screen while the user speaks. */
+  .strip {
+    --red: #ff5147;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 40px;
+    max-width: 448px;
+    padding: 8px 14px;
+    border: 1px solid rgb(255 255 255 / 0.14);
+    border-radius: 10px;
+    background: #1c1c1e;
+    color: #f5f5f7;
+    box-shadow: 0 4px 14px rgb(0 0 0 / 0.3);
+  }
+
+  /* The end of what has been said so far. */
+  .caret {
+    display: inline-block;
+    width: 2px;
+    height: 1.1em;
+    margin-left: 2px;
+    vertical-align: -0.2em;
+    background: var(--red);
+    animation: blink 1.1s steps(1) infinite;
+  }
 }
 
-::selection {
-  background: rgba(139, 92, 246, 0.45);
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
 }
 
-/* Window frame */
-.app-frame {
-  background:
-    radial-gradient(1200px 600px at -10% -20%, rgba(139, 92, 246, 0.16), transparent 60%),
-    radial-gradient(900px 500px at 110% 120%, rgba(6, 182, 212, 0.12), transparent 60%),
-    #0b0b13;
-}
-
-.maximized .app-frame {
-  border-radius: 0 !important;
-}
-
-/* macOS draws the window frame, corners and shadow itself. */
-.platform-macos .app-frame {
-  border-radius: 0 !important;
-  border-width: 0 !important;
-}
-
-/* Scrollbars */
-.scroll-area {
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-}
-.scroll-area::-webkit-scrollbar {
-  width: 10px;
-}
-.scroll-area::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: 999px;
-  border: 3px solid transparent;
-  background-clip: content-box;
-}
-.scroll-area::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.16);
-  border: 3px solid transparent;
-  background-clip: content-box;
-}
-
-.text-gradient {
-  background: linear-gradient(100deg, #c4b5fd 0%, #a5b4fc 40%, #67e8f9 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-/* Soft colour glows. Radial gradients rather than `filter: blur()`: no compositing artefacts in
-   WebKit, and far cheaper to draw. */
-.glow-brand {
-  border-radius: 9999px;
-  background: radial-gradient(closest-side, rgba(139, 92, 246, 0.2), rgba(139, 92, 246, 0.09) 50%, rgba(139, 92, 246, 0) 100%);
-}
-.glow-accent {
-  border-radius: 9999px;
-  background: radial-gradient(closest-side, rgba(6, 182, 212, 0.15), rgba(6, 182, 212, 0.06) 50%, rgba(6, 182, 212, 0) 100%);
-}
-
-.brand-gradient {
-  background: linear-gradient(135deg, #8b5cf6 0%, #6366f1 55%, #06b6d4 100%);
-}
-
-.shimmer-text {
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.45) 0%, #fff 50%, rgba(255, 255, 255, 0.45) 100%);
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: var(--animate-shimmer);
-}
-
-.card {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.025));
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  border-radius: 16px;
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
-}
-
-.kbd {
-  font-family: var(--font-mono);
-  background: linear-gradient(180deg, #2a2a3d, #1d1d2b);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-bottom-width: 3px;
-  border-radius: 8px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
-}
-
-textarea {
-  resize: vertical;
-}
-
-/* ---------------------------------------------------------------------------------------- */
-/* Overlay                                                                                  */
-/* ---------------------------------------------------------------------------------------- */
-
-.overlay-body {
-  margin: 0;
-  background: transparent !important;
-  overflow: hidden;
-  height: 100vh;
+@media (prefers-reduced-motion: reduce) {
+  .caret {
+    animation: none;
+  }
 }

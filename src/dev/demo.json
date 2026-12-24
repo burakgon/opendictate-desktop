@@ -1,0 +1,213 @@
+{
+ "lines": [
+  [0.0, 3.9, 0, "Morning everyone. Can you hear me? I think I was on mute."],
+  [4.6, 8.9, 1, "Now we can hear you, Tom. It's pouring here in Melbourne, by the way."],
+  [9.5, 11.1, 2, "It always is when I ask."],
+  [11.9, 23.0, 0, "All right, let's start. Four things today: the outage last week, pricing, the hiring decision, and the conference in Lisbon. Arjun, do you want to go first?"],
+  [23.5, 33.7, 3, "Sure, so on the 3rd of December the main database was down for 43 minutes. The reason was that we rebuilt an index during the day, and it locked the orders table."],
+  [34.2, 35.9, 4, "How many customers noticed?"],
+  [36.7, 43.6, 3, "About 210. We got 31 support tickets, and two of the larger accounts asked for a credit."],
+  [45.0, 46.3, 0, "Do we give them the credit?"],
+  [47.6, 53.1, 4, "I would. It's roughly 400 dollars together, and Hanson Logistics renews in January."],
+  [54.4, 58.2, 0, "Fine. Agreed. Priya, can you sort that out with them?"],
+  [58.7, 60.9, 4, "Yes, I'll write to both of them today."],
+  [62.0, 74.3, 3, "To make sure this doesn't happen again, index rebuilds will only run on Sunday nights from now on, and I'm writing a runbook. You'll have it by Wednesday. Should we also move to a managed database?"],
+  [74.6, 83.7, 3, "I keep hearing good things. We looked at it in the summer. It would cost about three times as much, and it wouldn't have helped here. I'd leave it."],
+  [84.3, 94.4, 0, "Okay, then we leave it. Next, pricing. The proposal is to raise the Pro plan from 12 to 15 dollars a month, starting on the 1st of February."],
+  [94.7, 95.0, 0, "Kate."],
+  [96.6, 107.5, 1, "So, our costs per customer went up by 18% this year, and we haven't touched the price since 2023. The three closest competitors are between 16 and 20 dollars."],
+  [108.8, 116.2, 2, "I'm a bit worried about the existing customers. Last time we changed something without telling them, it was all over the forum."],
+  [117.5, 123.2, 1, "That's fair. We could keep the old price for everyone who is already a customer, for 12 months."],
+  [124.5, 128.6, 4, "I like that. Then support doesn't have to explain it a thousand times."],
+  [129.3, 136.6, 0, "So, 15 dollars for new customers, existing customers keep 12 dollars for a year. Everyone happy with that?"],
+  [137.3, 138.9, 2, "Yes, works for me."],
+  [139.9, 140.4, 1, "Yes."],
+  [141.6, 150.5, 3, "One problem with the date though. The billing system is frozen until the middle of February because of the tax changes. I can't change prices on the 1st."],
+  [151.9, 153.4, 0, "Ah, when could you do it?"],
+  [154.8, 156.7, 3, "The 1st of March would be safe."],
+  [157.2, 161.3, 0, "Then it's the 1st of March. Kate, will you prepare the announcement?"],
+  [162.4, 168.0, 1, "I will. I'd like Nora to read it before it goes out. You'll get a draft by the end of January."],
+  [169.1, 169.8, 2, "Happy to."],
+  [170.8, 176.9, 1, "There's also the question of whether we keep the free plan at all. 40% of our support time goes into it."],
+  [177.5, 182.1, 4, "Careful with that. Almost a third of the paying customers started on the free plan."],
+  [183.0, 188.7, 0, "I don't think we can settle that today. Let's look at the numbers first and come back to it in January."],
+  [189.3, 190.5, 2, "Who gets the numbers?"],
+  [191.9, 202.1, 0, "Good question. Let's see who has time after the holidays. Hiring. We have two candidates for the support role, Lena and Marcus. Priya."],
+  [203.1, 212.8, 4, "Both were good. Marcus has more experience, but he can only start in May. Lena can start on the 2nd of February, and she speaks German and French, which we really need."],
+  [213.6, 217.9, 4, "I talked to Lena too. She was great with the difficult customer exercise."],
+  [219.3, 221.7, 0, "Then let's go with Lena. What do we offer?"],
+  [222.9, 227.5, 4, "She asked for 52,000. The budget is 54, so that's fine."],
+  [228.9, 232.8, 0, "Good. Please send her the offer tomorrow, and be nice to Marcus."],
+  [234.2, 235.9, 4, "Of course, I'll call him."],
+  [236.9, 242.5, 2, "Before I forget, could we do an Android app next quarter? People keep asking for it."],
+  [243.3, 250.2, 3, "Not next quarter. We are two people until the new developer has settled in. I'd rather not promise anything."],
+  [251.3, 259.0, 0, "Agreed. Not next quarter. Last one, the conference in Lisbon. Do we go, and with how many people?"],
+  [259.6, 266.6, 2, "I'd say three, Kate, Arjun and me. The early tickets are 390 euros each until Friday."],
+  [267.3, 270.5, 3, "I'd honestly rather stay here and finish the migration."],
+  [271.8, 274.0, 2, "Then it's Kate and me, two tickets."],
+  [274.5, 277.7, 0, "Two then. Nora, please buy them before Friday."],
+  [278.1, 286.5, 2, "I'll do it this afternoon, and I'll look for a hotel, but I can't promise we stay under the budget. Everything is crazy expensive that week."],
+  [287.6, 298.9, 0, "Do what you can. Anything else? No? Then we talk again on Tuesday the 6th of January at 10. Have a good break, everyone. Bye."],
+  [296.8, 298.8, 1, "Thanks, you too. Bye."],
+  [299.8, 300.5, 3, "Bye-bye."],
+  [301.3, 301.9, 2, "See you."]
+ ],
+ "summary": {
+  "overview": "The Pro plan goes from 12 to 15 dollars a month for new customers on 1 March; existing customers keep the old price for a year. Lena gets the offer for the support role, and Kate and Nora go to Lisbon. After the outage on 3 December, two larger accounts get a credit and indexes are only rebuilt on Sunday nights. Whether to keep the free plan was put off until January.",
+  "decisions": [
+   {
+    "text": "The two larger accounts that asked for a credit after the outage get it, about 400 dollars together.",
+    "refs": [7, 8, 9]
+   },
+   {
+    "text": "Indexes are rebuilt on Sunday nights only.",
+    "refs": [11]
+   },
+   {
+    "text": "No move to a managed database: it would cost three times as much, and it would not have helped here.",
+    "refs": [12, 13]
+   },
+   {
+    "text": "New customers pay 15 dollars for the Pro plan from 1 March, not 1 February as proposed: the billing system is frozen until the middle of February.",
+    "refs": [19, 22, 24, 25]
+   },
+   {
+    "text": "Existing customers keep the price of 12 dollars for 12 months.",
+    "refs": [17, 19, 20, 21]
+   },
+   {
+    "text": "Lena gets the offer for the support role. She can start on 2 February and speaks German and French; Marcus has more experience but could only start in May.",
+    "refs": [33, 35, 36, 37]
+   },
+   {
+    "text": "No Android app next quarter.",
+    "refs": [40, 41]
+   }
+  ],
+  "actions": [
+   {
+    "task": "Write to the two accounts about their credit",
+    "owner": "Priya",
+    "due": "today",
+    "due_date": "2025-12-15",
+    "refs": [9, 10],
+    "done": false
+   },
+   {
+    "task": "Write the runbook for index rebuilds",
+    "owner": "Arjun",
+    "due": "Wednesday",
+    "due_date": "2025-12-17",
+    "refs": [11],
+    "done": false
+   },
+   {
+    "task": "Buy two early tickets for Lisbon",
+    "owner": "Nora",
+    "due": "this afternoon, before the price goes up on Friday",
+    "due_date": "2025-12-15",
+    "refs": [42, 44, 45, 46],
+    "done": false
+   },
+   {
+    "task": "Send Lena the offer: she asked for 52,000, the budget is 54,000",
+    "owner": "Priya",
+    "due": "tomorrow",
+    "due_date": "2025-12-16",
+    "refs": [36, 37],
+    "done": false
+   },
+   {
+    "task": "Call Marcus and turn him down kindly",
+    "owner": "Priya",
+    "due": null,
+    "due_date": null,
+    "refs": [37, 38],
+    "done": false
+   },
+   {
+    "task": "Draft the announcement of the new price and have Nora read it",
+    "owner": "Kate",
+    "due": "end of January",
+    "due_date": "2026-01-31",
+    "refs": [25, 26, 27],
+    "done": false
+   },
+   {
+    "task": "Change the price in the billing system",
+    "owner": "Arjun",
+    "due": "1 March",
+    "due_date": "2026-03-01",
+    "refs": [22, 24, 25],
+    "done": false
+   },
+   {
+    "task": "Look for a hotel in Lisbon; it may go over the budget",
+    "owner": "Nora",
+    "due": null,
+    "due_date": null,
+    "refs": [46, 47],
+    "done": false
+   }
+  ],
+  "topics": [
+   {
+    "title": "Outage on 3 December",
+    "points": [
+     {
+      "text": "The main database was down for 43 minutes because an index was rebuilt during the day and locked the orders table.",
+      "refs": [4]
+     },
+     {
+      "text": "About 210 customers noticed. There were 31 support tickets.",
+      "refs": [6]
+     },
+     {
+      "text": "Hanson Logistics, one of the two accounts that asked for a credit, renews in January.",
+      "refs": [8]
+     }
+    ]
+   },
+   {
+    "title": "Price of the Pro plan",
+    "points": [
+     {
+      "text": "Costs per customer went up by 18% this year, the price has not changed since 2023, and the three closest competitors charge 16 to 20 dollars.",
+      "refs": [15]
+     },
+     {
+      "text": "Nora was worried about existing customers, because an earlier change that nobody had announced was all over the forum. That is why they keep their price for a year.",
+      "refs": [16, 17, 18]
+     }
+    ]
+   },
+   {
+    "title": "Conference in Lisbon",
+    "points": [
+     {
+      "text": "Kate and Nora go. Arjun would rather stay and finish the migration.",
+      "refs": [42, 43, 44]
+     },
+     {
+      "text": "Early tickets are 390 euros each until Friday.",
+      "refs": [42]
+     }
+    ]
+   }
+  ],
+  "questions": [
+   {
+    "text": "Should the free plan stay? It takes 40% of the support time, but almost a third of the paying customers started on it. To be decided in January, with numbers.",
+    "refs": [28, 29, 30]
+   },
+   {
+    "text": "Who puts these numbers together?",
+    "refs": [31, 32]
+   }
+  ],
+  "language": "English",
+  "template": "team",
+  "model": "gpt-6.2-sol",
+  "written": 0
+ }
+}
