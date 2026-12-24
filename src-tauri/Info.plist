@@ -7,6 +7,9 @@
   <!-- Asked for the first time a call is recorded (macOS 14.4 and later). -->
   <key>NSAudioCaptureUsageDescription</key>
   <string>When you record a call, OpenDictate also listens to what your Mac plays, so that everyone in the call is written down.</string>
+  <!-- The icon with light, dark and tinted versions in Assets.car, for macOS 26 and later. -->
+  <key>CFBundleIconName</key>
+  <string>OpenDictate</string>
   <!-- A menu bar app: the Dock icon appears only while the OpenDictate window is open. -->
   <key>LSUIElement</key>
   <true/>

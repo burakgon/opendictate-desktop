@@ -164,12 +164,14 @@ opendictate toggle            start dictating, or stop
 opendictate command           start a spoken command, or stop
 opendictate stop | cancel     stop and write it down, or throw it away
 opendictate retry             try the last failed transcription again
-opendictate action <id>       a quick action for the selected text: fix, formal, shorter, english, bullets, explain
-opendictate meeting [what]    record a meeting, or end it: call, room, stop, pause, resume, mute, unmute
-opendictate show [page]       open the window: meetings, dictations, dictation, commands, meeting-settings, models, settings
-opendictate update            install the latest version and restart (macOS, Windows, AppImage)
+opendictate action <id>       run a quick action on the selected text
+opendictate meeting [what]    record a meeting, or end it
+opendictate show [page]       open the window
+opendictate update            install the latest version and restart
 opendictate --hidden          start in the background
 ```
+
+Quick actions: `fix`, `formal`, `shorter`, `english`, `bullets`, `explain`, and your own. Meetings: `call`, `room`, `stop`, `pause`, `resume`, `mute`, `unmute`. Pages: `meetings`, `dictations`, `dictation`, `commands`, `meeting-settings`, `models`, `settings`.
 
 ## Privacy
 

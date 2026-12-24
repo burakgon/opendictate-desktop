@@ -18,7 +18,9 @@ use std::{
 };
 
 use anyhow::{anyhow, Context, Result};
-use cpal::traits::{DeviceTrait, HostTrait};
+use cpal::traits::DeviceTrait;
+#[cfg(not(target_os = "linux"))]
+use cpal::traits::HostTrait;
 use parking_lot::Mutex;
 
 use super::speech::{samples, RATE};
