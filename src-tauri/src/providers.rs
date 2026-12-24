@@ -177,7 +177,7 @@ impl Endpoint {
         let base_url = if cfg.base_url.trim().is_empty() { info.base_url.to_string() } else { normalize_base_url(&cfg.base_url) };
         let api_key = cfg.api_key.trim().to_string();
         if info.needs_key && api_key.is_empty() {
-            return Err(Refused { status: 401, text: format!("No API key set for {}. Add one under Models.", info.name) }.into());
+            return Err(Refused { status: 401, text: format!("There is no key for {} yet. Add it in the settings, under Models.", info.name) }.into());
         }
         Ok(Self { info, base_url: base_url.trim_end_matches('/').to_string(), api_key })
     }
@@ -186,12 +186,14 @@ impl Endpoint {
         format!("{}/{}", self.base_url, path.trim_start_matches('/'))
     }
 
+    /// What to call it in a sentence.
+    pub fn who(&self) -> &str {
+        if self.info.id == "custom" { &self.base_url } else { self.info.name }
+    }
+
     pub fn unreachable(&self, e: &reqwest::Error) -> anyhow::Error {
-        match self.info.id {
-            "custom" => Unreachable::new(&self.base_url, "Is the server running?", e),
-            _ => Unreachable::new(self.info.name, "Check your internet connection.", e),
-        }
-        .into()
+        let hint = if self.info.id == "custom" { "Is the server running?" } else { "Check your internet connection." };
+        Unreachable::new(self.who(), hint, e).into()
     }
 
     pub fn auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -236,30 +238,35 @@ pub async fn warm_up(http: &reqwest::Client, ep: &Endpoint) {
     let _ = http.head(&ep.base_url).timeout(Duration::from_secs(5)).send().await;
 }
 
-pub async fn error_from(resp: reqwest::Response, what: &str) -> anyhow::Error {
-    let status = resp.status();
-    let body = resp.text().await.unwrap_or_default();
-    let detail = serde_json::from_str::<Value>(&body)
-        .ok()
-        .and_then(|v| {
-            v.pointer("/error/message")
-                .or_else(|| v.get("message"))
-                .or_else(|| v.get("error"))
-                .or_else(|| v.get("detail"))
-                .map(|m| match m {
-                    Value::String(s) => s.clone(),
-                    other => other.to_string(),
-                })
-        })
-        .unwrap_or_else(|| body.chars().take(300).collect());
-    let hint = match status.as_u16() {
-        401 | 403 => " - check your API key",
-        402 => " - your account is out of credits",
-        404 => " - check the model name and base URL",
-        429 => " - rate limited, try again in a moment",
-        _ => "",
+/// What a refusal means, in plain words. The provider's own go to the log, and to the user where
+/// they are the only explanation there is.
+pub fn refused(who: &str, status: u16, body: &str) -> Refused {
+    let v: Value = serde_json::from_str(body).unwrap_or_default();
+    let detail = ["/error/message", "/response/error/message", "/message", "/error", "/detail"]
+        .iter()
+        .find_map(|p| v.pointer(p))
+        .map(|m| m.as_str().map_or_else(|| m.to_string(), str::to_string))
+        .unwrap_or_else(|| body.trim().to_string());
+    let detail: String = detail.chars().take(300).collect();
+    log::warn!("{who} answered {status}: {detail}");
+    // OpenAI says so with the status for too many requests.
+    let status = if body.contains("insufficient_quota") { 402 } else { status };
+    let text = match status {
+        401 => format!("{who} didn't accept the key."),
+        402 => format!("There is no credit left at {who}."),
+        413 => format!("That was too large for {who}."),
+        429 => format!("{who} is getting too many requests at the moment. Try again in a little while."),
+        500..=599 => format!("{who} has a problem at the moment. Try again in a little while."),
+        _ if detail.is_empty() => format!("{who} refused ({status})."),
+        404 => format!("{who} doesn't know this model or address: {detail}"),
+        _ => format!("{who} refused: {detail}"),
     };
-    Refused { status: status.as_u16(), text: format!("{what} failed ({status}){hint}: {detail}") }.into()
+    Refused { status, text }
+}
+
+pub async fn error_from(resp: reqwest::Response, ep: &Endpoint) -> anyhow::Error {
+    let status = resp.status().as_u16();
+    refused(ep.who(), status, &resp.text().await.unwrap_or_default()).into()
 }
 
 pub struct SttRequest<'a> {
@@ -349,7 +356,7 @@ pub async fn transcribe(http: &reqwest::Client, ep: &Endpoint, req: SttRequest<'
         break resp;
     };
     if !resp.status().is_success() {
-        return Err(error_from(resp, "Transcription").await);
+        return Err(error_from(resp, ep).await);
     }
     let v: Value = resp.json().await?;
     let text = v
@@ -496,14 +503,10 @@ pub async fn chat(http: &reqwest::Client, ep: &Endpoint, model: &str, messages: 
                 schema = None;
                 continue;
             }
-            let detail = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|v| v.pointer("/error/message").and_then(Value::as_str).map(str::to_string))
-                .unwrap_or_else(|| text.chars().take(300).collect());
-            bail!("Language model request failed ({status}): {detail}");
+            return Err(refused(ep.who(), status.as_u16(), &text).into());
         }
         if !resp.status().is_success() {
-            return Err(error_from(resp, "Language model request").await);
+            return Err(error_from(resp, ep).await);
         }
         if idx != start {
             reasoning_cache().lock().insert(cache_key, idx);
@@ -591,7 +594,7 @@ pub async fn list_models(http: &reqwest::Client, ep: &Endpoint, kind: &str) -> R
     };
     let resp = ep.auth(http.get(ep.url(path))).timeout(Duration::from_secs(20)).send().await.map_err(|e| ep.unreachable(&e))?;
     if !resp.status().is_success() {
-        return Err(error_from(resp, "Listing models").await);
+        return Err(error_from(resp, ep).await);
     }
     let v: Value = resp.json().await?;
     let items = v.get("data").or_else(|| v.get("models")).and_then(Value::as_array).cloned().unwrap_or_default();
@@ -647,7 +650,7 @@ pub async fn test_provider(http: &reqwest::Client, ep: &Endpoint) -> Result<usiz
         // /models is public on OpenRouter; /key actually validates the key.
         let resp = ep.auth(http.get(ep.url("key"))).timeout(Duration::from_secs(15)).send().await.map_err(|e| ep.unreachable(&e))?;
         if !resp.status().is_success() {
-            return Err(error_from(resp, "Key check").await);
+            return Err(error_from(resp, ep).await);
         }
     }
     let models = list_models(http, ep, "llm").await?;
@@ -657,6 +660,18 @@ pub async fn test_provider(http: &reqwest::Client, ep: &Endpoint) -> Result<usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_plainly_what_a_refusal_means() {
+        let say = |status, body: &str| refused("OpenAI", status, body);
+        assert_eq!(say(401, r#"{"error":{"message":"User not found.","code":401}}"#).to_string(), "OpenAI didn't accept the key.");
+        let broke = say(429, r#"{"error":{"message":"You exceeded your current quota","code":"insufficient_quota"}}"#);
+        assert!(broke.needs_settings() && broke.to_string().contains("no credit"));
+        assert!(!say(429, r#"{"error":{"message":"Rate limit reached"}}"#).needs_settings());
+        assert_eq!(say(404, r#"{"error":{"message":"No such model"}}"#).to_string(), "OpenAI doesn't know this model or address: No such model");
+        assert_eq!(say(400, r#"{"detail":["too short"]}"#).to_string(), r#"OpenAI refused: ["too short"]"#);
+        assert_eq!(say(403, "").to_string(), "OpenAI refused (403).");
+    }
 
     #[test]
     fn formats_token_prices() {

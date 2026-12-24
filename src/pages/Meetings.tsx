@@ -11,7 +11,8 @@ import { computer } from "../lib/platform";
 
 /** "46 min with Ada, Ben and you, 3 things to do" */
 function about(b: Brief): string {
-  const people = b.people.some((p) => p !== "Me") ? b.people.map((p) => (p === "Me" ? "you" : p)) : [];
+  const others = b.people.filter((p) => p !== "Me");
+  const people = others.length && others.length < b.people.length ? [...others, "you"] : others;
   const who = people.length ? ` with ${names(people)}` : "";
   return `${length(b.secs)}${who}${b.open ? `, ${count(b.open, "thing")} to do` : ""}`;
 }

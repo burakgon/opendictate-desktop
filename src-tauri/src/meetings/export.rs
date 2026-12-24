@@ -20,7 +20,7 @@ pub fn headings(language: &str) -> Headings {
     match language.split(['-', '_']).next().unwrap_or_default().to_lowercase().as_str() {
         "tr" => h("Kararlar", "Yapılacaklar", "Açık sorular", "Notlar", "Döküm"),
         "de" => h("Entscheidungen", "Aufgaben", "Offene Fragen", "Notizen", "Mitschrift"),
-        "fr" => h("Décisions", "Actions", "Questions ouvertes", "Notes", "Transcription"),
+        "fr" => h("Décisions", "À faire", "Questions ouvertes", "Notes", "Transcription"),
         "es" => h("Decisiones", "Tareas", "Preguntas abiertas", "Notas", "Transcripción"),
         "it" => h("Decisioni", "Attività", "Domande aperte", "Note", "Trascrizione"),
         "pt" => h("Decisões", "Tarefas", "Questões em aberto", "Notas", "Transcrição"),
@@ -43,7 +43,7 @@ pub fn headings(language: &str) -> Headings {
         "ja" => h("決定事項", "アクション", "未解決の点", "メモ", "文字起こし"),
         "ko" => h("결정 사항", "할 일", "미해결 질문", "메모", "녹취록"),
         "zh" => h("决定", "待办事项", "未决问题", "笔记", "文字记录"),
-        _ => h("Decisions", "Actions", "Open questions", "Notes", "Transcript"),
+        _ => h("Decisions", "To do", "Open questions", "Notes", "Transcript"),
     }
 }
 

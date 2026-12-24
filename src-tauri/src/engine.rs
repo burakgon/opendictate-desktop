@@ -784,7 +784,7 @@ impl Engine {
         if settings.general.show_overlay {
             overlay::show(&self.app, settings.general.overlay_position);
         }
-        self.hide_later(id, Duration::from_millis(4500));
+        self.hide_later(id, Duration::from_millis(6000));
         self.set_busy_ui(self.busy());
     }
 
