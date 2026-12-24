@@ -2,7 +2,7 @@
 
 All notable changes to OpenDictate are documented here.
 
-## [0.3.0] - 2026-12-24
+## [0.3.0] - 2026-12-25
 
 ### Meetings
 - OpenDictate records meetings and writes down what came out of them: an overview, the decisions, what is to do, by whom and by when, the topics and the open questions.
