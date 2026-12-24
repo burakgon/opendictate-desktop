@@ -3,12 +3,13 @@ pkgname=opendictate-desktop-bin
 _pkgname=opendictate
 pkgver=0.2.5
 pkgrel=1
-pkgdesc="Voice dictation and voice commands for your desktop - tap to dictate, hold to command. Bring your own models."
+pkgdesc="Dictate into any app, and get the record of your meetings. Uses your ChatGPT plan or your own models."
 arch=('x86_64')
 url="https://github.com/burakgon/opendictate-desktop"
 license=('MIT')
 depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'alsa-lib' 'gtk-layer-shell' 'hicolor-icon-theme')
-optdepends=('pipewire-pulse: choose a specific microphone in Settings'
+optdepends=('libpulse: record what the others say in a call'
+            'pipewire-pulse: choose a specific microphone in Settings'
             'xorg-xprop: terminal detection on X11')
 provides=("$_pkgname")
 conflicts=("$_pkgname")

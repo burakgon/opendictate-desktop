@@ -17,7 +17,9 @@
       "csp": "default-src 'self'; img-src 'self' data:; media-src 'self' asset: http://asset.localhost blob:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost",
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/meetings/*/audio.flac"]
+        "scope": [
+          "$APPDATA/meetings/*/audio.flac"
+        ]
       }
     }
   },
@@ -25,25 +27,32 @@
     "active": true,
     "targets": "all",
     "category": "Productivity",
-    "shortDescription": "Voice dictation and voice commands for your desktop",
-    "longDescription": "OpenDictate turns your voice into text in any app. Tap a key to dictate, hold it to speak a command that rewrites the selected text or writes something new. Works with OpenRouter, OpenAI, Groq, Mistral, Gemini, Anthropic or any OpenAI-compatible server.",
+    "shortDescription": "Dictate into any app, and get the record of your meetings",
+    "longDescription": "OpenDictate turns speech into text. Tap a key to dictate into any app; hold it to say what should happen to the selected text. It also records meetings, on the computer or in the room, and writes down who said what, what was decided and who does what by when. It works with your ChatGPT plan, with OpenRouter, OpenAI, Groq, Mistral, Gemini or Anthropic, and with any OpenAI-compatible server, also one of your own.",
     "copyright": "Copyright (c) 2026 Burak Gon. MIT License.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
+      "icons/Assets.car",
       "icons/icon.ico"
     ],
     "linux": {
       "deb": {
         "depends": [
           "libgtk-layer-shell0"
+        ],
+        "recommends": [
+          "pulseaudio-utils"
         ]
       },
       "rpm": {
         "depends": [
           "gtk-layer-shell"
+        ],
+        "recommends": [
+          "pulseaudio-utils"
         ]
       },
       "appimage": {

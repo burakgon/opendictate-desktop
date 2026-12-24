@@ -76,7 +76,7 @@
     "refs": [17, 19, 20, 21]
    },
    {
-    "text": "Lena gets the offer for the support role. She can start on 2 February and speaks German and French; Marcus has more experience but could only start in May.",
+    "text": "Lena gets the offer for the support role: she can start on 2 February and speaks German and French. Marcus has more experience but could only start in May.",
     "refs": [33, 35, 36, 37]
    },
    {
@@ -110,7 +110,7 @@
     "done": false
    },
    {
-    "task": "Send Lena the offer: she asked for 52,000, the budget is 54,000",
+    "task": "Send Lena the offer: 52,000, within the budget of 54,000",
     "owner": "Priya",
     "due": "tomorrow",
     "due_date": "2025-12-16",

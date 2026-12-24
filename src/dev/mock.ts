@@ -88,7 +88,7 @@ const all: Meeting[] =
           title: "Interview with Lena for the support role",
           people: ["Lena", "Priya", "Me"],
           summary: short(
-            "Lena has done customer support for four years, most recently for a payroll product, and would like to work with fewer, larger customers. She speaks German and French, asks for 52,000 and can start on 2 February.",
+            "Lena has done customer support for four years, most recently for a payroll product, and would like to work with fewer, larger customers. Speaks German and French, asks for 52,000 and can start on 2 February.",
             ["Tell Lena by Tuesday how it goes on"],
           ),
         }),
