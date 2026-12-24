@@ -779,7 +779,7 @@ async fn read_stream(mut resp: reqwest::Response) -> Result<std::result::Result<
             }
         }
     }
-    bail!("The connection to ChatGPT was cut off. Try again.")
+    Err(Unreachable::broke_off("ChatGPT").into())
 }
 
 fn output_text(response: &Value) -> String {

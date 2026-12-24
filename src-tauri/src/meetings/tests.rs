@@ -10,8 +10,12 @@ use crate::{settings::ModelRef, testing};
 /// How the stand-ins behave, and what they were asked.
 #[derive(Default)]
 struct World {
+    /// What becomes of the next requests: 200 is a good answer, 299 one that can't be read, and
+    /// 0 none at all.
     speech: Vec<u16>,
     records: Vec<u16>,
+    /// Longer clips than this get no answer.
+    longest: Option<usize>,
     clips: usize,
     asked: Vec<String>,
 }
@@ -53,11 +57,17 @@ impl Stage {
         let shared = world.clone();
         let base = testing::serve(move |head, body| {
             let mut w = shared.lock();
-            let refuse = |status| (status, "application/json", json!({ "error": { "message": "no" } }).to_string());
+            let refuse = |status| match status {
+                299 => (200, "application/json", "data: [DONE]".to_string()),
+                _ => (status, "application/json", json!({ "error": { "message": "no" } }).to_string()),
+            };
             let json = |v: Value| (200, "application/json", v.to_string());
             if head.contains("/audio/transcriptions") {
                 let status = if w.speech.is_empty() { 200 } else { w.speech.remove(0) };
                 w.clips += 1;
+                if w.longest.is_some_and(|n| body.len() > n) {
+                    return refuse(0);
+                }
                 return if status == 200 { json(hear(w.clips)) } else { refuse(status) };
             }
             let status = if w.records.is_empty() { 200 } else { w.records.remove(0) };
@@ -439,7 +449,7 @@ async fn a_full_disk_is_waited_for() {
     let blocked = m.store.dir(&id).join("transcript.json");
     std::fs::create_dir(&blocked).unwrap();
     s.settings.write().providers.custom.base_url = right;
-    s.until("another hitch", &id, |v| v.work.as_ref().is_some_and(|w| w.hitch.as_ref().is_some_and(|h| h.text.contains("os error")))).await;
+    s.until("another hitch", &id, |v| v.work.as_ref().is_some_and(|w| w.hitch.as_ref().is_some_and(|h| !h.text.contains("reach")))).await;
     std::fs::remove_dir(&blocked).unwrap();
     let v = s.written(&id).await;
     assert!(v.lines.len() == 2 && v.meeting.summary.is_some());
@@ -464,6 +474,91 @@ async fn the_record_waits_for_a_connection() {
     s.settings.write().providers.groq.base_url = right;
     assert!(s.written(&id).await.meeting.summary.is_some());
     m.delete(&id).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_that_get_lost_are_not_asked_for_without_end() {
+    let s = Stage::new("lost").await;
+    let m = &s.meetings;
+    // The model that writes hangs up each time: it gets four chances.
+    s.world.lock().records = vec![0; 40];
+    let id = s.import(4.0);
+    let v = s.written(&id).await;
+    assert!(v.meeting.summary.is_none() && v.meeting.trouble.unwrap().text.contains("broke off"));
+    assert_eq!(s.world.lock().asked.len(), 4);
+    // What can't be read won't be any better the next time.
+    s.world.lock().records = vec![299; 40];
+    m.summarize(&id, None, None).unwrap();
+    let v = s.written(&id).await;
+    assert!(v.meeting.trouble.unwrap().text.contains("could not be read"));
+    assert_eq!(s.world.lock().asked.len(), 5);
+    // The same with speech, where it is worth a little more patience.
+    let clips = s.world.lock().clips;
+    s.world.lock().speech = vec![0; 40];
+    let id = s.import(4.0);
+    let v = s.until("the end of patience", &id, |v| v.meeting.state == State::Failed).await;
+    assert!(v.meeting.trouble.unwrap().text.contains("broke off") && s.told(&News::Stuck(id)));
+    assert_eq!(s.world.lock().clips - clips, 12);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_side_of_a_call_is_heard_once() {
+    let s = Stage::new("half").await;
+    let m = &s.meetings;
+    // The clip of the others is too long for the model today.
+    s.world.lock().longest = Some(300_000);
+    let id = m.store.add(Meeting { started: now_ms(), kind: Kind::Computer, state: State::Transcribing, ..Default::default() }).unwrap().id;
+    m.store.rewrite(&id, |t| t.speakers.push(Speaker { id: ME, me: true, ..Default::default() })).unwrap();
+    let pcm = |on: std::ops::Range<f32>, pitch: f32| -> Vec<u8> {
+        (0..samples(40.0)).flat_map(|i| (if on.contains(&secs(i)) { (i as f32 * pitch).sin() * 6000.0 } else { 0.0 } as i16).to_le_bytes()).collect()
+    };
+    std::fs::write(Track::Mic.path(&m.store.dir(&id)), pcm(1.0..4.0, 0.4)).unwrap();
+    std::fs::write(Track::System.path(&m.store.dir(&id)), pcm(5.0..35.0, 0.17)).unwrap();
+    m.resume(&id, samples(40.0) as u64);
+    s.until("a few attempts", &id, |_| s.world.lock().clips > 4).await;
+    let before = s.world.lock().clips;
+    s.world.lock().longest = None;
+    let v = s.written(&id).await;
+    assert!(v.lines.iter().any(|l| l.speaker == Some(ME)) && v.lines.iter().any(|l| l.speaker != Some(ME)));
+    // The user's side was heard the first time, and paid for once.
+    assert_eq!(s.world.lock().clips, before + 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_answer_changes_nothing() {
+    let s = Stage::new("empty").await;
+    let empty = json!({ "language": "en", "speakers": [], "topics": [], "decisions": [], "actions": [], "questions": [], "overview": "", "title": "" });
+    let base = testing::serve(move |_, _| (200, "application/json", json!({ "choices": [{ "message": { "content": empty.to_string() } }] }).to_string())).await;
+    let m = &s.meetings;
+    let id = finished(m, &["One.", "Two."], two_tasks("Ada", "Bob"));
+    s.settings.write().providers.custom.base_url = format!("{base}/v1");
+    // The wishes are kept as well, for the next try.
+    m.store.change(&id, |m| m.state = State::Failed).unwrap();
+    m.summarize(&id, Some("standup".into()), Some("Keep it short".into())).unwrap();
+    let v = s.written(&id).await;
+    assert!(v.meeting.trouble.is_some_and(|t| t.text.contains("empty")) && v.meeting.summary.is_some_and(|s| s.actions.len() == 2));
+    assert!(v.meeting.template == "standup" && v.meeting.wishes == "Keep it short");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_is_shown_once() {
+    let s = Stage::new("ticks").await;
+    let m = &s.meetings;
+    let written = |tasks: &[(&str, u32)]| Written {
+        title: "T".into(),
+        summary: Summary { overview: "o".into(), actions: tasks.iter().map(|(t, l)| task(t, "Ada", *l)).collect(), ..Default::default() },
+        ..Default::default()
+    };
+    let id = finished(m, &["One.", "Two.", "Three."], written(&[("Send the contract", 0), ("Book it", 1)]).summary);
+    m.set_done(&id, 0, true).unwrap();
+    let (basis, earlier) = (m.store.transcript(&id), Mutex::default());
+    // The connection was lost before the draft could be checked, and there is a second one.
+    for _ in 0..2 {
+        m.accept(&id, written(&[("Book it", 1)]), &basis, &earlier, true).unwrap();
+    }
+    m.accept(&id, written(&[("Send the contract", 0), ("Book it", 1)]), &basis, &earlier, false).unwrap();
+    let done: Vec<bool> = m.view(&id).unwrap().meeting.summary.unwrap().actions.iter().map(|a| a.done).collect();
+    assert_eq!(done, [true, false]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -566,5 +661,7 @@ fn small_things() {
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("a.md"), "mine").unwrap();
     assert_eq!(free_path(&folder, "a.md"), folder.join("a 2.md"));
+    let denied = anyhow::Error::from(std::io::Error::from_raw_os_error(13)).context("over there");
+    assert!(format!("{denied:#}").contains("os error") && !in_words(&denied).contains("os error") && in_words(&denied).len() > 14);
     let _ = std::fs::remove_dir_all(folder);
 }

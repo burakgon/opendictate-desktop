@@ -381,7 +381,7 @@ async fn explains_what_went_wrong() {
     assert_eq!(ask(vec![(503, coded("subscription_sharing_usage_unavailable"))], options(Reasoning::Off)).await.unwrap(), "Merhaba");
     // Cut off: not half an answer.
     let error = ask(vec![(200, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Mer\"}\n\n".into())], options(Reasoning::Off)).await.unwrap_err();
-    assert!(error.to_string().contains("cut off"));
+    assert!(error.to_string().contains("broke off"));
     // Options a model doesn't know are left out.
     let schema = Schema { name: "x", schema: json!({ "type": "object" }) };
     let refused = |param: &str| (400, json!({ "error": { "code": "subscription_sharing_unsupported_capability", "param": param } }).to_string());

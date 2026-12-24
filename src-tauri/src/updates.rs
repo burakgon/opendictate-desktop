@@ -166,15 +166,19 @@ async fn replace_and_restart(app: &AppHandle) -> Result<()> {
         .await?;
     // By now somebody may be dictating, which is over in a moment, or recording a meeting.
     let engine = app.state::<Arc<Engine>>().inner().clone();
-    for _ in 0..600 {
-        if !engine.busy() {
-            break;
+    let quiet = || async {
+        while engine.busy() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    };
+    quiet().await;
     may_restart(app)?;
     update.install(new)?;
     log::info!("OpenDictate {} installed; restarting", update.version);
+    quiet().await;
+    if may_restart(app).is_err() {
+        return Err(anyhow!("Version {} is installed. It takes over when you quit OpenDictate and open it again after the meeting.", update.version));
+    }
     app.restart();
 }
 

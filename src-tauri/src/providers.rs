@@ -154,26 +154,58 @@ pub fn is_gone(ep: &Endpoint, model: &str, status: u16, body: &str) -> bool {
     true
 }
 
-/// Nobody answered. Trying again later may help.
+/// Nobody answered, or nothing that can be used.
 #[derive(Debug)]
 pub struct Unreachable {
     text: String,
+    why: Lost,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lost {
     /// There is no connection at all: the computer is offline, the server isn't running, or the
-    /// address is wrong. Otherwise it took too long.
-    pub offline: bool,
+    /// address is wrong. Nothing was sent, so it costs nothing to go on trying.
+    Offline,
+    /// The connection broke off. What was asked may have to be paid all the same.
+    BrokeOff,
+    TooSlow,
+    Unreadable,
 }
 
 impl Unreachable {
     pub fn new(who: &str, hint: &str, e: &reqwest::Error) -> Self {
         log::info!("no answer from {who}: {e:?}");
-        let offline = !e.is_timeout() || e.is_connect();
-        Self { text: if offline { format!("Couldn't reach {who}. {hint}") } else { format!("{who} took too long to answer.") }, offline }
+        let why = if e.is_connect() {
+            Lost::Offline
+        } else if e.is_timeout() {
+            Lost::TooSlow
+        } else if std::error::Error::source(e).is_some_and(|s| s.is::<serde_json::Error>()) {
+            Lost::Unreadable
+        } else {
+            Lost::BrokeOff
+        };
+        let text = match why {
+            Lost::Offline => format!("Couldn't reach {who}. {hint}"),
+            Lost::BrokeOff => format!("The connection to {who} broke off."),
+            Lost::TooSlow => format!("{who} took too long to answer."),
+            Lost::Unreadable => format!("{who}'s answer could not be read."),
+        };
+        Self { text, why }
+    }
+
+    pub fn broke_off(who: &str) -> Self {
+        Self { text: format!("The connection to {who} broke off."), why: Lost::BrokeOff }
     }
 }
 
 /// Whether something failed only because there is no connection at the moment.
 pub fn offline(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<Unreachable>().is_some_and(|u| u.offline)
+    e.downcast_ref::<Unreachable>().is_some_and(|u| u.why == Lost::Offline)
+}
+
+/// Whether the same may well work a little later.
+pub fn passing(e: &anyhow::Error) -> bool {
+    offline(e) || e.downcast_ref::<Unreachable>().is_some_and(|u| u.why == Lost::BrokeOff) || e.downcast_ref::<Refused>().is_some_and(Refused::may_pass)
 }
 
 impl std::fmt::Display for Unreachable {
@@ -198,7 +230,7 @@ impl Refused {
     }
 
     /// The provider is busy or has a problem, which usually passes.
-    pub fn may_pass(&self) -> bool {
+    fn may_pass(&self) -> bool {
         reqwest::StatusCode::from_u16(self.status).is_ok_and(retryable)
     }
 }

@@ -31,7 +31,7 @@ fn replace(from: &Path, to: &Path) -> io::Result<()> {
     loop {
         match fs::rename(from, to) {
             // On Windows, virus scanners and indexers hold on to new files for a moment.
-            Err(e) if patience > 0 && e.kind() == io::ErrorKind::PermissionDenied => {
+            Err(e) if patience > 0 && (e.kind() == io::ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(32 | 33))) => {
                 patience -= 1;
                 std::thread::sleep(std::time::Duration::from_millis(40));
             }
