@@ -121,7 +121,7 @@ impl Stage {
     /// A recording with speech in its first seconds.
     fn import(&self, secs: f32) -> String {
         let pcm: Vec<f32> = (0..samples(secs)).map(|i| if i % 16_000 < 12_000 { (i as f32 * 0.4).sin() * 0.2 } else { 0.0 }).collect();
-        self.meetings.import("", 1_767_880_800_000, |out| Ok(out(&pcm)?)).unwrap()
+        self.meetings.take_in(Meeting { started: 1_767_880_800_000, ..Default::default() }, |out| Ok(out(&pcm)?)).unwrap()
     }
 }
 
@@ -525,6 +525,59 @@ async fn one_side_of_a_call_is_heard_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_was_half_read_is_read_again() {
+    let s = Stage::new("half-read").await;
+    std::fs::create_dir_all(&s.root).unwrap();
+    let file = s.root.join("Weekly.wav");
+    let pcm: Vec<f32> = (0..samples(9.0)).map(|i| if i % 16_000 < 12_000 { (i as f32 * 0.4).sin() * 0.2 } else { 0.0 }).collect();
+    let recording = crate::audio::encode_wav(&pcm, 16_000).unwrap();
+    std::fs::write(&file, &recording).unwrap();
+    // The app ended when a third of it was there, or nothing at all.
+    let interrupted = |started: u64, there: f32| {
+        let id = s.meetings.store.add(Meeting { started, kind: Kind::File, state: State::Transcribing, source: Some(file.clone()), ..Default::default() }).unwrap().id;
+        std::fs::write(Track::Mic.path(&s.meetings.store.dir(&id)), vec![1u8; samples(there) * 2]).unwrap();
+        id
+    };
+    let ids = [interrupted(1_000_000, 3.0), interrupted(2_000_000, 0.0)];
+    let again = Stage::open(s.root.clone(), s.settings.clone(), s.world.clone());
+    again.meetings.recover();
+    for id in &ids {
+        let v = again.written(id).await;
+        assert!((v.meeting.secs - 9.0).abs() < 0.1 && v.meeting.source.is_none(), "{:?}", v.meeting);
+        assert!(!v.lines.is_empty() && v.sound);
+    }
+    // Now the file is gone. Nothing disappears without a word, and it can be put back.
+    let id = interrupted(3_000_000, 3.0);
+    std::fs::remove_file(&file).unwrap();
+    let third = Stage::open(s.root.clone(), s.settings.clone(), s.world.clone());
+    third.meetings.recover();
+    let stuck = |v: &View| v.meeting.state == State::Failed && v.work.is_none();
+    let v = third.until("the end of it", &id, stuck).await;
+    assert!(v.meeting.trouble.unwrap().text.contains("Open it again") && third.told(&News::Stuck(id.clone())));
+    third.meetings.retry(&id).unwrap();
+    third.until("the same again", &id, stuck).await;
+    std::fs::write(&file, &recording).unwrap();
+    third.meetings.retry(&id).unwrap();
+    assert!((third.written(&id).await.meeting.secs - 9.0).abs() < 0.1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn knows_when_somebody_waits_for_an_answer() {
+    use futures_util::FutureExt;
+    let s = Stage::new("waiting").await;
+    let m = &s.meetings;
+    let id = finished(m, &["One."], Summary::default());
+    assert!(!m.answering());
+    let mut answer = Box::pin(m.ask(&id, "Who is it?"));
+    assert!((&mut answer).now_or_never().is_none() && m.answering());
+    answer.await.unwrap();
+    assert!(!m.answering() && m.view(&id).unwrap().meeting.asked.len() == 1);
+    // The question is dropped, or can't be answered.
+    assert!(m.ask(&id, "Who?").now_or_never().is_none());
+    assert!(m.ask("nobody", "Who?").await.is_err() && !m.answering());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_empty_answer_changes_nothing() {
     let s = Stage::new("empty").await;
     let empty = json!({ "language": "en", "speakers": [], "topics": [], "decisions": [], "actions": [], "questions": [], "overview": "", "title": "" });
@@ -538,6 +591,30 @@ async fn an_empty_answer_changes_nothing() {
     let v = s.written(&id).await;
     assert!(v.meeting.trouble.is_some_and(|t| t.text.contains("empty")) && v.meeting.summary.is_some_and(|s| s.actions.len() == 2));
     assert!(v.meeting.template == "standup" && v.meeting.wishes == "Keep it short");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn says_what_no_line_shows() {
+    let s = Stage::new("unproven").await;
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let heard = asked.clone();
+    let base = testing::serve(move |_, body| {
+        heard.lock().push(String::from_utf8_lossy(body).into_owned());
+        let mut v = record();
+        v["decisions"] = json!([{ "text": "It ships on Monday.", "refs": [1] }, { "text": "It costs nothing.", "refs": [77] }]);
+        (200, "application/json", json!({ "choices": [{ "message": { "content": v.to_string() } }] }).to_string())
+    })
+    .await;
+    let m = &s.meetings;
+    let id = finished(m, &["One.", "Two."], Summary::default());
+    s.settings.write().providers.custom.base_url = format!("{base}/v1");
+    m.summarize(&id, None, None).unwrap();
+    let summary = s.written(&id).await.meeting.summary.unwrap();
+    assert_eq!(summary.decisions.iter().map(|d| d.unproven).collect::<Vec<_>>(), [false, true]);
+    // The check was told what to look for, and nothing that is in order.
+    let asked = asked.lock();
+    assert!(asked.len() == 2 && !asked[0].contains("leave them out:"));
+    assert!(asked[1].contains("leave them out:\\n- It costs nothing.\\n\""), "{}", asked[1]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

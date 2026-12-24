@@ -61,20 +61,27 @@ export function Transcript({ meeting, query = "", show, live }: { meeting: Meeti
         const said = lines.slice(t.from, t.to);
         const same = n > 0 && all[n - 1].speaker === t.speaker;
         return (
-          <div key={t.from} className={cx("entry", same ? "pt-1" : "pt-3.5 first:pt-0")}>
+          <div key={t.from} className={cx("entry group", same ? "pt-1" : "pt-3.5 first:pt-0")}>
             <div className="aside flex items-baseline justify-end gap-2 text-base leading-[24px]">
-              {!same && (
-                <Popover
-                  className="w-[290px]"
-                  button={(props) => (
-                    <button {...props} type="button" className={cx("min-w-0 truncate font-medium hover:text-link", person && !person.known && !person.me && "text-ink-2")}>
-                      {person ? (person.me ? "You" : person.label) : "Unclear"}
-                    </button>
-                  )}
-                >
-                  {(close) => <PersonMenu meeting={meeting} person={person} turn={[t.from, t.to]} close={close} />}
-                </Popover>
-              )}
+              <Popover
+                className="w-[290px]"
+                button={(props) => (
+                  <button
+                    {...props}
+                    type="button"
+                    className={cx(
+                      "min-w-0 truncate font-medium hover:text-link",
+                      person && !person.known && !person.me && "text-ink-2",
+                      // The name is there already, but this passage may still be someone else's.
+                      same && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100",
+                    )}
+                  >
+                    {person ? (person.me ? "You" : person.label) : "Unclear"}
+                  </button>
+                )}
+              >
+                {(close) => <PersonMenu meeting={meeting} person={person} turn={[t.from, t.to]} close={close} />}
+              </Popover>
               <button
                 type="button"
                 className="shrink-0 tabular-nums text-ink-3 enabled:hover:text-link"

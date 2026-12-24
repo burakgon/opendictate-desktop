@@ -24,7 +24,7 @@ Choose **Record** and say what it is:
 What is said is written down while you talk, and you can take notes next to it. After you stop, the summary follows:
 
 - **What came out of it**, in two to four sentences, then the decisions, what is to do, by whom and by when, the topics, and the questions that stayed open.
-- **Where it comes from.** Next to every sentence is the time at which it was said. Click it to hear the passage. The summary is written in two passes: the second one compares the first with the transcript and corrects what is wrong, missing, or more certain than it was in the meeting.
+- **Where it comes from.** Next to every point is the time at which it was said. Click it to hear the passage. The summary is written in two passes: the second one compares the first with the transcript and corrects what is wrong, missing, or more certain than it was in the meeting. If the model can't name a passage for a point, the summary says so.
 - **Yours to change.** Click a sentence to edit it, tick off what is done, give a voice its name once and it is right everywhere. Nothing you changed is overwritten without asking.
 - **Questions.** "What exactly did Arjun promise?", "Write a follow-up e-mail." The answers say where they come from as well.
 - **Found again.** One search goes through the summaries, transcripts and notes of all meetings.

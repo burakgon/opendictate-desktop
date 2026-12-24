@@ -8,7 +8,7 @@
 use std::{
     path::PathBuf,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, OnceLock,
     },
     time::{Duration, Instant},
@@ -123,6 +123,8 @@ pub struct Status {
     pub others: Vec<Known>,
     pub signing_in: bool,
     pub welcomed: bool,
+    /// The last change is not on the disk yet, and would be lost if OpenDictate ended now.
+    pub unsaved: bool,
 }
 
 /// Errors people can do something about, told apart so the UI can offer the right button.
@@ -167,7 +169,10 @@ pub struct ChatGpt {
     refreshing: tokio::sync::Mutex<()>,
     /// Sign-ins under way; a new one replaces the one before.
     signing_in: AtomicUsize,
+    /// Goes up with every sign-in and whenever one is cancelled: only the last one counts.
+    attempt: AtomicUsize,
     cancel: Notify,
+    unsaved: AtomicBool,
     models: Mutex<Vec<Model>>,
     /// Why, and when, the plan was refused; empty again once it works.
     refused: Mutex<Option<(Problem, Instant)>>,
@@ -203,6 +208,18 @@ struct Callback {
     client_id: Option<String>,
 }
 
+/// A sign-in the user has agreed to, before there are tokens.
+struct Agreed {
+    attempt: usize,
+    /// Who is expected, if they were here before.
+    known: Option<Account>,
+    client_id: String,
+    code: String,
+    verifier: String,
+    nonce: String,
+    redirect: String,
+}
+
 #[derive(Deserialize)]
 struct Tokens {
     access_token: String,
@@ -227,7 +244,9 @@ impl ChatGpt {
             store: Mutex::new(store),
             refreshing: tokio::sync::Mutex::new(()),
             signing_in: AtomicUsize::new(0),
+            attempt: AtomicUsize::new(0),
             cancel: Notify::new(),
+            unsaved: AtomicBool::new(false),
             models: Mutex::new(vec![]),
             refused: Mutex::new(None),
             on_change: OnceLock::new(),
@@ -252,6 +271,7 @@ impl ChatGpt {
             others: store.others.iter().map(|a| Known { id: a.client_id.clone(), email: a.email.clone() }).collect(),
             signing_in: self.signing_in.load(Ordering::Relaxed) > 0,
             welcomed: store.welcomed,
+            unsaved: self.unsaved.load(Ordering::Relaxed),
         }
     }
 
@@ -276,8 +296,21 @@ impl ChatGpt {
     }
 
     fn save(&self, store: &Store) {
-        if let Err(e) = files::write_json(&self.path, store) {
+        let saved = files::write_json(&self.path, store);
+        if let Err(e) = &saved {
             log::error!("could not save the ChatGPT sign-in: {e}");
+        }
+        self.unsaved.store(saved.is_err(), Ordering::Relaxed);
+    }
+
+    /// Saves what could not be saved before. Call this every now and then.
+    pub fn settle(&self) {
+        if self.unsaved.load(Ordering::Relaxed) {
+            self.save(&self.store.lock());
+            if !self.unsaved.load(Ordering::Relaxed) {
+                log::info!("saved the ChatGPT sign-in at last");
+                self.changed();
+            }
         }
     }
 
@@ -286,16 +319,27 @@ impl ChatGpt {
     // -----------------------------------------------------------------------------------------
 
     pub fn cancel_sign_in(&self) {
+        self.next_attempt();
+    }
+
+    fn next_attempt(&self) -> usize {
+        let attempt = self.attempt.fetch_add(1, Ordering::SeqCst) + 1;
         self.cancel.notify_waiters();
+        attempt
+    }
+
+    /// Fails if the user has cancelled this sign-in, or has begun another one.
+    fn still(&self, attempt: usize) -> Result<()> {
+        if self.attempt.load(Ordering::SeqCst) == attempt { Ok(()) } else { bail!("Sign-in cancelled") }
     }
 
     /// Runs the whole sign-in: opens the browser with `open` and waits for it to come back.
     pub async fn sign_in(self: &Arc<Self>, which: Which, open: impl FnOnce(&str) -> Result<()>) -> Result<Status> {
         // A second click starts over: the first browser tab may be gone.
-        self.cancel.notify_waiters();
+        let attempt = self.next_attempt();
         self.signing_in.fetch_add(1, Ordering::Relaxed);
         self.changed();
-        let result = self.authorize(which, open).await;
+        let result = self.authorize(attempt, which, open).await;
         self.signing_in.fetch_sub(1, Ordering::Relaxed);
         self.changed();
         result?;
@@ -306,7 +350,8 @@ impl ChatGpt {
         Ok(self.status())
     }
 
-    async fn authorize(self: &Arc<Self>, which: Which, open: impl FnOnce(&str) -> Result<()>) -> Result<()> {
+    async fn authorize(self: &Arc<Self>, attempt: usize, which: Which, open: impl FnOnce(&str) -> Result<()>) -> Result<()> {
+        let mut cancelled = std::pin::pin!(self.cancel.notified());
         // They said no to plan use before and now ask for it.
         let ask_again = which == Which::Last && self.status().access == Access::PlanOff;
         let (host_id, known) = {
@@ -358,12 +403,13 @@ impl ChatGpt {
             None => query.extend([("client_id", NEW_CLIENT), ("agent_name_hint", "OpenDictate")]),
         }
         let url = reqwest::Url::parse_with_params(&format!("{}/api/accounts/authorize", self.issuer), &query)?;
+        // It may have been cancelled before `cancelled` began to listen.
+        self.still(attempt)?;
         open(url.as_str())?;
 
-        let cancelled = self.cancel.notified();
         let callback = tokio::select! {
             r = wait_for_callback(listener, &state, &self.issuer) => r?,
-            _ = cancelled => bail!("Sign-in cancelled"),
+            _ = &mut cancelled => bail!("Sign-in cancelled"),
             _ = tokio::time::sleep(SIGN_IN_TIMEOUT) => bail!("The sign-in took too long. Try again."),
         };
         let client_id = match (&known, callback.client_id) {
@@ -372,17 +418,41 @@ impl ChatGpt {
             (None, Some(id)) if !id.is_empty() && id != NEW_CLIENT => id,
             (None, _) => bail!("ChatGPT didn't finish registering OpenDictate. Try again."),
         };
+        // This goes on when it is cancelled: tokens that arrive after that have to be given back.
+        let (this, agreed) = (self.clone(), Agreed { attempt, known, client_id, code: callback.code, verifier, nonce, redirect });
+        let exchange = tokio::spawn(async move { this.exchange(agreed).await });
+        tokio::select! {
+            done = exchange => done?,
+            _ = cancelled => bail!("Sign-in cancelled"),
+        }
+    }
+
+    async fn exchange(self: &Arc<Self>, agreed: Agreed) -> Result<()> {
         let tokens = self
             .token_request(&[
                 ("grant_type", "authorization_code"),
-                ("client_id", &client_id),
-                ("code", &callback.code),
-                ("code_verifier", &verifier),
-                ("redirect_uri", &redirect),
-                ("resource", &resource),
+                ("client_id", &agreed.client_id),
+                ("code", &agreed.code),
+                ("code_verifier", &agreed.verifier),
+                ("redirect_uri", &agreed.redirect),
+                ("resource", API),
             ])
             .await?
             .map_err(|code| anyhow!("ChatGPT didn't accept the sign-in ({code}). Try again."))?;
+        let unused = Account { client_id: agreed.client_id.clone(), refresh_token: tokens.refresh_token.clone().unwrap_or_default(), ..Default::default() };
+        let adopted = self.adopt(agreed, tokens).await;
+        // A session of the same registration might end along with the tokens nobody needs.
+        let shared = || self.store.lock().account.as_ref().is_some_and(|a| a.client_id == unused.client_id && !a.refresh_token.is_empty());
+        if adopted.is_err() && !shared() {
+            let this = self.clone();
+            tokio::spawn(async move { this.revoke(&unused).await });
+        }
+        adopted
+    }
+
+    /// Makes new tokens the session.
+    async fn adopt(self: &Arc<Self>, agreed: Agreed, tokens: Tokens) -> Result<()> {
+        let Agreed { attempt, known, client_id, nonce, .. } = agreed;
         let id_token = tokens.id_token.clone().ok_or_else(|| anyhow!("ChatGPT sent no identity. Try again."))?;
         let claims = self.verify_id_token(&id_token, &client_id, &nonce).await?;
         let subject = claims["sub"].as_str().unwrap_or_default().to_string();
@@ -401,6 +471,7 @@ impl ChatGpt {
         };
         let before = {
             let mut store = self.store.lock();
+            self.still(attempt)?;
             let id = account.client_id.clone();
             store.others.retain(|a| a.client_id != id);
             let before = store.account.replace(account).filter(|a| a.client_id != id);
@@ -456,6 +527,10 @@ impl ChatGpt {
             let Some(account) = store.account.take_if(|a| a.refresh_token == refresh_token) else { return false };
             store.account = Some(account.signed_out());
             self.save(&store);
+            if self.unsaved.load(Ordering::Relaxed) {
+                // There may be no room for writing, but there is for deleting: the tokens must go.
+                let _ = std::fs::remove_file(&self.path);
+            }
         }
         self.models.lock().clear();
         *self.refused.lock() = None;
@@ -574,7 +649,12 @@ impl ChatGpt {
         if let Some(s) = tokens.scope {
             current.scopes = s.split_whitespace().map(str::to_string).collect();
         }
+        let before = self.unsaved.load(Ordering::Relaxed);
         self.save(&store);
+        drop(store);
+        if self.unsaved.load(Ordering::Relaxed) != before {
+            self.changed();
+        }
         Ok(tokens.access_token)
     }
 

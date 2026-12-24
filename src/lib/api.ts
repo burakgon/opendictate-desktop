@@ -230,6 +230,8 @@ export interface Brief {
 export interface Point {
   text: string;
   refs: number[];
+  /** The model could not say which lines those are. */
+  unproven?: boolean;
 }
 
 export interface Action {
@@ -238,6 +240,7 @@ export interface Action {
   due: string | null;
   due_date: string | null;
   refs: number[];
+  unproven?: boolean;
   done: boolean;
 }
 
@@ -330,6 +333,8 @@ export interface ChatGpt {
   others: { id: string; email: string }[];
   signing_in: boolean;
   welcomed: boolean;
+  /** The last change is not on the disk yet. */
+  unsaved: boolean;
 }
 
 export interface SystemStatus {

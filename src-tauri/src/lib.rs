@@ -233,6 +233,17 @@ pub fn run() {
         }
 
         meetings.recover();
+        // What could not be saved, because the disk was full for example.
+        {
+            let (meetings, chatgpt) = (meetings.clone(), engine.llm.chatgpt.clone());
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    meetings.store.settle();
+                    chatgpt.settle();
+                }
+            });
+        }
         #[cfg(target_os = "macos")]
         meetings::calls::watch(&handle);
 

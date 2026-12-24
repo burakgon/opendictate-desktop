@@ -49,6 +49,8 @@ struct World {
     /// Answers for `/responses`, first one first: status and body.
     answers: Vec<(u16, String)>,
     refresh_error: Option<&'static str>,
+    /// Happens while the browser's answer is traded for tokens.
+    meanwhile: Option<Box<dyn FnOnce() + Send>>,
 }
 
 type Shared = Arc<Mutex<World>>;
@@ -76,6 +78,9 @@ fn route(world: &Shared, head: &str, body: &str) -> (u16, &'static str, String) 
                 assert_eq!(challenge(&form["code_verifier"]), w.challenge);
                 let claims = json!({ "iss": w.issuer, "aud": form["client_id"], "sub": "user-1", "email": "me@example.com", "nonce": w.nonce, "exp": files::now_secs() + 600 });
                 w.refreshes = 0;
+                if let Some(f) = w.meanwhile.take() {
+                    f();
+                }
                 let refresh = (!w.brief).then_some("refresh-0");
                 json(json!({ "access_token": "access-0", "refresh_token": refresh, "id_token": id_token(&claims), "expires_in": 3600, "scope": w.scope }))
             }
@@ -282,6 +287,80 @@ async fn a_new_sign_in_replaces_the_one_before() {
     chatgpt.sign_in(Which::Last, browser(&world, YES)).await.unwrap();
     assert!(first.await.unwrap().unwrap_err().to_string().contains("cancelled"));
     assert!(!chatgpt.status().signing_in);
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn cancelled_is_cancelled() {
+    let (base, world) = serve().await;
+    let (chatgpt, path) = account(&base);
+    let cancel = || {
+        let chatgpt = chatgpt.clone();
+        Some(Box::new(move || chatgpt.cancel_sign_in()) as Box<dyn FnOnce() + Send>)
+    };
+    let revoked = |times: usize| {
+        let world = world.clone();
+        async move {
+            while world.lock().revoked < times {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+    };
+    // Before the browser is there.
+    let early = chatgpt.clone();
+    let asked = chatgpt.sign_in(Which::Last, move |_| {
+        early.cancel_sign_in();
+        Ok(())
+    });
+    let error = tokio::time::timeout(Duration::from_secs(5), asked).await.unwrap().unwrap_err();
+    assert!(error.to_string().contains("cancelled"));
+    // When the user has agreed, but there is no session yet: the tokens are given back.
+    world.lock().meanwhile = cancel();
+    let error = chatgpt.sign_in(Which::Last, browser(&world, YES)).await.unwrap_err();
+    assert!(error.to_string().contains("cancelled") && !chatgpt.status().signing_in);
+    tokio::time::timeout(Duration::from_secs(5), revoked(1)).await.unwrap();
+    assert_eq!(chatgpt.status().access, Access::SignedOut);
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("refresh-0"));
+    // Someone else's tokens are given back, too, and those of a session in use are left alone.
+    chatgpt.sign_in(Which::Last, browser(&world, YES)).await.unwrap();
+    world.lock().meanwhile = cancel();
+    chatgpt.sign_in(Which::Last, browser(&world, YES)).await.unwrap_err();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!((chatgpt.status().access, world.lock().revoked), (Access::Ready, 1));
+    assert_eq!(chatgpt.access_token(None).await.unwrap(), "access-0");
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn says_when_the_session_is_not_saved() {
+    let (base, world) = serve().await;
+    let (chatgpt, path) = account(&base);
+    let told: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let heard = told.clone();
+    chatgpt.on_change(move |s| heard.lock().push(s.unsaved));
+    // As on a full disk: nothing new can be written.
+    let mut blocked = path.clone().into_os_string();
+    blocked.push(".tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(chatgpt.sign_in(Which::Last, browser(&world, YES)).await.unwrap().unsaved);
+    chatgpt.settle();
+    assert!(chatgpt.status().unsaved && told.lock().last() == Some(&true) && !path.exists());
+    std::fs::remove_dir(&blocked).unwrap();
+    chatgpt.settle();
+    assert!(!chatgpt.status().unsaved && told.lock().last() == Some(&false));
+    let saved = || std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(saved().contains("refresh-0"));
+    // A new token that can't be saved.
+    std::fs::create_dir(&blocked).unwrap();
+    chatgpt.store.lock().account.as_mut().unwrap().expires_at = 0;
+    assert_eq!(chatgpt.access_token(None).await.unwrap(), "access-1");
+    assert!(told.lock().last() == Some(&true) && saved().contains("refresh-0"));
+    // Signing out leaves nothing behind, even then.
+    chatgpt.sign_out().await;
+    assert!(!path.exists() && chatgpt.status().unsaved);
+    std::fs::remove_dir(&blocked).unwrap();
+    chatgpt.settle();
+    assert!(saved().contains("oaiapp_1") && !saved().contains("refresh-") && !chatgpt.status().unsaved);
     let _ = std::fs::remove_file(path);
 }
 

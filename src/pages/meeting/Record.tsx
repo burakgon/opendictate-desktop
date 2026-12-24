@@ -50,12 +50,14 @@ function Evidence({ meeting, refs, onShow }: { meeting: Meeting; refs: number[];
 function Statement({
   meeting,
   refs,
+  unproven,
   who,
   children,
   onShow,
 }: {
   meeting: Meeting;
   refs: number[];
+  unproven?: boolean;
   who?: ReactNode;
   children: ReactNode;
   onShow: (line: number) => void;
@@ -67,9 +69,9 @@ function Statement({
       <Entry
         className="py-[5px] text-read [&>.aside]:pt-px [&>.aside]:text-base [&>.aside]:leading-[23px]"
         who={who}
-        when={first && clock(first.start)}
-        whenTitle={open ? "Hide what was said" : "What was said"}
-        onWhen={() => setOpen(!open)}
+        when={first ? clock(first.start) : unproven ? "no source" : undefined}
+        whenTitle={first ? (open ? "Hide what was said" : "What was said") : "The model named no passage that shows this. Check it before you rely on it."}
+        onWhen={first && (() => setOpen(!open))}
       >
         {children}
       </Entry>
@@ -160,7 +162,8 @@ export function Record({ meeting, change, onShow }: { meeting: Meeting; change: 
           onChange={(v) =>
             save((x) => {
               const list = listOf(x, section) as unknown as Record<string, unknown>[];
-              if (v) list[i][field] = v;
+              // Whoever changes a statement stands for it.
+              if (v) list[i] = { ...list[i], [field]: v, unproven: undefined };
               else list.splice(i, 1);
             })
           }
@@ -185,7 +188,7 @@ export function Record({ meeting, change, onShow }: { meeting: Meeting; change: 
     <>
       {list.map((p, i) => (
         <div key={`${i}:${p.refs.join()}`}>
-          <Statement meeting={meeting} refs={p.refs} onShow={onShow}>
+          <Statement meeting={meeting} refs={p.refs} unproven={p.unproven} onShow={onShow}>
             {editable(section, i, p.text, "text")}
           </Statement>
           {adding(section, i + 1)}
@@ -213,6 +216,7 @@ export function Record({ meeting, change, onShow }: { meeting: Meeting; change: 
               <Statement
                 meeting={meeting}
                 refs={a.refs}
+                unproven={a.unproven}
                 onShow={onShow}
                 who={text(a.owner ?? "", "Who does it", (x, v) => void (x.actions[i].owner = v || null), "Who?")}
               >
