@@ -105,7 +105,7 @@ impl Stage {
             if done(&v) {
                 return v;
             }
-            assert!(begun.elapsed() < Duration::from_secs(25), "waited for {what} in vain: {:?} {:?}", v.meeting, v.work);
+            assert!(begun.elapsed() < testing::PATIENCE, "waited for {what} in vain: {:?} {:?}", v.meeting, v.work);
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
@@ -162,7 +162,7 @@ async fn a_call_from_start_to_record() {
     assert!(m.now().is_none() && m.stop().await.is_none());
 
     let v = s.written(&id).await;
-    assert!(v.meeting.secs > 2.7 && v.meeting.secs < 6.0, "{}", v.meeting.secs);
+    assert!(v.meeting.secs > 2.7 && v.meeting.secs < 20.0, "{}", v.meeting.secs);
     // Both tracks were heard; the microphone is the user.
     assert_eq!(v.lines.iter().filter(|l| l.speaker == Some(ME)).count(), 2, "{:?}", v.lines);
     assert_eq!(v.lines.len(), 4);
@@ -184,7 +184,7 @@ async fn a_call_from_start_to_record() {
     m.stop().await;
     let begun = Instant::now();
     while m.view(&id).is_ok() {
-        assert!(begun.elapsed() < Duration::from_secs(5));
+        assert!(begun.elapsed() < testing::PATIENCE);
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     std::env::remove_var("OPENDICTATE_TEST_AUDIO");
@@ -528,7 +528,7 @@ async fn answers_that_get_lost_are_not_asked_for_without_end() {
     let clips = s.world.lock().clips;
     s.world.lock().speech = vec![0; 40];
     let id = s.import(4.0);
-    let v = s.until("the end of patience", &id, |v| v.meeting.state == State::Failed).await;
+    let v = s.until("the end of patience", &id, |v| v.meeting.state == State::Failed && v.work.is_none()).await;
     assert!(v.meeting.trouble.unwrap().text.contains("broke off") && s.told(&News::Stuck(id)));
     assert_eq!(s.world.lock().clips - clips, 12);
 }

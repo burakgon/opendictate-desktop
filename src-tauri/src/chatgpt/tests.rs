@@ -6,7 +6,10 @@ use futures_util::FutureExt;
 use ring::signature::{KeyPair, RsaKeyPair, RSA_PKCS1_SHA256};
 
 use super::*;
-use crate::providers::{msg, Schema};
+use crate::{
+    providers::{msg, Schema},
+    testing::{self, PATIENCE},
+};
 
 /// Made for these tests; it protects nothing.
 const KEY: &str = "MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQDIQkT/CyWvRBKKhfqjehURIo/6ebX/OAZ8DKdwFR0bq9KzT1Nkvrp6Py3YCJfh2pUMJi2GFYPxyw+lGTFFDIHNRNbm+fpHsGjOMQp/2MrruJL0ys7vgTNPjXbubZdsRm9c/1wGGVG3t8qLkpUqc6SBX3u4yOJqyRKUJkHg28dSEGHSOSYS7498bvya1U9FSrPYvPa1F87DlC85YTjPu55+rmP/o2putyNGUKlEX9mywUSWTrDctYbFCqaU8TciNeZRofXMfTD5pfbwrwlr2gsN7vg9IOA0P9yEXj2CUpPdGYGbK0miv03lr8u3bL95H0dozKP2dQ9IFW422COmiNmjAgMBAAECggEASId35cdrxqao8HLF7B9zMdmKu/UI7X6lGpiarAV5nWQF09uPIJXThCMNv4idObeo89V/92gjeZdJ+0m8hn2ZJXchPlabRwulachpPRSPqgAXeYFaoXPx2YYq5P/cL+LywoPaGHtjFV8DhLl6PP3VPuYOMUbQekyI5g9VHNN8xUN1dNwJB7eiCEal8t+tFW4MdZatyTJIc6/E8QVwHeuMiE/MAE11F04EDqsOUyVyHDHWuCfliFBehFFCWHtDmwTOVzOgqf2ZB+yW8gKTDJ5fNARyzBJeO0nIiNK1Jnh0krZb3fiCi8dnvMX2twlgyyBz654TUygaCibFHRj9HVHJwQKBgQDt0lsDXt1z70L7fuI9gIV7+wuJ11X9qJgt6LwdfwCMRHoMZEP/79h+QeIelgJOcw4n4pohZwD2psqG4iSqNv8NFzXNqxX2iq27Lx+wIXh8/NQ19dOvJ4sf9oFuk87H50HE6rvdlHGsMjiH23dkw5SpeEhnOAb3Uupl8W6/09biHwKBgQDXkOR0+fPNucXHXqvjCOZUjw5QpznRYtrzwpkv/Kbw4XWci6dRP++xOAnL1//I1jhM/6YXAdnDZ9oQ7OSURXYUM8HsRrIs09wIAHGG2zvlA4TQE/56J/iZftB95lgEyUoTnX3/jXZnwq0naxmYRCckwUxsh/LpmYcEbtkD+0J//QKBgFEda1+F7sCJPe5rw5y4hk7YPIJCSRkgdO9Lr0XcOIKfJIWveSYFV3EQ5aALCDRbt9tQxcNYz5JRJ0jEPz8zTODZJsfEb9RMTp9GnmdDs0XmMjdJZm8abLB1MoZVsbSrItqYOYWFCRRzeKaV624Z6022MfPKv02CIWKt61lQVr1/AoGAP0xAiUjMGmCufriB6Iy4daP8JBq2k5FfkaxWpwydSKYrjuhDHUyU6Yj293BZn3On3JRFBQR6GTLpiYbGJ/OtlIkOLH8l2pvrRD49F8hQchLycNcuJliOWyQtvIpi1iT1J4Vbdirn1dgIWEbOoTOB+vz3n/bbkVSPnPGfr9eb01ECgYA2DzbnIMhrYyaK8LbyalH2HbKxO5RSHSzr1TU9oXkNXB+fQ7l7IxZywzPf6PWjRXzaOze7nf8zKqJ4wz1qKKtF8s0QUvporHiSaEiEa1V/MXnjF5QACpmVICP/RU3D0C5A34wx++BW6ZMDjPXM01gvQjtBX0KlklSFFyzBPV7n2g==";
@@ -58,7 +61,7 @@ type Shared = Arc<Mutex<World>>;
 async fn serve() -> (String, Shared) {
     let world: Shared = Arc::new(Mutex::new(World { scope: SCOPES.into(), ..Default::default() }));
     let shared = world.clone();
-    let base = crate::testing::serve(move |head, body| route(&shared, head, &String::from_utf8_lossy(body))).await;
+    let base = testing::serve(move |head, body| route(&shared, head, &String::from_utf8_lossy(body))).await;
     world.lock().issuer.clone_from(&base);
     (base, world)
 }
@@ -312,13 +315,13 @@ async fn cancelled_is_cancelled() {
         early.cancel_sign_in();
         Ok(())
     });
-    let error = tokio::time::timeout(Duration::from_secs(5), asked).await.unwrap().unwrap_err();
+    let error = tokio::time::timeout(PATIENCE, asked).await.unwrap().unwrap_err();
     assert!(error.to_string().contains("cancelled"));
     // When the user has agreed, but there is no session yet: the tokens are given back.
     world.lock().meanwhile = cancel();
     let error = chatgpt.sign_in(Which::Last, browser(&world, YES)).await.unwrap_err();
     assert!(error.to_string().contains("cancelled") && !chatgpt.status().signing_in);
-    tokio::time::timeout(Duration::from_secs(5), revoked(1)).await.unwrap();
+    tokio::time::timeout(PATIENCE, revoked(1)).await.unwrap();
     assert_eq!(chatgpt.status().access, Access::SignedOut);
     assert!(!std::fs::read_to_string(&path).unwrap().contains("refresh-0"));
     // Someone else's tokens are given back, too, and those of a session in use are left alone.
@@ -399,7 +402,7 @@ async fn keeps_new_tokens_nobody_waits_for() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     };
-    tokio::time::timeout(Duration::from_secs(5), kept).await.unwrap();
+    tokio::time::timeout(PATIENCE, kept).await.unwrap();
     assert_eq!(chatgpt.access_token(None).await.unwrap(), "access-1");
     // The end of an old session is not the end of a new one.
     assert!(!chatgpt.forget("refresh-0"));
