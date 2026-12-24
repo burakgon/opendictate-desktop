@@ -198,6 +198,7 @@ function Live({ meeting, change }: { meeting: Meeting; change: Change }) {
 function doing(work: Progress, m: Meeting): string {
   switch (work.doing) {
     case "transcribing": {
+      if (!m.secs) return "Reading the file";
       const of = m.secs > 90 ? `: ${clock(m.written)} of ${clock(m.secs)}` : "";
       return `Writing down what was said${of}`;
     }
@@ -263,6 +264,8 @@ function Finished({ meeting, change, line }: { meeting: Meeting; change: Change;
   };
   const again = () => meetings.retry(m.id).catch((e) => say(errorText(e), true));
   const hitch = m.work?.hitch;
+  // A file that has just been opened is on nobody's list of work yet.
+  const work: Progress | null = m.work ?? (m.state === "transcribing" ? { doing: "transcribing", done: null, hitch: null } : null);
 
   return (
     <>
@@ -272,7 +275,8 @@ function Finished({ meeting, change, line }: { meeting: Meeting; change: Change;
             <div className="pt-[5px] text-ink-2">
               <div>{longDay(m.started)}</div>
               <div className="tabular-nums">
-                {time(m.started)}, {length(m.secs)}
+                {time(m.started)}
+                {m.secs > 0 && `, ${length(m.secs)}`}
               </div>
             </div>
           }
@@ -349,9 +353,9 @@ function Finished({ meeting, change, line }: { meeting: Meeting; change: Change;
 
         <Entry>
           <div className="mb-5 flex flex-col gap-3 empty:hidden">
-            {m.work && !hitch && (
+            {work && !hitch && (
               <p role="status" className="text-ink-2">
-                {doing(m.work, m)}
+                {doing(work, m)}
                 <span className="caret" />
               </p>
             )}
@@ -385,7 +389,7 @@ function Finished({ meeting, change, line }: { meeting: Meeting; change: Change;
           (m.lines.length ? (
             <Transcript meeting={m} query={query} show={show} live={m.state === "transcribing"} />
           ) : (
-            !m.work && <Entry><p className="text-ink-2">Nothing was written down.</p></Entry>
+            !work && <Entry><p className="text-ink-2">Nothing was written down.</p></Entry>
           ))}
         {tab === "notes" && (
           <Entry>
