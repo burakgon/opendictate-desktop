@@ -1065,7 +1065,12 @@ fn loudness(level: f32) -> f32 {
 /// An error the way the user should see it.
 pub fn trouble(e: &anyhow::Error) -> Trouble {
     let fix = if let Some(p) = e.downcast_ref::<chatgpt::Problem>() {
-        Some(if matches!(p, chatgpt::Problem::UsageLimit) { "usage" } else { "chatgpt" })
+        Some(match p {
+            chatgpt::Problem::UsageLimit => "usage",
+            chatgpt::Problem::SignedOut | chatgpt::Problem::PlanOff => "chatgpt",
+            // Signing in again wouldn't change that.
+            chatgpt::Problem::NotEligible => "models",
+        })
     } else if e.downcast_ref::<Refused>().is_some_and(Refused::needs_settings) {
         Some("models")
     } else {

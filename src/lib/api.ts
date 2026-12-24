@@ -326,6 +326,8 @@ export interface ChatGpt {
   access: "signed_out" | "ready" | "plan_off";
   email: string | null;
   known: boolean;
+  /** Accounts used before this one. */
+  others: { id: string; email: string }[];
   signing_in: boolean;
   welcomed: boolean;
 }
@@ -402,7 +404,8 @@ export const api = {
 
   chatgpt: () => invoke<ChatGpt>("chatgpt_status"),
   /** Opens the browser and waits until the user has signed in there. */
-  chatgptSignIn: (another = false) => invoke<ChatGpt>("chatgpt_sign_in", { another }),
+  /** With the account used last, with one of the others, or with a "new" one. */
+  chatgptSignIn: (account?: string) => invoke<ChatGpt>("chatgpt_sign_in", { account }),
   chatgptCancel: () => invoke<void>("chatgpt_cancel"),
   /** Returns whether OpenAI confirmed it. */
   chatgptSignOut: () => invoke<boolean>("chatgpt_sign_out"),

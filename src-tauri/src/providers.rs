@@ -448,7 +448,11 @@ pub async fn chat(http: &reqwest::Client, ep: &Endpoint, model: &str, messages: 
     let variants = reasoning_variants(ep.info.id, reasoning);
     let cache_key = format!("{}:{model}:{reasoning:?}", ep.info.id);
     let start = reasoning_cache().lock().get(&cache_key).copied().unwrap_or(0).min(variants.len() - 1);
-    let mut temperature = options.temperature;
+    let anthropic = ep.info.id == "anthropic";
+    // Claude 4.7 and later refuse requests that set a temperature.
+    let mut temperature = options.temperature.filter(|_| !anthropic);
+    // What Claude thinks counts too, and where it stops by default isn't documented.
+    let mut limit = anthropic.then_some(32_000);
     let mut schema = options.schema.as_ref();
 
     let mut idx = start;
@@ -464,9 +468,8 @@ pub async fn chat(http: &reqwest::Client, ep: &Endpoint, model: &str, messages: 
         if let Some(s) = schema {
             body["response_format"] = json!({ "type": "json_schema", "json_schema": { "name": s.name, "strict": true, "schema": s.schema } });
         }
-        if ep.info.id == "anthropic" && options.schema.is_some() {
-            // The default is too short for long structured answers.
-            body["max_tokens"] = json!(16_000);
+        if let Some(n) = limit {
+            body["max_tokens"] = json!(n);
         }
         let resp = ep
             .auth(ep.http_post(http, "chat/completions"))
@@ -495,6 +498,11 @@ pub async fn chat(http: &reqwest::Client, ep: &Endpoint, model: &str, messages: 
             if lower.contains("temperature") && temperature.is_some() {
                 // Some reasoning models only accept the default temperature.
                 temperature = None;
+                continue;
+            }
+            if lower.contains("max_tokens") && limit.is_some() {
+                // An older model that can't write that much.
+                limit = None;
                 continue;
             }
             if schema.is_some() && ["response_format", "json_schema", "schema", "structured", "grammar"].iter().any(|w| lower.contains(w)) {
@@ -527,8 +535,11 @@ pub async fn chat(http: &reqwest::Client, ep: &Endpoint, model: &str, messages: 
                 bail!("The model returned an empty response")
             }
         };
-        if options.schema.is_some() && v.pointer("/choices/0/finish_reason").and_then(Value::as_str) == Some("length") {
-            bail!("The model stopped before it was done: the answer was too long for it.");
+        // Half an answer must never replace the text the user has selected.
+        match v.pointer("/choices/0/finish_reason").and_then(Value::as_str) {
+            Some("length") => bail!("The model stopped before it was done: this is too long for it. Try less text, or another model."),
+            Some("content_filter") => bail!("{} stopped the model from answering. Try other words, or another model.", ep.who()),
+            _ => {}
         }
         return Ok(clean_llm_output(&text));
     }
@@ -689,6 +700,49 @@ mod tests {
         assert_eq!(normalize_base_url("http://box:8000/v1/audio/transcriptions"), "http://box:8000/v1");
         assert_eq!(normalize_base_url("http://localhost:11434/v1/chat/completions/"), "http://localhost:11434/v1");
         assert_eq!(normalize_base_url(" https://api.groq.com/openai/v1/ "), "https://api.groq.com/openai/v1");
+    }
+
+    /// Asks a stand-in that takes `answers` one after another, and returns what it was asked.
+    async fn asked(provider: &str, answers: Vec<(u16, Value)>) -> (Result<String>, Vec<Value>) {
+        let heard: std::sync::Arc<parking_lot::Mutex<Vec<Value>>> = Default::default();
+        let (seen, answers) = (heard.clone(), parking_lot::Mutex::new(answers));
+        let base = crate::testing::serve(move |_, body| {
+            seen.lock().push(serde_json::from_slice(body).unwrap());
+            let (status, answer) = answers.lock().remove(0);
+            (status, "application/json", answer.to_string())
+        })
+        .await;
+        let ep = Endpoint { info: PROVIDERS.iter().find(|p| p.id == provider).unwrap(), base_url: base, api_key: "k".into() };
+        let options = ChatOptions { temperature: Some(0.3), reasoning: Reasoning::Default, schema: None, timeout: Duration::from_secs(5) };
+        let answer = chat(&client(), &ep, "some-model", &[msg("user", "Hi")], &options).await;
+        let heard = heard.lock().clone();
+        (answer, heard)
+    }
+
+    fn answer(text: &str, end: &str) -> (u16, Value) {
+        (200, json!({ "choices": [{ "message": { "content": text }, "finish_reason": end }] }))
+    }
+
+    #[tokio::test]
+    async fn half_an_answer_is_none() {
+        assert_eq!(asked("groq", vec![answer("All of it.", "stop")]).await.0.unwrap(), "All of it.");
+        let error = asked("groq", vec![answer("The first half of", "length")]).await.0.unwrap_err();
+        assert!(error.to_string().contains("too long"), "{error}");
+        assert!(asked("groq", vec![answer("", "content_filter")]).await.0.is_err());
+    }
+
+    #[tokio::test]
+    async fn asks_claude_the_way_it_likes() {
+        let (_, asked_for) = asked("anthropic", vec![answer("Hello", "stop")]).await;
+        assert!(asked_for[0].get("temperature").is_none());
+        assert_eq!(asked_for[0]["max_tokens"], 32_000);
+        // An older model writes less.
+        let refused = json!({ "error": { "message": "max_tokens: 32000 > 8192, which is the maximum allowed number of output tokens" } });
+        let (answer, asked_for) = asked("anthropic", vec![(400, refused), answer("Hello", "stop")]).await;
+        assert_eq!(answer.unwrap(), "Hello");
+        assert!(asked_for[1].get("max_tokens").is_none());
+        let (_, asked_for) = asked("openai", vec![self::answer("Hello", "stop")]).await;
+        assert!(asked_for[0]["temperature"].is_number() && asked_for[0].get("max_tokens").is_none());
     }
 
     #[test]

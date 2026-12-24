@@ -354,32 +354,26 @@ pub fn quit(app: AppHandle) {
 // ChatGPT
 // ---------------------------------------------------------------------------------------------
 
-fn tell_chatgpt(app: &AppHandle, engine: &Engine) -> chatgpt::Status {
-    let status = engine.llm.chatgpt.status();
-    let _ = app.emit("od://chatgpt", &status);
-    status
-}
-
 #[tauri::command]
 pub fn chatgpt_status(engine: State<'_, Arc<Engine>>) -> chatgpt::Status {
     engine.llm.chatgpt.status()
 }
 
-/// Opens the browser to sign in and waits until that is done. `another`: not with the account
-/// that is known already.
+/// Opens the browser to sign in and waits until that is done. `account`: the ID of one that was
+/// used before, "new" for a new one, or nothing for the last one.
 #[tauri::command]
-pub async fn chatgpt_sign_in(app: AppHandle, engine: State<'_, Arc<Engine>>, another: bool) -> R<chatgpt::Status> {
+pub async fn chatgpt_sign_in(app: AppHandle, engine: State<'_, Arc<Engine>>, account: Option<String>) -> R<chatgpt::Status> {
     use tauri_plugin_opener::OpenerExt;
-    let (opener, waiting) = (app.clone(), engine.inner().clone());
-    let open = move |url: &str| {
-        opener.opener().open_url(url, None::<&str>)?;
-        tell_chatgpt(&opener, &waiting);
-        Ok(())
+    let which = match account.as_deref() {
+        None => chatgpt::Which::Last,
+        Some("new") => chatgpt::Which::New,
+        Some(id) => chatgpt::Which::Other(id.into()),
     };
-    let result = engine.llm.chatgpt.sign_in(another, open).await;
-    let status = tell_chatgpt(&app, &engine);
-    match result {
-        Ok(_) => {
+    let opener = app.clone();
+    // The error would quote the address, and that says who is signing in.
+    let open = move |url: &str| opener.opener().open_url(url, None::<&str>).map_err(|_| anyhow::anyhow!("The browser could not be opened."));
+    match engine.llm.chatgpt.sign_in(which, open).await {
+        Ok(status) => {
             // The browser has the focus; what comes next is in the window.
             tray::show_main(&app, None);
             Ok(status)
@@ -389,23 +383,19 @@ pub async fn chatgpt_sign_in(app: AppHandle, engine: State<'_, Arc<Engine>>, ano
 }
 
 #[tauri::command]
-pub fn chatgpt_cancel(app: AppHandle, engine: State<'_, Arc<Engine>>) {
+pub fn chatgpt_cancel(engine: State<'_, Arc<Engine>>) {
     engine.llm.chatgpt.cancel_sign_in();
-    tell_chatgpt(&app, &engine);
 }
 
 /// Returns whether OpenAI confirmed it; here it is forgotten in any case.
 #[tauri::command]
-pub async fn chatgpt_sign_out(app: AppHandle, engine: State<'_, Arc<Engine>>) -> R<bool> {
-    let confirmed = engine.llm.chatgpt.sign_out().await;
-    tell_chatgpt(&app, &engine);
-    Ok(confirmed)
+pub async fn chatgpt_sign_out(engine: State<'_, Arc<Engine>>) -> R<bool> {
+    Ok(engine.llm.chatgpt.sign_out().await)
 }
 
 #[tauri::command]
-pub fn chatgpt_welcomed(app: AppHandle, engine: State<'_, Arc<Engine>>) {
+pub fn chatgpt_welcomed(engine: State<'_, Arc<Engine>>) {
     engine.llm.chatgpt.welcomed();
-    tell_chatgpt(&app, &engine);
 }
 
 #[tauri::command]

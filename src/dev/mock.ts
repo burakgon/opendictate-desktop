@@ -224,7 +224,8 @@ const first = structuredClone(settings);
 let chatgpt: ChatGpt = {
   access: scene === "welcome" || scene === "trouble" ? "signed_out" : "ready",
   email: "tom@example.com",
-  known: false,
+  known: true,
+  others: [{ id: "oaiapp_1", email: "tom@home.example" }],
   signing_in: false,
   welcomed: true,
 };
@@ -451,11 +452,13 @@ const commands: Record<string, (a: any) => unknown> = {
   pick_folder: () => "/Users/tom/Documents/Meetings",
 
   chatgpt_status: () => chatgpt,
-  chatgpt_sign_in: async () => {
+  chatgpt_sign_in: async (a) => {
     chatgpt = { ...chatgpt, signing_in: true };
     emit("od://chatgpt", chatgpt);
     await wait(1500);
-    chatgpt = { ...chatgpt, signing_in: false, access: "ready", welcomed: false, known: true };
+    const other = chatgpt.others.find((o) => o.id === a.account);
+    if (other) chatgpt = { ...chatgpt, email: other.email, others: [{ id: "oaiapp_2", email: chatgpt.email ?? "" }] };
+    chatgpt = { ...chatgpt, signing_in: false, access: "ready", welcomed: scene !== "welcome", known: true };
     emit("od://chatgpt", chatgpt);
     return chatgpt;
   },

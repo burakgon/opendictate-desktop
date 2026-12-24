@@ -64,12 +64,12 @@ pub fn on_news(app: &AppHandle, news: &News) {
         News::Written(id) => Notice {
             text: "The summary is ready".into(),
             detail: meeting.map(|m| m.title).filter(|t| !t.is_empty()),
-            act: Some(Act::Show(id.clone())),
+            act: Some(Act::Show(format!("meeting/{id}"))),
             ..Default::default()
         },
         News::Stuck(_) => {
             let Some(t) = meeting.and_then(|m| m.trouble) else { return };
-            Notice { text: "The meeting needs you".into(), detail: Some(t.text), error: true, act: Some(Act::Show(id.clone())), ..Default::default() }
+            Notice { text: "The meeting needs you".into(), detail: Some(t.text), error: true, act: Some(Act::Show(format!("meeting/{id}"))), ..Default::default() }
         }
         _ => return,
     };
