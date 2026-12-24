@@ -230,8 +230,8 @@ export interface Brief {
 export interface Point {
   text: string;
   refs: number[];
-  /** The model could not say which lines those are. */
-  unproven?: boolean;
+  /** Where it comes from when the model named no line. */
+  origin?: "notes" | "unknown";
 }
 
 export interface Action {
@@ -240,7 +240,7 @@ export interface Action {
   due: string | null;
   due_date: string | null;
   refs: number[];
-  unproven?: boolean;
+  origin?: Point["origin"];
   done: boolean;
 }
 

@@ -174,6 +174,8 @@ async fn replace_and_restart(app: &AppHandle) -> Result<()> {
     };
     quiet().await;
     may_restart(app)?;
+    // On Windows, that ends OpenDictate at once.
+    crate::settle(app);
     update.install(new)?;
     log::info!("OpenDictate {} installed; restarting", update.version);
     quiet().await;

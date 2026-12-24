@@ -98,6 +98,16 @@ fn handle_args(app: &AppHandle, args: &[String]) -> bool {
     true
 }
 
+/// Saves what could not be saved before, because the disk was full for example.
+fn settle(app: &AppHandle) {
+    if let Some(m) = app.try_state::<Arc<Meetings>>() {
+        m.store.settle();
+    }
+    if let Some(e) = app.try_state::<Arc<Engine>>() {
+        e.llm.chatgpt.settle();
+    }
+}
+
 pub fn run() {
     if meetings::import::serve() {
         return;
@@ -233,14 +243,12 @@ pub fn run() {
         }
 
         meetings.recover();
-        // What could not be saved, because the disk was full for example.
         {
-            let (meetings, chatgpt) = (meetings.clone(), engine.llm.chatgpt.clone());
+            let handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-                    meetings.store.settle();
-                    chatgpt.settle();
+                    settle(&handle);
                 }
             });
         }
@@ -355,6 +363,7 @@ pub fn run() {
             if let Some(m) = app.try_state::<Arc<Meetings>>() {
                 m.close();
             }
+            settle(app);
         }
         // Clicking the Dock icon or opening the app again from Finder / Spotlight.
         #[cfg(target_os = "macos")]

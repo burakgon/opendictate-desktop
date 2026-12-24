@@ -34,7 +34,7 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
 use tokio::sync::watch;
@@ -431,15 +431,35 @@ impl Meetings {
             Err(e) => Err(e),
         };
         if let Err(e) = result {
-            self.give_up(id, &e);
+            log::error!("meeting {id}: {e:#}");
+            self.leave(id, State::Failed, trouble(&e));
         }
     }
 
-    fn give_up(&self, id: &str, e: &anyhow::Error) {
-        log::error!("meeting {id}: {e:#}");
-        let _ = self.store.change(id, |m| (m.state, m.trouble) = (State::Failed, Some(trouble(e))));
+    /// The work on a meeting ends here, and this is why. That holds even if it can't be saved.
+    fn leave(&self, id: &str, state: State, trouble: Trouble) {
+        let _ = self.store.change(id, |m| (m.state, m.trouble) = (state, Some(trouble)));
         if self.store.get(id).is_ok() {
             self.tell(News::Stuck(id.into()));
+        }
+    }
+
+    /// Does something that has to be saved. While the disk is full, it tries again and again.
+    async fn insist<R>(&self, id: &str, f: impl Fn() -> Result<R>) -> Result<R> {
+        let mut tries = 0u32;
+        loop {
+            match f() {
+                Err(e) if e.is::<std::io::Error>() => {
+                    tries += 1;
+                    log::warn!("meeting {id}, attempt {tries}: {e:#}");
+                    self.progress(id, |p| p.hitch = Some(trouble(&e)));
+                    tokio::time::sleep(Duration::from_secs_f64((PAUSE * f64::from(tries)).min(45.0))).await;
+                }
+                done => {
+                    self.progress(id, |p| p.hitch = None);
+                    return done;
+                }
+            }
         }
     }
 
@@ -558,7 +578,7 @@ impl Meetings {
 
     /// Everything is written down: what remains is to put it in order and sum it up.
     async fn finish(self: &Arc<Self>, id: &str) -> Result<()> {
-        self.store.rewrite(id, Transcript::drop_strays)?;
+        self.insist(id, || self.store.rewrite(id, Transcript::drop_strays)).await?;
         let (meeting, book) = (self.store.get(id)?, self.store.transcript(id));
         if book.lines.is_empty() && book.voices > 0.0 {
             // The sound stays as it is, for another try.
@@ -572,11 +592,7 @@ impl Meetings {
             log::info!("meeting {id}: nothing in it");
             return self.store.remove(id);
         }
-        self.store.change(id, |m| {
-            m.state = State::Ready;
-            m.trouble = Some(Trouble { text: "Nobody was heard in this recording.".into(), fix: None });
-        })?;
-        self.tell(News::Stuck(id.into()));
+        self.leave(id, State::Ready, Trouble { text: "Nobody was heard in this recording.".into(), fix: None });
         Ok(())
     }
 
@@ -619,8 +635,7 @@ impl Meetings {
                 continue;
             }
             log::error!("meeting {id}: no record: {e:#}");
-            self.store.change(id, |m| (m.state, m.trouble) = (State::Ready, Some(trouble(&e))))?;
-            self.tell(News::Stuck(id.into()));
+            self.leave(id, State::Ready, trouble(&e));
             return Ok(());
         }
     }
@@ -628,10 +643,8 @@ impl Meetings {
     /// One attempt at the record.
     async fn compose(&self, id: &str, earlier: &Mutex<Earlier>) -> Result<()> {
         let (settings, transcript) = (self.settings(), self.store.transcript(id));
-        let meeting = self.store.change(id, |m| {
-            (m.state, m.trouble) = (State::Summarizing, None);
-            m.clone()
-        })?;
+        let _ = self.store.change(id, |m| (m.state, m.trouble) = (State::Summarizing, None));
+        let meeting = self.store.get(id)?;
         let m = &settings.meetings;
         let templates = self.templates();
         let wanted = [&meeting.template, &m.template].into_iter().find_map(|id| templates.iter().find(|t| t.id == *id)).unwrap_or(&templates[0]);
@@ -662,7 +675,8 @@ impl Meetings {
         let writer = Writer::new(&self.llm, &settings.providers, &m.llm, m.check, &self.notebook);
         let draft = |w| drop(self.accept(id, w, &transcript, earlier, true).inspect_err(|e| log::warn!("meeting {id}: {e:#}")));
         let written = writer.write(&input, progress, draft).await?;
-        self.accept(id, written, &transcript, earlier, false)
+        // It has been paid for.
+        self.insist(id, || self.accept(id, written.clone(), &transcript, earlier, false)).await
     }
 
     /// Takes over what a model wrote about the transcript as it was in `basis`. Whatever the user
@@ -857,7 +871,12 @@ impl Meetings {
         self.write_file(id, false);
         // Also when it could not be saved: the window shows what there is.
         self.tell(News::Changed(id.into()));
-        result
+        result.map_err(|e| self.unsaved(id, e))
+    }
+
+    /// Says that a change isn't lost, although it could not be saved.
+    fn unsaved(&self, id: &str, e: anyhow::Error) -> anyhow::Error {
+        if self.store.is_saved(id) { e } else { anyhow!("{} OpenDictate keeps trying.", in_words(&e)) }
     }
 
     pub fn rename(&self, id: &str, title: &str) -> Result<()> {
@@ -1032,8 +1051,11 @@ impl Meetings {
             self.tell(News::Changed(id.into()));
             return Ok(());
         }
-        if m.state == State::Failed && unread(&m) {
-            self.read_again(m);
+        if unread(&m) {
+            // Unless that is what it is doing.
+            if m.state == State::Failed {
+                self.read_again(m);
+            }
             return Ok(());
         }
         let dir = self.store.dir(id);
@@ -1077,7 +1099,7 @@ impl Meetings {
         let kept = self.store.change(id, |m| m.asked.push(Asked { question: question.into(), answer: answer.clone() }));
         // Also when it could not be saved: it has been paid for.
         self.tell(News::Changed(id.into()));
-        kept.map(|()| answer)
+        kept.map(|()| answer).map_err(|e| self.unsaved(id, e))
     }
 
     /// Somebody waits for an answer. Unlike everything else, that can't be taken up again when
@@ -1143,7 +1165,8 @@ impl Meetings {
         let (this, key) = (self.clone(), id.clone());
         self.employ(&id, Doing::Transcribing, async move {
             if let Err(e) = tokio::task::spawn_blocking(read).await.map_err(Into::into).and_then(|r| r) {
-                this.give_up(&key, &e);
+                log::error!("meeting {key}: {e:#}");
+                this.leave(&key, State::Failed, trouble(&e));
             }
         });
         self.tell(News::Changed(id));
@@ -1206,7 +1229,7 @@ impl Meetings {
         };
         let trouble = write().err().map(|e| {
             log::error!("meeting {id}: the Markdown file could not be written: {e:#}");
-            Trouble { text: format!("The Markdown file could not be written: {}.", in_words(&e).trim_end_matches('.')), fix: Some(FOLDER.into()) }
+            Trouble { text: format!("The Markdown file could not be written: {}", in_words(&e)), fix: Some(FOLDER.into()) }
         });
         let _ = self.store.change(id, |m| {
             // Whatever else is wrong matters more.
@@ -1284,11 +1307,14 @@ pub fn trouble(e: &anyhow::Error) -> Trouble {
     Trouble { text: in_words(e), fix: fix.map(Into::into) }
 }
 
-/// What an error says, without the number that the system adds to its own.
+/// What an error says, as a sentence and without the number that the system adds to its own.
 fn in_words(e: &anyhow::Error) -> String {
-    let text = format!("{e:#}");
-    match text.split_once(" (os error ") {
-        Some((before, after)) => format!("{before}{}", after.split_once(')').map_or("", |(_, rest)| rest)),
-        None => text,
+    let mut text = format!("{e:#}");
+    if let Some((before, after)) = text.split_once(" (os error ") {
+        text = format!("{before}{}", after.split_once(')').map_or("", |(_, rest)| rest));
     }
+    if text.ends_with(char::is_alphanumeric) {
+        text.push('.');
+    }
+    text
 }

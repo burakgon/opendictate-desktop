@@ -151,7 +151,7 @@ if (scene === "trouble") {
       sound: false,
       trouble: { text: "OpenDictate was closed before it had read the whole file, and now the file isn’t where it was. Open it again.", fix: null },
     }),
-    // Somebody talks for minutes, and the model named no passage for two statements.
+    // Somebody talks for minutes, and the model named no passage for three statements.
     meeting({
       id: "t8",
       started: NOW - 100 * MINUTE,
@@ -159,8 +159,8 @@ if (scene === "trouble") {
       speakers: speakers(lines),
       summary: {
         ...(demo.summary as Summary),
-        decisions: (demo.summary as Summary).decisions.map((d, i) => (i === 1 ? { ...d, refs: [], unproven: true } : d)),
-        actions: (demo.summary as Summary).actions.map((a, i) => (i === 0 ? { ...a, refs: [], unproven: true } : a)),
+        decisions: (demo.summary as Summary).decisions.map((d, i) => (i < 2 ? { ...d, refs: [], origin: i ? "unknown" : "notes" } : d)),
+        actions: (demo.summary as Summary).actions.map((a, i) => (i === 0 ? { ...a, refs: [], origin: "unknown" } : a)),
       },
     }),
   );

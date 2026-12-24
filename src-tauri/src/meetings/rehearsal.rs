@@ -140,8 +140,11 @@ async fn rehearsal() {
     };
     println!("{}", doc.markdown());
     let s = &written.summary;
-    let refs: Vec<String> = s.decisions.iter().map(|p| (&p.text, &p.refs)).chain(s.actions.iter().map(|a| (&a.task, &a.refs))).map(|(t, r)| format!("{:?} {t}", r.iter().map(|r| r + 1).collect::<Vec<_>>())).collect();
-    println!("{}\ndue dates: {:?}", refs.join("\n"), s.actions.iter().map(|a| a.due_date.as_deref()).collect::<Vec<_>>());
+    let points = s.topics.iter().flat_map(|t| &t.points).chain(&s.decisions).chain(&s.questions).map(|p| (&p.text, &p.refs, p.origin));
+    for (text, refs, origin) in points.chain(s.actions.iter().map(|a| (&a.task, &a.refs, a.origin))) {
+        println!("{:?} {} {text}", refs.iter().map(|r| r + 1).collect::<Vec<_>>(), origin.map(|o| format!("{o:?}")).unwrap_or_default());
+    }
+    println!("due dates: {:?}", s.actions.iter().map(|a| a.due_date.as_deref()).collect::<Vec<_>>());
     if let Some(question) = var("OD_ASK") {
         println!("\n{question}\n{}", writer.answer(&input, &doc.markdown(), &[], &question).await.unwrap());
     }

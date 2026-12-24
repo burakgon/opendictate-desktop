@@ -1,6 +1,6 @@
 //! Whole meetings, with sound from files and stand-ins for the models.
 
-use std::time::Instant;
+use std::{sync::atomic::AtomicBool, time::Instant};
 
 use serde_json::{json, Value};
 
@@ -454,6 +454,38 @@ async fn a_full_disk_is_waited_for() {
     let v = s.written(&id).await;
     assert!(v.lines.len() == 2 && v.meeting.summary.is_some());
     assert_eq!(s.world.lock().clips, 1, "written down, and paid for, once");
+
+    // The same with the record. It names a speaker, which belongs in the transcript.
+    let id = finished(m, &["Hi, I'm Ada.", "Hello."], Summary::default());
+    let (transcript, details) = (m.store.dir(&id).join("transcript.json"), m.store.dir(&id).join("meeting.json"));
+    for file in [&transcript, &details] {
+        std::fs::remove_file(file).unwrap();
+        std::fs::create_dir(file).unwrap();
+    }
+    let before = s.world.lock().asked.len();
+    m.summarize(&id, None, None).unwrap_err();
+    std::fs::remove_dir(&details).unwrap();
+    m.summarize(&id, None, None).unwrap();
+    let v = s.until("a hitch", &id, |v| v.work.as_ref().is_some_and(|w| w.hitch.is_some())).await;
+    let hitch = v.work.unwrap().hitch.unwrap().text;
+    assert!(hitch.starts_with("This could not be saved: ") && hitch.ends_with('.') && v.meeting.trouble.is_none(), "{hitch}");
+    std::fs::remove_dir(&transcript).unwrap();
+    let v = s.written(&id).await;
+    assert!(v.meeting.summary.is_some_and(|s| s.overview == "Speaker 2 sends Ada the budgit.") && v.speakers[0].label == "Ada");
+    assert_eq!(s.world.lock().asked.len(), before + 2, "a draft and a check, once");
+
+    // Without room for the details, it is done all the same, and saved later.
+    s.world.lock().records = vec![299];
+    std::fs::remove_file(&details).unwrap();
+    std::fs::create_dir(&details).unwrap();
+    m.sum_up(&id).await.unwrap();
+    assert!(!m.store.is_saved(&id) && s.told(&News::Stuck(id.clone())));
+    assert!(m.rename(&id, "Weekly").unwrap_err().to_string().ends_with(". OpenDictate keeps trying."));
+    std::fs::remove_dir(&details).unwrap();
+    m.store.settle();
+    let next = Stage::open(s.root.clone(), s.settings.clone(), s.world.clone());
+    let meeting = next.meetings.view(&id).unwrap().meeting;
+    assert!(meeting.title == "Weekly" && meeting.state == State::Ready && meeting.trouble.is_some_and(|t| t.text.contains("could not be read")));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -557,6 +589,8 @@ async fn a_file_that_was_half_read_is_read_again() {
     third.meetings.retry(&id).unwrap();
     third.until("the same again", &id, stuck).await;
     std::fs::write(&file, &recording).unwrap();
+    // Two clicks are one.
+    third.meetings.retry(&id).unwrap();
     third.meetings.retry(&id).unwrap();
     assert!((third.written(&id).await.meeting.secs - 9.0).abs() < 0.1);
 }
@@ -595,26 +629,43 @@ async fn an_empty_answer_changes_nothing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn says_what_no_line_shows() {
+    use summary::Origin;
     let s = Stage::new("unproven").await;
     let asked: Arc<Mutex<Vec<String>>> = Arc::default();
-    let heard = asked.clone();
+    let (heard, tidy) = (asked.clone(), Arc::new(AtomicBool::new(false)));
+    let tidies = tidy.clone();
     let base = testing::serve(move |_, body| {
-        heard.lock().push(String::from_utf8_lossy(body).into_owned());
+        let body = String::from_utf8_lossy(body).into_owned();
         let mut v = record();
-        v["decisions"] = json!([{ "text": "It ships on Monday.", "refs": [1] }, { "text": "It costs nothing.", "refs": [77] }]);
+        v["decisions"] = json!([{ "text": "It ships on Monday.", "refs": [1] }, { "text": "It costs nothing.", "refs": [77] }, { "text": "Selin agrees.", "refs": [0] }]);
+        if tidies.load(Ordering::Relaxed) && body.contains("have no refs") {
+            // A model that makes it easy for itself.
+            (v["topics"], v["decisions"], v["actions"]) = (json!([]), json!([]), json!([]));
+        }
+        heard.lock().push(body);
         (200, "application/json", json!({ "choices": [{ "message": { "content": v.to_string() } }] }).to_string())
     })
     .await;
     let m = &s.meetings;
     let id = finished(m, &["One.", "Two."], Summary::default());
     s.settings.write().providers.custom.base_url = format!("{base}/v1");
-    m.summarize(&id, None, None).unwrap();
-    let summary = s.written(&id).await.meeting.summary.unwrap();
-    assert_eq!(summary.decisions.iter().map(|d| d.unproven).collect::<Vec<_>>(), [false, true]);
+    let write = || async {
+        m.summarize(&id, None, None).unwrap();
+        let summary = s.written(&id).await.meeting.summary.unwrap();
+        (summary.decisions.iter().map(|d| d.origin).collect::<Vec<_>>(), std::mem::take(&mut *asked.lock()))
+    };
+    m.set_notes(&id, "Selin agreed on the phone".into()).unwrap();
+    let (origins, asked) = write().await;
+    assert_eq!(origins, [None, Some(Origin::Unknown), Some(Origin::Notes)]);
     // The check was told what to look for, and nothing that is in order.
-    let asked = asked.lock();
-    assert!(asked.len() == 2 && !asked[0].contains("leave them out:"));
-    assert!(asked[1].contains("leave them out:\\n- It costs nothing.\\n\""), "{}", asked[1]);
+    assert!(asked.len() == 2 && !asked[0].contains("have no refs"));
+    assert!(asked[1].contains("support:\\n- It costs nothing.\\n\""), "{}", asked[1]);
+    // There are no notes that it could come from. A check that throws everything away is none.
+    m.set_notes(&id, String::new()).unwrap();
+    tidy.store(true, Ordering::Relaxed);
+    let (origins, asked) = write().await;
+    assert_eq!(origins, [None, Some(Origin::Unknown), Some(Origin::Unknown)]);
+    assert!(asked[1].contains("- It costs nothing.\\n- Selin agrees.\\n\""), "{}", asked[1]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -740,5 +791,7 @@ fn small_things() {
     assert_eq!(free_path(&folder, "a.md"), folder.join("a 2.md"));
     let denied = anyhow::Error::from(std::io::Error::from_raw_os_error(13)).context("over there");
     assert!(format!("{denied:#}").contains("os error") && !in_words(&denied).contains("os error") && in_words(&denied).len() > 14);
+    assert_eq!(in_words(&anyhow!("Try again.").context("No")), "No: Try again.");
+    assert!(in_words(&denied).ends_with("d."), "{}", in_words(&denied));
     let _ = std::fs::remove_dir_all(folder);
 }

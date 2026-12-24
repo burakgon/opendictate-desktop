@@ -47,30 +47,37 @@ function Evidence({ meeting, refs, onShow }: { meeting: Meeting; refs: number[];
   );
 }
 
+/** What stands in the margin when there is no passage to show, and what that means. */
+const ORIGIN = {
+  notes: ["notes", "This comes from your notes. The model named no passage where it was said."],
+  unknown: ["no source", "The model named no passage that shows this. Check it before you rely on it."],
+};
+
 function Statement({
   meeting,
   refs,
-  unproven,
+  origin,
   who,
   children,
   onShow,
 }: {
   meeting: Meeting;
   refs: number[];
-  unproven?: boolean;
+  origin?: Point["origin"];
   who?: ReactNode;
   children: ReactNode;
   onShow: (line: number) => void;
 }) {
   const [open, setOpen] = useState(false);
   const first = refs.length ? meeting.lines[Math.min(...refs)] : undefined;
+  const [mark, meaning] = (origin && ORIGIN[origin]) ?? [];
   return (
     <>
       <Entry
         className="py-[5px] text-read [&>.aside]:pt-px [&>.aside]:text-base [&>.aside]:leading-[23px]"
         who={who}
-        when={first ? clock(first.start) : unproven ? "no source" : undefined}
-        whenTitle={first ? (open ? "Hide what was said" : "What was said") : "The model named no passage that shows this. Check it before you rely on it."}
+        when={first ? clock(first.start) : mark}
+        whenTitle={first ? (open ? "Hide what was said" : "What was said") : meaning}
         onWhen={first && (() => setOpen(!open))}
       >
         {children}
@@ -163,7 +170,7 @@ export function Record({ meeting, change, onShow }: { meeting: Meeting; change: 
             save((x) => {
               const list = listOf(x, section) as unknown as Record<string, unknown>[];
               // Whoever changes a statement stands for it.
-              if (v) list[i] = { ...list[i], [field]: v, unproven: undefined };
+              if (v) list[i] = { ...list[i], [field]: v, origin: undefined };
               else list.splice(i, 1);
             })
           }
@@ -188,7 +195,7 @@ export function Record({ meeting, change, onShow }: { meeting: Meeting; change: 
     <>
       {list.map((p, i) => (
         <div key={`${i}:${p.refs.join()}`}>
-          <Statement meeting={meeting} refs={p.refs} unproven={p.unproven} onShow={onShow}>
+          <Statement meeting={meeting} refs={p.refs} origin={p.origin} onShow={onShow}>
             {editable(section, i, p.text, "text")}
           </Statement>
           {adding(section, i + 1)}
@@ -216,7 +223,7 @@ export function Record({ meeting, change, onShow }: { meeting: Meeting; change: 
               <Statement
                 meeting={meeting}
                 refs={a.refs}
-                unproven={a.unproven}
+                origin={a.origin}
                 onShow={onShow}
                 who={text(a.owner ?? "", "Who does it", (x, v) => void (x.actions[i].owner = v || null), "Who?")}
               >
