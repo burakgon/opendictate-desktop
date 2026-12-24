@@ -24,9 +24,12 @@ pub fn keep(dir: &Path, tracks: &[Track], total: u64) -> Result<()> {
         parts.push((BufReader::new(File::open(t.path(dir))?), gain(&t.path(dir))?));
     }
     let tmp = dir.join("audio.tmp");
-    flac::encode(Mix { parts, left: total }, total, BufWriter::new(files::private(&tmp)?))?;
-    fs::rename(&tmp, dir.join(SOUND))?;
-    Ok(())
+    let write = || -> Result<()> {
+        flac::encode(Mix { parts, left: total }, total, BufWriter::new(files::private(&tmp)?))?;
+        Ok(fs::rename(&tmp, dir.join(SOUND))?)
+    };
+    // Half a file is of no use, and may have taken the last room on the disk.
+    write().inspect_err(|_| drop(fs::remove_file(&tmp)))
 }
 
 /// Deletes the recording itself. Everything in it is written down by now.
@@ -101,6 +104,11 @@ mod tests {
         write(Track::Mic, 4.0, 0.02, 0..samples(1.0));
         // The second track ends early.
         write(Track::System, 3.0, 0.5, samples(2.0)..samples(3.0));
+        // What can't be finished takes no room: only the tracks are there, and what was in the way.
+        fs::create_dir(dir.join(SOUND)).unwrap();
+        assert!(keep(&dir, &[Track::Mic, Track::System], samples(3.5) as u64).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+        fs::remove_dir(dir.join(SOUND)).unwrap();
         keep(&dir, &[Track::Mic, Track::System], samples(3.5) as u64).unwrap();
         let mut reader = claxon::FlacReader::open(dir.join(SOUND)).unwrap();
         let back: Vec<f32> = reader.samples().map(|s| s.unwrap() as f32 / 32_768.0).collect();

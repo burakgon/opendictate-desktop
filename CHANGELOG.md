@@ -7,9 +7,10 @@ All notable changes to OpenDictate are documented here.
 ### Fixed
 - When OpenDictate was closed while it was still reading a recording you had opened, that recording disappeared from the list. Now the file is read again at the next start.
 - A change that could not be saved, because the disk was full for example, counted as saved when you tried it again. Now OpenDictate says so and keeps trying until it succeeds. The same goes for signing in and out of ChatGPT.
+- When the disk was full at the end of a recording, the meeting got no summary. Now it waits for room and goes on by itself.
 - *Cancel* also ends a sign-in with ChatGPT that you have already confirmed in the browser.
 - When somebody talks for long, the later passages of the transcript can be given to someone else, too: point at one, and the name appears next to it.
-- When a model can't say which passage shows a point of the summary, the second pass looks for it. If there is none, the summary says "no source".
+- When a model can't say which passage shows a point of the summary, the second pass looks for it. If there is none, the summary says "no source", or "notes" if the point comes from what you wrote down yourself.
 - An update waits until your question about a meeting has been answered.
 
 ## [0.3.0] - 2026-12-25

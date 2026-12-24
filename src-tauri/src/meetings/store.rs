@@ -186,7 +186,7 @@ impl Store {
         let m = all.iter_mut().find(|m| m.id == id).ok_or_else(gone)?;
         let before = m.clone();
         let result = f(m);
-        if *m != before || self.unsaved.lock().contains(id) {
+        if *m != before || !self.is_saved(id) {
             self.save(m)?;
         }
         Ok(result)
@@ -195,9 +195,14 @@ impl Store {
     fn save(&self, m: &Meeting) -> Result<()> {
         let mut unsaved = self.unsaved.lock();
         unsaved.insert(m.id.clone());
-        files::write_json(&self.dir(&m.id).join(DETAILS), m).context("This could not be saved, but OpenDictate keeps trying")?;
+        files::write_json(&self.dir(&m.id).join(DETAILS), m).context("This could not be saved")?;
         unsaved.remove(&m.id);
         Ok(())
+    }
+
+    /// Whether everything about a meeting is on the disk.
+    pub fn is_saved(&self, id: &str) -> bool {
+        !self.unsaved.lock().contains(id)
     }
 
     /// Saves what could not be saved before. Call this every now and then.
@@ -237,27 +242,30 @@ impl Store {
         self.open(&mut self.transcripts.lock(), id)
     }
 
-    /// Changes a transcript and saves it, along with who took part.
+    /// Changes a transcript and saves it, along with who took part. See [`Self::revise`].
     pub fn rewrite<R>(&self, id: &str, f: impl FnOnce(&mut Transcript) -> R) -> Result<R> {
         self.revise(id, |t, _| f(t))
     }
 
-    /// Changes a transcript and the meeting's details in one go.
+    /// Changes a transcript and the meeting's details in one go. After an error, nothing has
+    /// changed. Where only the details can't be saved, that is made up for as in [`Self::change`].
     pub fn revise<R>(&self, id: &str, f: impl FnOnce(&mut Transcript, &mut Meeting) -> R) -> Result<R> {
-        let mut open = self.transcripts.lock();
-        let mut t = self.open(&mut open, id);
-        let before = t.clone();
+        let (mut open, mut all) = (self.transcripts.lock(), self.meetings.lock());
         // Fails for a meeting that was deleted meanwhile, so that it doesn't come back.
-        let result = self.change(id, |m| {
-            let result = f(Arc::make_mut(&mut t), m);
-            if t != before {
-                m.people = t.people().iter().map(|p| if p.me { "Me".into() } else { p.label() }).collect();
+        let m = all.iter_mut().find(|m| m.id == id).ok_or_else(gone)?;
+        let mut t = self.open(&mut open, id);
+        let (transcript, details) = (t.clone(), m.clone());
+        let result = f(Arc::make_mut(&mut t), m);
+        if t != transcript {
+            m.people = t.people().iter().map(|p| if p.me { "Me".into() } else { p.label() }).collect();
+            if let Err(e) = files::write_json(&self.dir(id).join(TRANSCRIPT), &*t) {
+                *m = details;
+                return Err(e).context("This could not be saved");
             }
-            result
-        })?;
-        if t != before {
-            files::write_json(&self.dir(id).join(TRANSCRIPT), &*t).context("This could not be saved")?;
             open[0].1 = t;
+        }
+        if *m != details || !self.is_saved(id) {
+            let _ = self.save(m).inspect_err(|e| log::warn!("meeting {id}: {e:#}"));
         }
         Ok(result)
     }
@@ -421,6 +429,41 @@ mod tests {
         note().unwrap();
         s.change(&id, |m| m.notes.push('!')).unwrap();
         assert_eq!(saved(), "Bring the plan!");
+        let _ = fs::remove_dir_all(&s.root);
+    }
+
+    #[test]
+    fn keeps_both_or_neither() {
+        let s = store("both");
+        let id = s.add(Meeting { started: 1, notes: "Speaker 1 sends it".into(), ..Default::default() }).unwrap().id;
+        let (details, transcript) = (s.dir(&id).join(DETAILS), s.dir(&id).join(TRANSCRIPT));
+        s.rewrite(&id, |t| t.speakers.push(Speaker { id: 1, ..Default::default() })).unwrap();
+        s.rewrite(&id, |t| t.lines.push(line(1, "Hello."))).unwrap();
+        let name = || {
+            s.revise(&id, |t, m| {
+                t.speakers[0].name = "Ada".into();
+                m.notes = m.notes.replace("Speaker 1", "Ada");
+            })
+        };
+        let there = |s: &Store| (s.transcript(&id).speakers[0].name.clone(), s.get(&id).unwrap().notes, s.get(&id).unwrap().people);
+        let block = |file: &PathBuf| {
+            fs::remove_file(file).unwrap();
+            fs::create_dir(file).unwrap();
+        };
+        // Without the transcript, the rest would say something else than it does.
+        block(&transcript);
+        assert!(name().unwrap_err().to_string().contains("could not be saved") && s.is_saved(&id));
+        assert_eq!(there(&s), (String::new(), "Speaker 1 sends it".into(), vec!["Speaker 1".to_string()]));
+        fs::remove_dir(&transcript).unwrap();
+        // The rest alone can wait.
+        block(&details);
+        name().unwrap();
+        let named = ("Ada".to_string(), "Ada sends it".to_string(), vec!["Ada".to_string()]);
+        assert!(there(&s) == named && !s.is_saved(&id));
+        fs::remove_dir(&details).unwrap();
+        s.settle();
+        assert!(s.is_saved(&id));
+        assert_eq!(there(&Store::load(s.root.clone())), named);
         let _ = fs::remove_dir_all(&s.root);
     }
 
