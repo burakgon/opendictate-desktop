@@ -1,10 +1,11 @@
 // The record of a meeting: a document in which everything can be changed where it stands, and
 // every point leads to what was said.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Editable, Entry, Heading, cx, useSay } from "../../components/ui";
 import { errorText, meetings, type Action, type Meeting, type Point, type Summary } from "../../lib/api";
 import { clock } from "../../lib/format";
+import { isEnter } from "../../lib/keys";
 import { usePlayer } from "./player";
 
 /** Where a statement stands in the record. */
@@ -77,6 +78,46 @@ function Statement({
   );
 }
 
+/** A place for a new point. What is in it when it is left, one way or another, is kept. */
+function Fresh({ onDone }: { onDone: (text: string) => void }) {
+  const text = useRef("");
+  const done = useRef(onDone);
+  done.current = onDone;
+  const finish = () => {
+    const v = text.current.trim();
+    text.current = "";
+    done.current(v);
+  };
+  useEffect(
+    () => () => {
+      if (text.current.trim()) finish();
+    },
+    [],
+  );
+  return (
+    <Entry className="py-[5px] text-read">
+      <input
+        autoFocus
+        className="bare w-full"
+        aria-label="New point"
+        onChange={(e) => void (text.current = e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            text.current = "";
+            finish();
+          } else if (isEnter(e)) e.currentTarget.blur();
+        }}
+        onBlur={(e) => {
+          // Another app is in front now, and nothing has been written yet: the user will be back.
+          if (document.activeElement === e.currentTarget && !text.current.trim()) return;
+          finish();
+        }}
+      />
+    </Entry>
+  );
+}
+
 export function Record({ meeting, change, onShow }: { meeting: Meeting; change: (f: (m: Meeting) => Meeting) => void; onShow: (line: number) => void }) {
   const say = useSay();
   const s = meeting.summary;
@@ -110,7 +151,7 @@ export function Record({ meeting, change, onShow }: { meeting: Meeting; change: 
     ) : (
       <span
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.nativeEvent.isComposing) window.setTimeout(() => setFresh({ section, at: i + 1 }), 0);
+          if (isEnter(e)) window.setTimeout(() => setFresh({ section, at: i + 1 }), 0);
         }}
       >
         <Editable
@@ -130,26 +171,14 @@ export function Record({ meeting, change, onShow }: { meeting: Meeting; change: 
   const adding = (section: Section, at: number) =>
     fresh?.section === section &&
     fresh.at === at && (
-      <Entry key="fresh" className="py-[5px] text-read">
-        <input
-          autoFocus
-          className="bare w-full"
-          aria-label="New point"
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.stopPropagation();
-              setFresh(null);
-            } else if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
-          }}
-          onBlur={(e) => {
-            const v = e.currentTarget.value.trim();
-            setFresh(null);
-            if (!v) return;
-            const point = section === "actions" ? { task: v, owner: null, due: null, due_date: null, refs: [], done: false } : { text: v, refs: [] };
-            save((x) => void (listOf(x, section) as unknown[]).splice(at, 0, point));
-          }}
-        />
-      </Entry>
+      <Fresh
+        onDone={(v) => {
+          setFresh(null);
+          if (!v) return;
+          const point = section === "actions" ? { task: v, owner: null, due: null, due_date: null, refs: [], done: false } : { text: v, refs: [] };
+          save((x) => void (listOf(x, section) as unknown[]).splice(at, 0, point));
+        }}
+      />
     );
 
   const points = (list: Point[], section: Section) => (

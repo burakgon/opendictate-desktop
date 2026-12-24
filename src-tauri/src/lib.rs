@@ -24,7 +24,7 @@ mod testing;
 mod tray;
 mod updates;
 
-use std::sync::{atomic::AtomicBool, Arc};
+use std::sync::Arc;
 
 use parking_lot::RwLock;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
@@ -99,6 +99,9 @@ fn handle_args(app: &AppHandle, args: &[String]) -> bool {
 }
 
 pub fn run() {
+    if meetings::import::serve() {
+        return;
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "-h" || a == "--help") {
         print!("{USAGE}");
@@ -204,7 +207,7 @@ pub fn run() {
             hotkeys: HotkeyManager::new(),
             hotkey_tx: hk_tx,
             mic_test: Arc::new(Recorder::new()),
-            mic_test_on: Arc::new(AtomicBool::new(false)),
+            mic_test_turn: Arc::default(),
             mic_test_lock: tokio::sync::Mutex::new(()),
         });
         {
@@ -313,6 +316,7 @@ pub fn run() {
             meetings::commands::meeting_name_speaker,
             meetings::commands::meeting_me,
             meetings::commands::meeting_reassign,
+            meetings::commands::meeting_places,
             meetings::commands::meeting_replace,
             meetings::commands::meeting_summarize,
             meetings::commands::meeting_retry,

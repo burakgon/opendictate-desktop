@@ -97,6 +97,21 @@ export function buildAccelerator(tokens: string[]): string {
   return [...finalMods, ...keys.slice(-1)].join("+");
 }
 
+/** Nobody can write without these: as a shortcut they need another key held down with them. */
+const WRITING = /^([A-Z0-9]|[-`=[\]\\;',./]|Space|Enter|Tab|Backspace|Delete|Up|Down|Left|Right|Home|End|PageUp|PageDown)$/;
+
+/** Whether a shortcut would take a key away that is needed for writing. */
+export function neededForWriting(accel: string): boolean {
+  const parts = splitAccelerator(accel);
+  return parts.some((p) => WRITING.test(p)) && !parts.some((p) => isModifier(p) && GENERIC[p] !== "Shift" && p !== "Shift");
+}
+
+/** Return, unless it only confirms a word in an input method. WebKit reports that one after the
+ *  composition is over, as if it were any other; its key code still gives it away. */
+export function isEnter(e: { key: string; keyCode: number; isComposing?: boolean; nativeEvent?: { isComposing?: boolean } }): boolean {
+  return e.key === "Enter" && !(e.nativeEvent ?? e).isComposing && e.keyCode !== 229;
+}
+
 const PRETTY: Record<string, string> = {
   LeftCtrl: "Left Ctrl",
   RightCtrl: "Right Ctrl",

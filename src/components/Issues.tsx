@@ -1,37 +1,10 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, errorText, useEvent, type ProviderId, type Status, type UpdateInfo, type UpdateProgress } from "../lib/api";
+import { api, useEvent, type ProviderId, type Status } from "../lib/api";
+import { useUpdate } from "../lib/live";
 import { useNav } from "../lib/nav";
 import { useStore, useUsable } from "../lib/store";
 import { Button, Entry, Notice } from "./ui";
-
-/** The update OpenDictate knows about, and installing it. */
-export function useUpdate() {
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
-  const [progress, setProgress] = useState<UpdateProgress | null>(null);
-  const [installing, setInstalling] = useState(false);
-  // Why the last attempt to install it failed.
-  const [failure, setFailure] = useState<string | null>(null);
-  useEffect(() => {
-    api.updateInfo().then(setUpdate);
-  }, []);
-  useEvent<UpdateInfo>("od://update", setUpdate);
-  useEvent<UpdateProgress>("od://update-progress", setProgress);
-
-  const percent = progress?.total ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100)) : null;
-  const install = async () => {
-    setInstalling(true);
-    setFailure(null);
-    try {
-      await api.installUpdate(); // OpenDictate restarts when this succeeds
-    } catch (e) {
-      setFailure(errorText(e));
-      setInstalling(false);
-      setProgress(null);
-    }
-  };
-  return { update, setUpdate, installing, percent, install, failure };
-}
 
 function UpdateNotice() {
   const { update, installing, percent, install, failure } = useUpdate();

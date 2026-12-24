@@ -93,7 +93,8 @@ pub fn cut(tracks: &[&[f32]]) -> usize {
         return 0;
     }
     let loud: Vec<f32> = (0..frames).map(|i| per_track.iter().map(|t| t[i]).fold(0.0, f32::max)).collect();
-    let quiet = (percentile(loud.iter().copied(), 0.15) * 1.8).max(0.0012);
+    const SILENT: f32 = 0.0012;
+    let quiet = (percentile(loud.iter().copied(), 0.15) * 1.8).max(SILENT);
     let (mut best, mut start) = (0..0, None);
     for i in 0..=frames {
         if loud.get(i).is_some_and(|l| *l <= quiet) {
@@ -104,8 +105,14 @@ pub fn cut(tracks: &[&[f32]]) -> usize {
             }
         }
     }
-    let frame = if best.is_empty() {
-        (0..frames).min_by(|a, b| loud[*a].total_cmp(&loud[*b])).unwrap_or(0)
+    // Somebody who speaks without a break is about equally loud throughout. Then it is the
+    // quietest third of a second.
+    let frame = if best.is_empty() || best.len() > frames / 2 && quiet > SILENT {
+        let around = |i: usize| {
+            let near = &loud[i.saturating_sub(8)..(i + 9).min(frames)];
+            near.iter().sum::<f32>() / near.len() as f32
+        };
+        (0..frames).min_by(|a, b| around(*a).total_cmp(&around(*b))).unwrap_or(0)
     } else {
         (best.start + best.end) / 2
     };

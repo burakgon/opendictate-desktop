@@ -4,8 +4,9 @@ import { ContinueWithChatGpt, Welcome } from "../components/ChatGpt";
 import { Wave } from "../components/Wave";
 import { Area, Button, Choice, Entry, Link, Secret, Text, cx, useSay } from "../components/ui";
 import { WindowButtons } from "../components/WindowButtons";
-import { api, errorText, useEvent, type ProviderId } from "../lib/api";
+import { api, errorText, useEvent, type ModelRef, type ProviderId } from "../lib/api";
 import { firstModel } from "../lib/catalog";
+import { isEnter } from "../lib/keys";
 import { useChatGpt } from "../lib/live";
 import { computer, isMac, trayName } from "../lib/platform";
 import { useStore } from "../lib/store";
@@ -54,11 +55,13 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       update((s) => {
         s.dictation.stt = { provider, model: firstModel("dictation", provider) };
         s.meetings.stt = { provider, model: firstModel("meeting_speech", provider) };
-        // Texts, too, until the user signs in with ChatGPT.
+        // Texts, too, unless the user's ChatGPT plan takes care of them.
         const quick = firstModel("command", provider) || some;
         const thorough = firstModel("meeting_text", provider) || some;
-        if (quick) s.dictation.polish_model = s.command.llm = { provider, model: quick };
-        if (thorough) s.meetings.llm = { provider, model: thorough };
+        const free = (now: ModelRef) => !(signedIn && now.provider === "chatgpt");
+        if (quick && free(s.dictation.polish_model)) s.dictation.polish_model = { provider, model: quick };
+        if (quick && free(s.command.llm)) s.command.llm = { provider, model: quick };
+        if (thorough && free(s.meetings.llm)) s.meetings.llm = { provider, model: thorough };
       });
       next();
     } catch (e) {
@@ -69,9 +72,12 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   };
 
   // The microphone: on macOS the first look shows the system's question.
-  const [listening, setListening] = useState(false);
+  const [listening, setListening] = useState<boolean | "over">(false);
   const [deaf, setDeaf] = useState<string | null>(null);
+  const [turn, setTurn] = useState(0);
   const allowed = isMac ? env?.microphone : "granted";
+  // After a minute it ends by itself.
+  useEvent("od://mic-test-over", () => setListening("over"));
   useEffect(() => {
     if (step !== "microphone") return;
     setDeaf(null);
@@ -83,7 +89,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       setListening(false);
       api.micTest(false).catch(() => {});
     };
-  }, [step, allowed]);
+  }, [step, allowed, turn]);
   useEffect(() => {
     if ((step !== "microphone" || allowed === "granted") && step !== "typing") return;
     const id = window.setInterval(refreshSystem, 1000);
@@ -184,6 +190,10 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               <p className="text-base text-amber">
                 {deaf} {isMac && allowed !== "undetermined" && <Link onClick={() => api.openPrivacySettings("microphone")}>Open System Settings</Link>}
               </p>
+            ) : listening === "over" ? (
+              <Link className="text-base" onClick={() => setTurn(turn + 1)}>
+                Listen again
+              </Link>
             ) : (
               listening && <Wave event="od://mic-level" bars={60} height={36} />
             )}
@@ -270,7 +280,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const can = step !== "speech" || (!!ready && !checking);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "Enter" || e.shiftKey || e.isComposing || !can) return;
+      if (!isEnter(e) || e.shiftKey || !can) return;
       if ((e.target as HTMLElement).closest("textarea, button")) return;
       e.preventDefault();
       enter.current();

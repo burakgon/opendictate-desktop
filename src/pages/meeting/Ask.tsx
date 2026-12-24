@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Entry, Link, Notice, cx, useSay } from "../../components/ui";
 import { Fix } from "../../components/Fix";
-import { api, asTrouble, meetings, type Meeting, type Trouble } from "../../lib/api";
+import { api, asTrouble, meetings, type Meeting } from "../../lib/api";
 import { clock } from "../../lib/format";
+import { useQuestion } from "../../lib/live";
 
 /** `[12]` in an answer is the twelfth line of the transcript: shown as the moment it was said. */
 function linked(text: string, meeting: Meeting, onShow: (line: number) => void): ReactNode[] {
@@ -44,9 +45,7 @@ const IDEAS = [
 /** Questions about the meeting, and what the model found in it. */
 export function Ask({ meeting, onShow }: { meeting: Meeting; onShow: (line: number) => void }) {
   const say = useSay();
-  const [question, setQuestion] = useState("");
-  const [asking, setAsking] = useState<string | null>(null);
-  const [trouble, setTrouble] = useState<Trouble | null>(null);
+  const [{ text, asked, trouble }, change] = useQuestion(meeting.id);
   const end = useRef<HTMLDivElement>(null);
   const count = useRef(meeting.asked.length);
 
@@ -56,17 +55,13 @@ export function Ask({ meeting, onShow }: { meeting: Meeting; onShow: (line: numb
   }, [meeting.asked.length]);
 
   const ask = async (q: string) => {
-    if (!q.trim() || asking) return;
-    setAsking(q);
-    setTrouble(null);
-    setQuestion("");
+    if (!q.trim() || asked) return;
+    change({ asked: q, trouble: null, text: "" });
     try {
       await meetings.ask(meeting.id, q.trim());
+      change({ asked: null });
     } catch (e) {
-      setTrouble(asTrouble(e));
-      setQuestion(q);
-    } finally {
-      setAsking(null);
+      change({ asked: null, trouble: asTrouble(e), text: q });
     }
   };
 
@@ -85,9 +80,9 @@ export function Ask({ meeting, onShow }: { meeting: Meeting; onShow: (line: numb
         </Entry>
       ))}
       <Entry>
-        {asking && (
+        {asked && (
           <div className="mb-6">
-            <p className="text-read font-semibold">{IDEAS.find((x) => x.ask === asking)?.name ?? asking}</p>
+            <p className="text-read font-semibold">{IDEAS.find((x) => x.ask === asked)?.name ?? asked}</p>
             <p className="mt-1 text-read text-ink-2">
               Reading the transcript
               <span className="caret" />
@@ -103,20 +98,20 @@ export function Ask({ meeting, onShow }: { meeting: Meeting; onShow: (line: numb
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              ask(question);
+              ask(text);
             }}
           >
             <input
               className="control field h-9 w-full text-read"
-              value={question}
+              value={text}
               placeholder="Ask about this meeting"
               aria-label="Ask about this meeting"
-              onChange={(e) => setQuestion(e.target.value)}
+              onChange={(e) => change({ text: e.target.value })}
             />
           </form>
           <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
             {IDEAS.filter((x) => !meeting.asked.some((a) => a.question === x.ask)).map((x) => (
-              <Link key={x.name} disabled={!!asking} onClick={() => ask(x.ask)}>
+              <Link key={x.name} disabled={!!asked} onClick={() => ask(x.ask)}>
                 {x.name}
               </Link>
             ))}

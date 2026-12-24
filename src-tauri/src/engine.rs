@@ -327,7 +327,8 @@ impl Engine {
         }
     }
 
-    fn busy(&self) -> bool {
+    /// Something is being dictated, or on its way into a text.
+    pub fn busy(&self) -> bool {
         self.recording_id().is_some() || !self.inflight.lock().is_empty()
     }
 

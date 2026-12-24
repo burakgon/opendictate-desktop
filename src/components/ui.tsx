@@ -13,7 +13,7 @@ import {
   type Ref,
   type TextareaHTMLAttributes,
 } from "react";
-import { prettyToken, splitAccelerator } from "../lib/keys";
+import { isEnter, prettyToken, splitAccelerator } from "../lib/keys";
 import { Down } from "./icons";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
@@ -308,6 +308,20 @@ export function Editable({ value, onChange, className, label, hint }: { value: s
   useLayoutEffect(() => {
     if (ref.current && ref.current.textContent !== value && document.activeElement !== ref.current) ref.current.textContent = value;
   }, [value]);
+  /** `emptied`: nothing in it means that it is to go. */
+  const save = (el: HTMLElement, emptied: boolean) => {
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (text !== value && (text || emptied)) onChange(text);
+  };
+  // When the page changes under it, it isn't told that it loses the focus.
+  const leave = useRef(save);
+  leave.current = save;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (el && document.activeElement === el) leave.current(el, false);
+    };
+  }, []);
   return (
     <span
       ref={ref}
@@ -327,7 +341,7 @@ export function Editable({ value, onChange, className, label, hint }: { value: s
         window.getSelection()?.selectAllChildren(el);
       }}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+        if (isEnter(e)) {
           e.preventDefault();
           e.currentTarget.blur();
         } else if (e.key === "Escape") {
@@ -337,10 +351,13 @@ export function Editable({ value, onChange, className, label, hint }: { value: s
         }
       }}
       onBlur={(e) => {
-        const text = (e.currentTarget.textContent ?? "").replace(/\s+/g, " ").trim();
+        const el = e.currentTarget;
+        // Another app is in front now, but the cursor is still here: the user may be about to
+        // fetch what is to stand in it.
+        const away = document.activeElement === el;
         // Emptied by hand, a line break may be left in it.
-        if (!text) e.currentTarget.textContent = "";
-        if (text !== value) onChange(text);
+        if (!away && !el.textContent?.trim()) el.textContent = "";
+        save(el, !away);
       }}
     />
   );
@@ -448,7 +465,8 @@ export function Popover({
         <div
           ref={panel}
           className={cx("fixed z-50 overflow-y-auto rounded-lg bg-raised text-left font-normal text-ink shadow-pop", className)}
-          style={place ?? { left: 0, top: 0, visibility: "hidden" }}
+          // Not `visibility`: a field in it couldn't take the focus.
+          style={place ?? { left: 0, top: 0, opacity: 0 }}
         >
           {children(close)}
         </div>
@@ -474,10 +492,13 @@ export function MenuItem({ onClick, children, keys, disabled }: { onClick: () =>
 
 export const MenuLine = () => <div className="mx-2.5 my-1 h-px bg-rule" />;
 
-/** A question in the middle of the window. */
+/** A question in the middle of the window. A field with `data-start` gets the cursor. */
 export function Dialog({ title, children, actions, onClose }: { title: string; children: ReactNode; actions: ReactNode; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => ref.current?.showModal(), []);
+  useEffect(() => {
+    ref.current?.showModal();
+    ref.current?.querySelector<HTMLElement>("[data-start]")?.focus();
+  }, []);
   return (
     <dialog
       ref={ref}

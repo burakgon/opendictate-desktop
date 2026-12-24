@@ -77,7 +77,7 @@ impl Inbox {
 /// Something that is being recorded; dropping it stops it.
 #[allow(dead_code)] // held for their Drop
 enum Source {
-    Stream(cpal::Stream),
+    Stream(audio::Listening),
     #[cfg(target_os = "macos")]
     Tap(crate::macos::system_audio::Tap),
     #[cfg(target_os = "linux")]
@@ -126,11 +126,34 @@ impl Drop for Process {
     }
 }
 
+/// Where the computer's sound comes out, as `pactl info` tells it.
+#[cfg(any(target_os = "linux", test))]
+fn sink_in(info: &str) -> Option<String> {
+    info.lines().find_map(|l| l.trim().strip_prefix("Default Sink:")).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// The same, looked up every few seconds.
+#[cfg(target_os = "linux")]
+fn default_sink() -> String {
+    static LAST: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+    let mut last = LAST.lock();
+    if let Some((_, sink)) = last.as_ref().filter(|(when, _)| when.elapsed() < Duration::from_secs(4)) {
+        return sink.clone();
+    }
+    let info = std::process::Command::new("pactl").arg("info").env("LC_ALL", "C").output();
+    let sink = info.ok().and_then(|o| sink_in(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default();
+    *last = Some((Instant::now(), sink.clone()));
+    sink
+}
+
 #[cfg(target_os = "linux")]
 fn monitor(inbox: &Arc<Inbox>) -> Result<Source> {
     use std::process::{Command, Stdio};
+    // By its name: a recording doesn't follow when another output becomes the default.
+    let sink = default_sink();
+    let source = if sink.is_empty() { "@DEFAULT_MONITOR@".to_string() } else { format!("{sink}.monitor") };
     let mut child = Command::new("parec")
-        .args(["-d", "@DEFAULT_MONITOR@", "--raw", "--format=s16le", "--rate=16000", "--channels=1", "--latency-msec=60"])
+        .args(["-d", &source, "--raw", "--format=s16le", "--rate=16000", "--channels=1", "--latency-msec=60"])
         .args(["--client-name=OpenDictate", "--stream-name=Meeting"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -216,38 +239,47 @@ fn open(track: Track, microphone: &str, inbox: &Arc<Inbox>, elapsed: f64) -> Res
 fn device_now(track: Track, microphone: &str) -> String {
     match track {
         _ if replaying(track) => String::new(),
-        // PulseAudio and PipeWire move streams to a new default device themselves.
+        // PulseAudio and PipeWire move it to a new default microphone themselves.
         #[cfg(target_os = "linux")]
-        _ => {
+        Track::Mic => {
             let _ = microphone;
             String::new()
         }
+        #[cfg(target_os = "linux")]
+        Track::System => default_sink(),
         #[cfg(not(target_os = "linux"))]
         Track::Mic => {
             let host = cpal::default_host();
-            let default = host.default_input_device().and_then(|d| d.name().ok()).unwrap_or_default();
-            if microphone.is_empty() {
-                return default;
-            }
+            let named = |d: &cpal::Device| d.name().is_ok_and(|n| n == microphone);
             // The chosen microphone, whenever it is there.
-            let there = host.input_devices().is_ok_and(|mut l| l.any(|d| d.name().is_ok_and(|n| n == microphone)));
-            if there { microphone.to_string() } else { default }
+            let chosen = if microphone.is_empty() { None } else { host.input_devices().ok().and_then(|mut l| l.find(named)) };
+            let Some(device) = chosen.or_else(|| host.default_input_device()) else { return String::new() };
+            let rate = device.default_input_config().map_or(0, |c| c.sample_rate().0);
+            format!("{} at {rate} Hz", device.name().unwrap_or_default())
         }
         #[cfg(target_os = "macos")]
-        Track::System => crate::macos::system_audio::output_device().to_string(),
+        Track::System => crate::macos::system_audio::output_device(),
         #[cfg(target_os = "windows")]
         Track::System => cpal::default_host().default_output_device().and_then(|d| d.name().ok()).unwrap_or_default(),
     }
 }
 
-/// How long a source may deliver nothing before it is opened again. Windows sends nothing while
-/// nothing plays.
-fn stall_limit(track: Track) -> Option<Duration> {
+/// How long a source may deliver nothing before it is opened again, and whether something is
+/// wrong with it then. Windows sends nothing while nothing plays.
+fn stall_limit(track: Track) -> (Duration, bool) {
     match track {
-        Track::System if cfg!(target_os = "windows") => None,
-        _ => Some(Duration::from_secs(4)),
+        Track::System if cfg!(target_os = "windows") => (Duration::from_secs(30), false),
+        _ => (Duration::from_secs(4), true),
     }
 }
+
+/// When it may be a mistake that the computer has been silent from the start.
+const SILENT: f64 = 150.0;
+const NOTHING_HEARD: &str = if cfg!(target_os = "macos") {
+    "Nothing has been heard from the computer yet."
+} else {
+    "Nothing has been heard from the computer yet. Is the call using other speakers than the computer's default ones?"
+};
 
 struct Channel {
     track: Track,
@@ -264,6 +296,8 @@ struct Channel {
     retry: Instant,
     /// Since when there was nothing but zeros.
     zeros: Option<Instant>,
+    /// There was something else at least once.
+    sounded: bool,
 }
 
 /// The part of a track that may still change because of late samples.
@@ -290,6 +324,7 @@ impl Channel {
             heard: now,
             retry: now,
             zeros: None,
+            sounded: false,
         })
     }
 
@@ -312,7 +347,7 @@ impl Channel {
         if !raw.is_empty() {
             self.heard = Instant::now();
             if raw.iter().any(|v| *v != 0.0) {
-                self.zeros = None;
+                (self.zeros, self.sounded) = (None, true);
             } else {
                 self.zeros.get_or_insert(self.heard);
             }
@@ -531,7 +566,8 @@ fn record(mut channels: Vec<Channel>, microphone: &str, live: &Live, orders: &mp
 
 /// Opens a source again when it stopped working or its device was replaced.
 fn supervise(c: &mut Channel, microphone: &str, elapsed: f64, problem: &mut Option<String>) {
-    let stalled = stall_limit(c.track).is_some_and(|limit| c.heard.elapsed() > limit);
+    let (limit, wrong) = stall_limit(c.track);
+    let stalled = c.heard.elapsed() > limit;
     let broken = c.source.is_none() || c.inbox.failed.load(Ordering::Relaxed) || stalled;
     let moved = !broken && device_now(c.track, microphone) != c.device;
     if (broken || moved) && c.retry.elapsed() > Duration::from_secs(3) {
@@ -541,7 +577,7 @@ fn supervise(c: &mut Channel, microphone: &str, elapsed: f64, problem: &mut Opti
             log::warn!("{:?}: {e:#}", c.track);
         }
     }
-    let lost = c.source.is_none() || stalled;
+    let lost = c.source.is_none() || stalled && wrong;
     match c.track {
         Track::Mic if lost => *problem = Some("There is no microphone. Connect one, and it will be recorded too.".into()),
         Track::Mic if c.zeros.is_some_and(|z| z.elapsed() > Duration::from_secs(8)) => {
@@ -549,6 +585,9 @@ fn supervise(c: &mut Channel, microphone: &str, elapsed: f64, problem: &mut Opti
         }
         Track::System if lost => {
             problem.get_or_insert("The computer's sound can't be recorded right now.".into());
+        }
+        Track::System if !c.sounded && elapsed > SILENT => {
+            problem.get_or_insert(NOTHING_HEARD.into());
         }
         _ => {}
     }
@@ -599,6 +638,36 @@ mod tests {
         let back = Track::Mic.read(&dir, at(2.85)..at(2.95)).unwrap();
         assert!(back.len() == samples(0.1) && back.iter().all(|v| (v - 0.7).abs() < 0.001));
         assert!(Track::System.read(&dir, 0..1).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn finds_the_output() {
+        let info = "Server Name: PulseAudio (on PipeWire 1.2.7)\nDefault Sample Specification: float32le 2ch 48000Hz\nDefault Sink: alsa_output.usb-Jabra-00.analog-stereo\nDefault Source: alsa_input.pci\n";
+        assert_eq!(sink_in(info).as_deref(), Some("alsa_output.usb-Jabra-00.analog-stereo"));
+        assert_eq!(sink_in("Default Sink:\nCookie: 1"), None);
+    }
+
+    #[test]
+    fn notices_when_the_computer_is_never_heard() {
+        let dir = folder("silent");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut c = Channel::new(Track::System, &dir).unwrap();
+        // As if it were running.
+        c.source = Some(Source::Replay(Replay(Arc::default())));
+        c.device = device_now(Track::System, "");
+        let problem = |c: &mut Channel, elapsed: f64| {
+            let mut problem = None;
+            supervise(c, "", elapsed, &mut problem);
+            problem
+        };
+        arrive(&c, 0.5, 0.0);
+        c.collect(0, samples(0.5) as u64, false);
+        assert_eq!(problem(&mut c, 60.0), None);
+        assert_eq!(problem(&mut c, 200.0).as_deref(), Some(NOTHING_HEARD));
+        arrive(&c, 0.5, 0.1);
+        c.collect(0, samples(1.0) as u64, false);
+        assert_eq!(problem(&mut c, 200.0), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 

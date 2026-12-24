@@ -400,6 +400,11 @@ const MODELS = {
   ],
 } as Record<string, [string, string, string | null][]>;
 
+/** A word where it stands on its own. */
+const alone = (word: string) => new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu");
+const places = (m: Meeting, word: string) =>
+  [...m.lines.map((l) => l.text), JSON.stringify(m.summary ?? "")].reduce((n, t) => n + (t.match(alone(word))?.length ?? 0), 0);
+
 const wait = (ms: number) => new Promise((done) => window.setTimeout(done, ms));
 let test = 0;
 
@@ -525,12 +530,14 @@ const commands: Record<string, (a: any) => unknown> = {
     m.lines.slice(a.from, a.to).forEach((l) => (l.speaker = to));
     changed(a.id);
   },
+  meeting_places: (a) => places(find(a.id), a.word),
   meeting_replace: (a) => {
     const m = find(a.id);
-    m.lines.forEach((l) => (l.text = l.text.replaceAll(a.from, a.to)));
-    if (m.summary) m.summary = JSON.parse(JSON.stringify(m.summary).replaceAll(a.from, a.to));
+    const count = places(m, a.from);
+    m.lines.forEach((l) => (l.text = l.text.replace(alone(a.from), a.to)));
+    if (m.summary) m.summary = JSON.parse(JSON.stringify(m.summary).replace(alone(a.from), a.to));
     changed(a.id);
-    return 1;
+    return count;
   },
   meeting_summarize: (a) => summarize(Object.assign(find(a.id), { template: a.template, wishes: a.wishes })),
   meeting_retry: (a) => summarize(find(a.id)),

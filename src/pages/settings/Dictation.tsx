@@ -4,7 +4,7 @@ import { Close } from "../../components/icons";
 import { ModelLine } from "../../components/ModelPicker";
 import { Wave } from "../../components/Wave";
 import { Area, Button, Check, Choice, Heading, IconButton, Link, Select, Setting, Slider, Text } from "../../components/ui";
-import { api, errorText, useDefaultPrompts, type HotkeyMode, type OutputMethod, type PasteShortcut } from "../../lib/api";
+import { api, errorText, useDefaultPrompts, useEvent, type HotkeyMode, type OutputMethod, type PasteShortcut } from "../../lib/api";
 import { LANGUAGES } from "../../lib/catalog";
 import { sameAccelerator } from "../../lib/keys";
 import { useStore } from "../../lib/store";
@@ -38,6 +38,8 @@ function Microphone() {
       setProblem(errorText(e));
     }
   };
+  // After a minute it ends by itself.
+  useEvent("od://mic-test-over", () => setOn(false));
   // macOS: the first test shows the permission prompt; carry on once it is answered.
   const waiting = !on && !!problem && allowed === "undetermined";
   useEffect(() => {
@@ -106,7 +108,7 @@ export function DictationSettings() {
         />
       </Setting>
       <Setting name="Names and terms" hint="Words that are often misheard, separated by commas. They are used for meetings, too.">
-        <Area minRows={2} value={d.vocabulary} placeholder="Iyzico, Kubernetes, Ayşegül" onChange={(e) => update((s) => void (s.dictation.vocabulary = e.target.value))} />
+        <Area minRows={2} aria-label="Names and terms" value={d.vocabulary} placeholder="Iyzico, Kubernetes, Ayşegül" onChange={(e) => update((s) => void (s.dictation.vocabulary = e.target.value))} />
       </Setting>
       <Setting name="Written down by">
         <ModelLine job="dictation" value={d.stt} />
