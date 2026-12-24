@@ -166,7 +166,7 @@ let settings: Settings = {
   onboarded: scene !== "welcome",
   providers: Object.fromEntries(providers.map((p) => [p.id, { api_key: p.id === "openrouter" && scene !== "welcome" ? "sk-or-v1-made-up" : "", base_url: "" }])) as Settings["providers"],
   dictation: {
-    stt: or("microsoft/mai-transcribe-2.5"),
+    stt: or("openai/gpt-transcribe"),
     language: "auto",
     vocabulary: "Hanson Logistics, Arjun",
     polish: true,
@@ -257,7 +257,7 @@ const said = (id: number, ago: number, text: string, app: string, over: Partial<
   selection: null,
   audio_secs: text.length / 14,
   latency_ms: 640 + (id % 5) * 130,
-  stt_model: "microsoft/mai-transcribe-2.5",
+  stt_model: "openai/gpt-transcribe",
   llm_model: "gpt-6-luna",
   words: text.split(" ").length,
   inserted: true,
