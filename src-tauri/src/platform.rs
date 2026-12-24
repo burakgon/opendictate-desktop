@@ -273,6 +273,42 @@ pub fn open_shortcut_settings() -> anyhow::Result<()> {
     }
 }
 
+/// The first name of the person this computer account belongs to, when the system knows it.
+pub fn first_name() -> String {
+    let full = full_name().unwrap_or_default();
+    let first = full.split([' ', ',']).next().unwrap_or_default();
+    // "root", "user", "admin": accounts, not people.
+    let person = first.chars().next().is_some_and(char::is_uppercase) && !["Administrator", "Admin", "User", "Guest"].contains(&first);
+    if person { first.to_string() } else { String::new() }
+}
+
+#[cfg(target_os = "macos")]
+fn full_name() -> Option<String> {
+    Some(objc2_foundation::NSFullUserName().to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn full_name() -> Option<String> {
+    let user = std::env::var("USER").ok()?;
+    let accounts = std::fs::read_to_string("/etc/passwd").ok()?;
+    let fields: Vec<&str> = accounts.lines().map(|l| l.split(':').collect::<Vec<_>>()).find(|f| f.first() == Some(&user.as_str()))?;
+    Some(fields.get(4)?.split(',').next()?.to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn full_name() -> Option<String> {
+    const NAME_DISPLAY: i32 = 3;
+    #[link(name = "secur32")]
+    extern "system" {
+        fn GetUserNameExW(format: i32, name: *mut u16, size: *mut u32) -> u8;
+    }
+    let mut name = [0u16; 256];
+    let mut size = name.len() as u32;
+    // SAFETY: the buffer holds `size` characters; the call writes at most that many.
+    let ok = unsafe { GetUserNameExW(NAME_DISPLAY, name.as_mut_ptr(), &mut size) } != 0;
+    ok.then(|| String::from_utf16_lossy(&name[..size as usize]))
+}
+
 /// Keeps the computer from going to sleep by itself until it is dropped.
 #[must_use]
 pub struct Awake {

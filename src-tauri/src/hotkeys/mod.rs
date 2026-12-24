@@ -11,6 +11,8 @@ use std::sync::atomic::AtomicBool;
 use serde::Serialize;
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::settings::HotkeySettings;
+
 #[cfg(target_os = "linux")]
 pub mod evdev_backend;
 #[cfg(target_os = "macos")]
@@ -31,6 +33,8 @@ pub enum Slot {
     Command,
     /// Dictate and command share a key: tap dictates, hold runs a command.
     Shared,
+    /// Starts or ends the recording of a meeting.
+    Meeting,
 }
 
 impl Slot {
@@ -39,6 +43,7 @@ impl Slot {
             Slot::Dictate => "dictate",
             Slot::Command => "command",
             Slot::Shared => "shared",
+            Slot::Meeting => "meeting",
         }
     }
 }
@@ -118,27 +123,31 @@ pub fn parse(accel: &str) -> Vec<String> {
 }
 
 /// Builds the bindings for the current settings, merging identical keys into [`Slot::Shared`].
-pub fn bindings(dictate: &str, command: &str, command_enabled: bool) -> Vec<Binding> {
-    let d = parse(dictate);
-    let c = parse(command);
-    let same = {
-        let mut a = d.clone();
-        let mut b = c.clone();
-        a.sort();
-        b.sort();
-        a == b
+pub fn bindings(hotkeys: &HotkeySettings, command_enabled: bool) -> Vec<Binding> {
+    let same = |a: &[String], b: &[String]| {
+        let sorted = |t: &[String]| {
+            let mut t = t.to_vec();
+            t.sort();
+            t
+        };
+        sorted(a) == sorted(b)
     };
+    let (dictate, command) = (parse(&hotkeys.dictate), parse(&hotkeys.command));
     let mut out = Vec::new();
-    if command_enabled && same && !d.is_empty() {
-        out.push(Binding { slot: Slot::Shared, tokens: d });
-        return out;
+    if command_enabled && !dictate.is_empty() && same(&dictate, &command) {
+        out.push(Binding { slot: Slot::Shared, tokens: dictate });
+    } else {
+        out.push(Binding { slot: Slot::Dictate, tokens: dictate });
+        if command_enabled {
+            out.push(Binding { slot: Slot::Command, tokens: command });
+        }
     }
-    if !d.is_empty() {
-        out.push(Binding { slot: Slot::Dictate, tokens: d });
+    let meeting = parse(&hotkeys.meeting);
+    // A key can only do one thing, and dictating was there first.
+    if !out.iter().any(|b| same(&b.tokens, &meeting)) {
+        out.push(Binding { slot: Slot::Meeting, tokens: meeting });
     }
-    if command_enabled && !c.is_empty() {
-        out.push(Binding { slot: Slot::Command, tokens: c });
-    }
+    out.retain(|b| !b.tokens.is_empty());
     out
 }
 
@@ -168,14 +177,18 @@ mod tests {
 
     #[test]
     fn merges_shared_keys() {
-        let b = bindings("RightCtrl", "RightCtrl", true);
-        assert_eq!(b.len(), 1);
-        assert_eq!(b[0].slot, Slot::Shared);
-        let b = bindings("Ctrl+Alt+D", "Alt+Ctrl+D", false);
-        assert_eq!(b.len(), 1);
-        assert_eq!(b[0].slot, Slot::Dictate);
-        let b = bindings("RightCtrl", "RightAlt", true);
-        assert_eq!(b.len(), 2);
-        assert!(b[0].modifier_only());
+        let keys = |dictate: &str, command: &str, meeting: &str| HotkeySettings {
+            dictate: dictate.into(),
+            command: command.into(),
+            meeting: meeting.into(),
+            ..Default::default()
+        };
+        let slots = |k: HotkeySettings, command: bool| bindings(&k, command).iter().map(|b| b.slot).collect::<Vec<_>>();
+        assert_eq!(slots(keys("RightCtrl", "RightCtrl", ""), true), [Slot::Shared]);
+        assert_eq!(slots(keys("Ctrl+Alt+D", "Alt+Ctrl+D", ""), false), [Slot::Dictate]);
+        assert_eq!(slots(keys("RightCtrl", "RightAlt", "Ctrl+Alt+M"), true), [Slot::Dictate, Slot::Command, Slot::Meeting]);
+        assert_eq!(slots(keys("RightCtrl", "RightCtrl", "RightCtrl"), true), [Slot::Shared]);
+        assert_eq!(slots(keys("", "", "F9"), true), [Slot::Meeting]);
+        assert!(bindings(&keys("RightCtrl", "RightAlt", ""), true)[0].modifier_only());
     }
 }

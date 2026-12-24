@@ -2,6 +2,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use parking_lot::Mutex;
+
 #[cfg(not(target_os = "macos"))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::{
@@ -13,6 +15,7 @@ use tauri::{
 
 use crate::{
     engine::{Input, Trigger},
+    meetings::{self, store::Kind, Meetings, Now},
     settings::Settings,
 };
 
@@ -23,12 +26,26 @@ pub const MAIN_WINDOW: &str = "main";
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Whether OpenDictate is listening or working, so an icon that is built later starts out right.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The meeting being recorded, as far as the menu and the icon show it.
+static MEETING: Mutex<Option<Recorded>> = Mutex::new(None);
 
-fn tooltip(active: bool) -> &'static str {
-    if active {
-        "OpenDictate - listening"
-    } else {
-        "OpenDictate"
+#[derive(Clone, Copy, PartialEq)]
+struct Recorded {
+    paused: bool,
+    muted: bool,
+    minutes: u32,
+}
+
+fn active() -> bool {
+    ACTIVE.load(Ordering::Relaxed) || MEETING.lock().is_some()
+}
+
+fn tooltip() -> String {
+    match *MEETING.lock() {
+        Some(m) if m.paused => "OpenDictate: the recording is paused".into(),
+        Some(m) => format!("OpenDictate: recording a meeting, {} min", m.minutes),
+        None if ACTIVE.load(Ordering::Relaxed) => "OpenDictate: listening".into(),
+        None => "OpenDictate".into(),
     }
 }
 
@@ -47,51 +64,45 @@ fn icon(active: bool) -> Option<Image<'static>> {
 }
 
 fn build_menu(app: &AppHandle, settings: &Settings) -> tauri::Result<Menu<Wry>> {
-    let dictate = MenuItem::with_id(app, "dictate", "Start / Stop Dictation", true, None::<&str>)?;
-    let command = MenuItem::with_id(app, "command", "Voice Command", settings.command.enabled, None::<&str>)?;
-    let cancel = MenuItem::with_id(app, "cancel", "Cancel", true, None::<&str>)?;
-    let retry = MenuItem::with_id(app, "retry", "Retry Last Recording", true, None::<&str>)?;
+    let menu = Menu::new(app)?;
+    let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
+    let line = || PredefinedMenuItem::separator(app);
+    let update = app.try_state::<std::sync::Arc<crate::engine::Engine>>().and_then(|engine| engine.update.lock().clone());
+    if let Some(u) = update {
+        let (id, label) = match u.can_install {
+            true => ("update:install", format!("Update to {} and Restart", u.version)),
+            false => ("update:page", format!("Download OpenDictate {}…", u.version)),
+        };
+        menu.append_items(&[&item(id, &label)?, &line()?])?;
+    }
+    let meeting = *MEETING.lock();
+    if let Some(m) = meeting {
+        menu.append_items(&[
+            &item("meeting:stop", "Stop Recording")?,
+            &if m.paused { item("meeting:resume", "Continue Recording")? } else { item("meeting:pause", "Pause Recording")? },
+            &if m.muted { item("meeting:unmute", "Turn My Microphone On")? } else { item("meeting:mute", "Turn My Microphone Off")? },
+            &line()?,
+        ])?;
+    }
+    menu.append_items(&[
+        &item("dictate", "Start / Stop Dictation")?,
+        &MenuItem::with_id(app, "command", "Voice Command", settings.command.enabled, None::<&str>)?,
+        &item("cancel", "Cancel")?,
+        &item("retry", "Retry Last Dictation")?,
+    ])?;
     let actions = Submenu::with_id(app, "actions", "Apply to Selection", !settings.command.quick_actions.is_empty())?;
     for a in &settings.command.quick_actions {
-        actions.append(&MenuItem::with_id(app, format!("action:{}", a.id), &a.name, true, None::<&str>)?)?;
+        actions.append(&item(&format!("action:{}", a.id), &a.name)?)?;
     }
-    let open = MenuItem::with_id(app, "open", "Open OpenDictate", true, None::<&str>)?;
-    let update = app
-        .try_state::<std::sync::Arc<crate::engine::Engine>>()
-        .and_then(|engine| engine.update.lock().clone())
-        .map(|u| {
-            let label = if u.can_install { format!("Update to {} and Restart", u.version) } else { format!("Download OpenDictate {}…", u.version) };
-            MenuItem::with_id(app, if u.can_install { "update:install" } else { "update:page" }, label, true, None::<&str>)
-        })
-        .transpose()?;
-    let history = MenuItem::with_id(app, "history", "History", true, None::<&str>)?;
+    menu.append_items(&[&actions, &line()?])?;
+    if meeting.is_none() {
+        menu.append_items(&[&item("meeting:call", "Record a Call")?, &item("meeting:room", "Record the Room")?, &line()?])?;
+    }
+    menu.append(&item("open", "Open OpenDictate")?)?;
     #[cfg(target_os = "macos")]
-    let settings_item = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
+    menu.append(&MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?)?;
     let quit = MenuItem::with_id(app, "quit", "Quit OpenDictate", true, if cfg!(target_os = "macos") { Some("CmdOrCtrl+Q") } else { None })?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let mut top: Vec<&dyn tauri::menu::IsMenuItem<Wry>> = Vec::new();
-    if let Some(u) = &update {
-        top.push(u);
-        top.push(&separator);
-    }
-    let menu = Menu::with_items(app, &top)?;
-    menu.append_items(
-        &[
-            &dictate,
-            &command,
-            &cancel,
-            &retry,
-            &PredefinedMenuItem::separator(app)?,
-            &actions,
-            &PredefinedMenuItem::separator(app)?,
-            &open,
-            &history,
-            #[cfg(target_os = "macos")]
-            &settings_item,
-            &PredefinedMenuItem::separator(app)?,
-            &quit,
-        ],
-    )?;
+    menu.append_items(&[&line()?, &quit])?;
     Ok(menu)
 }
 
@@ -142,16 +153,28 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?;
+    let meeting = Submenu::with_items(
+        app,
+        "Meeting",
+        true,
+        &[
+            &MenuItem::with_id(app, "meeting:call", "Record a Call", true, Some("CmdOrCtrl+R"))?,
+            &MenuItem::with_id(app, "meeting:room", "Record the Room", true, Some("CmdOrCtrl+Shift+R"))?,
+            &MenuItem::with_id(app, "meeting:stop", "Stop Recording", true, Some("CmdOrCtrl+."))?,
+            &sep()?,
+            &MenuItem::with_id(app, "nav:import", "Open a Recording…", true, Some("CmdOrCtrl+O"))?,
+        ],
+    )?;
     let view = Submenu::with_items(
         app,
         "View",
         true,
         &[
-            &MenuItem::with_id(app, "nav:home", "Home", true, Some("CmdOrCtrl+1"))?,
-            &MenuItem::with_id(app, "nav:dictation", "Dictation", true, Some("CmdOrCtrl+2"))?,
-            &MenuItem::with_id(app, "nav:commands", "Commands", true, Some("CmdOrCtrl+3"))?,
-            &MenuItem::with_id(app, "nav:providers", "Providers", true, Some("CmdOrCtrl+4"))?,
-            &MenuItem::with_id(app, "nav:history", "History", true, Some("CmdOrCtrl+5"))?,
+            &MenuItem::with_id(app, "nav:library", "Library", true, Some("CmdOrCtrl+1"))?,
+            &MenuItem::with_id(app, "nav:meetings", "Meetings", true, Some("CmdOrCtrl+2"))?,
+            &MenuItem::with_id(app, "nav:dictations", "Dictations", true, Some("CmdOrCtrl+3"))?,
+            &sep()?,
+            &MenuItem::with_id(app, "nav:find", "Find…", true, Some("CmdOrCtrl+F"))?,
         ],
     )?;
     let window = Submenu::with_items(
@@ -174,7 +197,7 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &MenuItem::with_id(app, "issue", "Report an Issue…", true, None::<&str>)?,
         ],
     )?;
-    Menu::with_items(app, &[&app_menu, &edit, &view, &window, &help])
+    Menu::with_items(app, &[&app_menu, &edit, &meeting, &view, &window, &help])
 }
 
 /// Handles menu items from the tray menu and the macOS app menu.
@@ -191,9 +214,21 @@ pub fn on_menu(app: &AppHandle, id: &str) {
         "cancel" => send(Trigger::Cancel),
         "retry" => send(Trigger::Retry),
         "open" => show_main(app, None),
-        "history" => show_main(app, Some("history")),
         "settings" => show_main(app, Some("settings")),
-        "quit" => app.exit(0),
+        "quit" => meetings::commands::quit(app),
+        id if id.starts_with("meeting:") => {
+            let Some(m) = app.try_state::<std::sync::Arc<Meetings>>() else { return };
+            match (&id["meeting:".len()..], m.recording()) {
+                ("call", false) => meetings::commands::toggle(app, Some(Kind::Computer)),
+                ("room", false) => meetings::commands::toggle(app, Some(Kind::Room)),
+                ("stop", true) => meetings::commands::toggle(app, None),
+                ("pause", _) => m.pause(true),
+                ("resume", _) => m.pause(false),
+                ("mute", _) => m.mute(true),
+                ("unmute", _) => m.mute(false),
+                _ => {}
+            }
+        }
         "update:install" => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -243,8 +278,8 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
     };
     let builder = tauri::WebviewWindowBuilder::new(app, MAIN_WINDOW, tauri::WebviewUrl::App(url.into()))
         .title("OpenDictate")
-        .inner_size(1120.0, 760.0)
-        .min_inner_size(920.0, 620.0)
+        .inner_size(1080.0, 740.0)
+        .min_inner_size(820.0, 560.0)
         .center()
         .resizable(true)
         .visible(true);
@@ -254,8 +289,7 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(20.0, 22.0))
-        .background_color(tauri::window::Color(11, 11, 19, 255));
+        .traffic_light_position(tauri::LogicalPosition::new(18.0, 20.0));
     #[cfg(not(target_os = "macos"))]
     let builder = builder.decorations(false).transparent(true).shadow(true);
     match builder.build() {
@@ -289,12 +323,13 @@ pub fn main_window_closed(app: &AppHandle) {
     let _ = app;
 }
 
-/// Shows or hides the tray icon as `general.show_tray_icon` asks.
+/// Shows or hides the tray icon as `general.show_tray_icon` asks. While a meeting is being
+/// recorded it is there in any case: nobody should be recorded without a sign of it.
 ///
 /// The icon is built the first time it is wanted, so a hidden one never flashes up at launch.
 /// From then on it is only hidden, and its menu and state stay current for when it returns.
 pub fn sync(app: &AppHandle, settings: &Settings) -> tauri::Result<()> {
-    let show = settings.general.show_tray_icon;
+    let show = settings.general.show_tray_icon || MEETING.lock().is_some();
     if SHOWN.load(Ordering::Relaxed) == show {
         return Ok(());
     }
@@ -308,6 +343,29 @@ pub fn sync(app: &AppHandle, settings: &Settings) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Keeps the icon and the menu in step with the recording. Called many times a second; hardly
+/// ever does anything.
+pub fn set_meeting(app: &AppHandle, now: Option<&Now>) {
+    let new = now.map(|n| Recorded { paused: n.paused, muted: n.muted, minutes: (n.secs / 60.0) as u32 });
+    let old = std::mem::replace(&mut *MEETING.lock(), new);
+    if old == new {
+        return;
+    }
+    let menu = old.map(|m| (m.paused, m.muted)) != new.map(|m| (m.paused, m.muted));
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(engine) = handle.try_state::<std::sync::Arc<crate::engine::Engine>>() else { return };
+        let settings = engine.settings.read().clone();
+        if let Err(e) = sync(&handle, &settings) {
+            log::error!("the tray icon: {e}");
+        }
+        if menu {
+            refresh_menu(&handle, &settings);
+        }
+        refresh_icon(&handle);
+    });
+}
+
 /// Whether the tray icon, and with it the tray menu, is there to point the user to.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn shown() -> bool {
@@ -317,8 +375,7 @@ pub fn shown() -> bool {
 /// Builds the tray icon. Its menu items are handled by [`on_menu`], like those of the app menu.
 fn create(app: &AppHandle, settings: &Settings) -> tauri::Result<()> {
     let menu = build_menu(app, settings)?;
-    let active = ACTIVE.load(Ordering::Relaxed);
-    let mut builder = TrayIconBuilder::with_id(TRAY_ID).tooltip(tooltip(active)).menu(&menu);
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID).tooltip(tooltip()).menu(&menu);
     // macOS convention: clicking a menu bar item opens its menu. Elsewhere a click opens the window.
     #[cfg(target_os = "macos")]
     {
@@ -332,7 +389,7 @@ fn create(app: &AppHandle, settings: &Settings) -> tauri::Result<()> {
             }
         });
     }
-    if let Some(i) = icon(active) {
+    if let Some(i) = icon(active()) {
         builder = builder.icon(i);
     } else if let Some(i) = app.default_window_icon() {
         builder = builder.icon(i.clone());
@@ -349,14 +406,20 @@ pub fn refresh_menu(app: &AppHandle, settings: &Settings) {
 
 pub fn set_active(app: &AppHandle, active: bool) {
     ACTIVE.store(active, Ordering::Relaxed);
-    let app2 = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let Some(tray) = app2.tray_by_id(TRAY_ID) {
-            let _ = tray.set_icon(icon(active));
-            // Setting the icon resets the template flag.
-            #[cfg(target_os = "macos")]
-            let _ = tray.set_icon_as_template(true);
-            let _ = tray.set_tooltip(Some(tooltip(active)));
-        }
-    });
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || refresh_icon(&handle));
+}
+
+fn refresh_icon(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
+    let _ = tray.set_icon(icon(active()));
+    // Setting the icon resets the template flag.
+    #[cfg(target_os = "macos")]
+    {
+        let _ = tray.set_icon_as_template(true);
+        // How long it has been going on, next to the icon.
+        let title = MEETING.lock().map(|m| if m.paused { "Paused".to_string() } else { format!("{} min", m.minutes) });
+        let _ = tray.set_title(title);
+    }
+    let _ = tray.set_tooltip(Some(tooltip()));
 }

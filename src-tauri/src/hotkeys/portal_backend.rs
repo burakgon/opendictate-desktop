@@ -55,6 +55,7 @@ fn description(slot: Slot) -> &'static str {
         Slot::Dictate => "Dictate: start / stop speech to text",
         Slot::Command => "Voice command: speak an instruction for the selected text",
         Slot::Shared => "Dictate (tap) or voice command (hold)",
+        Slot::Meeting => "Record a meeting: start / stop",
     }
 }
 
@@ -63,6 +64,7 @@ fn slot_from_id(id: &str) -> Option<Slot> {
         "dictate" => Some(Slot::Dictate),
         "command" => Some(Slot::Command),
         "shared" => Some(Slot::Shared),
+        "meeting" => Some(Slot::Meeting),
         _ => None,
     }
 }

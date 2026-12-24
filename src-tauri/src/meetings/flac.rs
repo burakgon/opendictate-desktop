@@ -94,7 +94,7 @@ fn frame(samples: &[i16], number: u32, rate_code: u64) -> Vec<u8> {
     let full = samples.len() == BLOCK;
     bits.put(if full { 0b1100 } else { 0b0111 }, 4);
     bits.put(rate_code, 4);
-    bits.put(0b0000_100_0, 8); // mono, 16 bits per sample
+    bits.put(0b0000_1000, 8); // mono (0000), 16 bits per sample (100), and a zero
     put_number(&mut bits, number);
     if !full {
         bits.put(samples.len() as u64 - 1, 16);

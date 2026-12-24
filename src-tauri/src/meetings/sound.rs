@@ -1,0 +1,122 @@
+//! The sound that is kept with a meeting: all tracks in one file, evenly loud, to listen to a
+//! passage again.
+
+use std::{
+    fs::{self, File},
+    io::{self, BufReader, BufWriter, Read},
+    path::Path,
+};
+
+use anyhow::Result;
+
+use super::{
+    capture::Track,
+    flac,
+    speech::{samples, RATE},
+    store::SOUND,
+};
+use crate::files;
+
+/// Writes the first `total` samples of the tracks to one FLAC file.
+pub fn keep(dir: &Path, tracks: &[Track], total: u64) -> Result<()> {
+    let mut parts = Vec::new();
+    for t in tracks {
+        parts.push((BufReader::new(File::open(t.path(dir))?), gain(&t.path(dir))?));
+    }
+    let tmp = dir.join("audio.tmp");
+    flac::encode(Mix { parts, left: total }, total, BufWriter::new(files::private(&tmp)?))?;
+    fs::rename(&tmp, dir.join(SOUND))?;
+    Ok(())
+}
+
+/// Deletes the recording itself. Everything in it is written down by now.
+pub fn drop_tracks(dir: &Path) {
+    for t in [Track::Mic, Track::System] {
+        let _ = fs::remove_file(t.path(dir));
+    }
+}
+
+/// How much louder a track should be. Its loudest moments tell how loud speech is in it.
+fn gain(path: &Path) -> io::Result<f32> {
+    let mut file = BufReader::new(File::open(path)?);
+    let mut buf = vec![0u8; samples(0.1) * 2];
+    let mut levels = Vec::new();
+    while file.read_exact(&mut buf).is_ok() {
+        let sum: f32 = buf.chunks_exact(2).map(|b| (f32::from(i16::from_le_bytes([b[0], b[1]])) / 32_768.0).powi(2)).sum();
+        levels.push((sum / samples(0.1) as f32).sqrt());
+    }
+    levels.sort_by(f32::total_cmp);
+    let speech = levels.get(levels.len() * 98 / 100).copied().unwrap_or(0.0);
+    Ok(if speech < 0.002 { 1.0 } else { (0.09 / speech).clamp(0.2, 8.0) })
+}
+
+struct Mix {
+    parts: Vec<(BufReader<File>, f32)>,
+    left: u64,
+}
+
+impl Read for Mix {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let count = (buf.len() / 2).min(self.left.min(RATE as u64) as usize);
+        let mut sum = vec![0f32; count];
+        for (file, gain) in &mut self.parts {
+            let mut bytes = Vec::with_capacity(count * 2);
+            // A track that ends early is silent from there on.
+            file.take(count as u64 * 2).read_to_end(&mut bytes)?;
+            for (s, b) in sum.iter_mut().zip(bytes.chunks_exact(2)) {
+                *s += f32::from(i16::from_le_bytes([b[0], b[1]])) / 32_768.0 * *gain;
+            }
+        }
+        for (s, b) in sum.iter().zip(buf.chunks_exact_mut(2)) {
+            b.copy_from_slice(&((limit(*s) * 32_767.0) as i16).to_le_bytes());
+        }
+        self.left -= count as u64;
+        Ok(count * 2)
+    }
+}
+
+/// Bends what is too loud instead of cutting it off.
+fn limit(v: f32) -> f32 {
+    const KNEE: f32 = 0.8;
+    if v.abs() <= KNEE { v } else { v.signum() * (KNEE + (1.0 - KNEE) * ((v.abs() - KNEE) / (1.0 - KNEE)).tanh()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mixes_tracks_of_different_loudness() {
+        let dir = std::env::temp_dir().join(format!("od-sound-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let write = |t: Track, secs: f32, level: f32, on: std::ops::Range<usize>| {
+            let bytes: Vec<u8> = (0..samples(secs))
+                .flat_map(|i| {
+                    let v = if on.contains(&i) { (i as f32 * 0.3).sin() * level } else { 0.0 };
+                    ((v * 32_767.0) as i16).to_le_bytes()
+                })
+                .collect();
+            files::write_private(&t.path(&dir), &bytes).unwrap();
+        };
+        write(Track::Mic, 4.0, 0.02, 0..samples(1.0));
+        // The second track ends early.
+        write(Track::System, 3.0, 0.5, samples(2.0)..samples(3.0));
+        keep(&dir, &[Track::Mic, Track::System], samples(3.5) as u64).unwrap();
+        let mut reader = claxon::FlacReader::open(dir.join(SOUND)).unwrap();
+        let back: Vec<f32> = reader.samples().map(|s| s.unwrap() as f32 / 32_768.0).collect();
+        assert_eq!(back.len(), samples(3.5));
+        let loud = |from: f32, to: f32| back[samples(from)..samples(to)].iter().fold(0f32, |m, v| m.max(v.abs()));
+        let (quiet, silent, other) = (loud(0.2, 0.8), loud(1.2, 1.8), loud(2.2, 2.8));
+        assert!((quiet / other - 1.0).abs() < 0.2 && quiet > 0.1, "{quiet} {other}");
+        assert!(silent < 0.001 && loud(3.1, 3.5) < 0.001);
+        drop_tracks(&dir);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn limits_gently() {
+        assert_eq!(limit(0.5), 0.5);
+        assert!(limit(1.5) < 1.0 && limit(1.5) > limit(1.0) && limit(-3.0) >= -1.0);
+    }
+}

@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::{
     audio::{self, Recorder, Sound},
+    chatgpt,
     engine::{Engine, Input, Status, Trigger},
     history::{Entry, Stats},
     hotkeys::{manager::HotkeyManager, EventTx, HotkeyStatus},
@@ -123,6 +124,9 @@ pub fn providers_info() -> Vec<ProviderInfo> {
 
 #[tauri::command]
 pub async fn list_models(engine: State<'_, Arc<Engine>>, provider: String, kind: String) -> R<Vec<ModelInfo>> {
+    if provider == chatgpt::PROVIDER {
+        return engine.llm.chatgpt.models().await.map_err(|e| format!("{e:#}"));
+    }
     let ep = {
         let s = engine.settings.read();
         Endpoint::resolve(&s.providers, &provider).map_err(err)?
@@ -319,7 +323,65 @@ pub fn show_window(app: AppHandle) {
 /// Quits OpenDictate: without the tray icon there is no menu to do it from.
 #[tauri::command]
 pub fn quit(app: AppHandle) {
-    app.exit(0);
+    crate::meetings::commands::quit(&app);
+}
+
+// ---------------------------------------------------------------------------------------------
+// ChatGPT
+// ---------------------------------------------------------------------------------------------
+
+fn tell_chatgpt(app: &AppHandle, engine: &Engine) -> chatgpt::Status {
+    let status = engine.llm.chatgpt.status();
+    let _ = app.emit("od://chatgpt", &status);
+    status
+}
+
+#[tauri::command]
+pub fn chatgpt_status(engine: State<'_, Arc<Engine>>) -> chatgpt::Status {
+    engine.llm.chatgpt.status()
+}
+
+/// Opens the browser to sign in and waits until that is done. `another`: not with the account
+/// that is known already.
+#[tauri::command]
+pub async fn chatgpt_sign_in(app: AppHandle, engine: State<'_, Arc<Engine>>, another: bool) -> R<chatgpt::Status> {
+    use tauri_plugin_opener::OpenerExt;
+    let (opener, waiting) = (app.clone(), engine.inner().clone());
+    let open = move |url: &str| {
+        opener.opener().open_url(url, None::<&str>)?;
+        tell_chatgpt(&opener, &waiting);
+        Ok(())
+    };
+    let result = engine.llm.chatgpt.sign_in(another, open).await;
+    let status = tell_chatgpt(&app, &engine);
+    match result {
+        Ok(_) => {
+            // The browser has the focus; what comes next is in the window.
+            tray::show_main(&app, None);
+            Ok(status)
+        }
+        Err(e) => Err(format!("{e:#}")),
+    }
+}
+
+#[tauri::command]
+pub fn chatgpt_cancel(app: AppHandle, engine: State<'_, Arc<Engine>>) {
+    engine.llm.chatgpt.cancel_sign_in();
+    tell_chatgpt(&app, &engine);
+}
+
+/// Returns whether OpenAI confirmed it; here it is forgotten in any case.
+#[tauri::command]
+pub async fn chatgpt_sign_out(app: AppHandle, engine: State<'_, Arc<Engine>>) -> R<bool> {
+    let confirmed = engine.llm.chatgpt.sign_out().await;
+    tell_chatgpt(&app, &engine);
+    Ok(confirmed)
+}
+
+#[tauri::command]
+pub fn chatgpt_welcomed(app: AppHandle, engine: State<'_, Arc<Engine>>) {
+    engine.llm.chatgpt.welcomed();
+    tell_chatgpt(&app, &engine);
 }
 
 #[tauri::command]

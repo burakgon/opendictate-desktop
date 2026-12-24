@@ -5,7 +5,7 @@
 //! to the clipboard in the meantime.
 
 use objc2::{rc::Retained, runtime::ProtocolObject};
-use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardTypeString, NSPasteboardWriting};
+use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardTypeHTML, NSPasteboardTypeString, NSPasteboardWriting};
 use objc2_foundation::{NSArray, NSData, NSString};
 
 /// Marker types from nspasteboard.org: clipboard managers (Maccy, Paste, Raycast, Alfred, ...)
@@ -45,6 +45,19 @@ pub fn set_text(text: &str, transient: bool) -> isize {
     }
     write_items(&pb, vec![item]);
     pb.changeCount()
+}
+
+/// Replaces the clipboard with formatted text and its plain version.
+pub fn set_rich(text: &str, html: &str) {
+    let pb = general();
+    pb.clearContents();
+    let item = NSPasteboardItem::new();
+    // SAFETY: both are pasteboard type constants.
+    unsafe {
+        item.setString_forType(&NSString::from_str(html), NSPasteboardTypeHTML);
+        item.setString_forType(&NSString::from_str(text), NSPasteboardTypeString);
+    }
+    write_items(&pb, vec![item]);
 }
 
 fn write_items(pb: &NSPasteboard, items: Vec<Retained<NSPasteboardItem>>) {

@@ -290,6 +290,11 @@ impl Output {
         self.with_clipboard(|c| c.set_text(text.to_string()))
     }
 
+    /// For apps that take formatted text, and those that don't.
+    pub fn set_clipboard_rich(&self, text: &str, html: &str) -> Result<()> {
+        self.with_clipboard(|c| c.set_html(html.to_string(), Some(text.to_string())))
+    }
+
     /// Sets transient clipboard content (probes, text being pasted) and asks clipboard
     /// managers such as Klipper not to record it in their history.
     fn set_clipboard_private(&self, text: &str) -> Result<()> {
@@ -408,6 +413,12 @@ impl Output {
     /// Sets the clipboard (e.g. when the user clicks "Copy").
     pub fn set_clipboard(&self, text: &str) -> Result<()> {
         crate::macos::pasteboard::set_text(text, false);
+        Ok(())
+    }
+
+    /// For apps that take formatted text, and those that don't.
+    pub fn set_clipboard_rich(&self, text: &str, html: &str) -> Result<()> {
+        crate::macos::pasteboard::set_rich(text, html);
         Ok(())
     }
 

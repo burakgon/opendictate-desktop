@@ -1,8 +1,10 @@
 //! Persistent user settings, stored as JSON in the app config directory.
 
-use std::{fs, path::PathBuf};
+use std::{fs, path::Path};
 
 use serde::{Deserialize, Serialize};
+
+use crate::meetings::summary::Template;
 
 pub const DEFAULT_COMMAND_PROMPT_SELECTION: &str = "You are OpenDictate, a voice-driven text assistant built into the user's desktop. \
 The user has selected some text and spoken an instruction about it. Apply the instruction to the selected text and return ONLY the text that should replace the selection. \
@@ -70,6 +72,12 @@ impl Default for ModelRef {
 impl ModelRef {
     pub fn new(provider: &str, model: &str) -> Self {
         Self { provider: provider.into(), model: model.into() }
+    }
+
+    /// The first of `choices` whose provider has a key.
+    fn first_usable(providers: &Providers, choices: &[(&str, &str)]) -> Option<Self> {
+        let usable = |id: &str| providers.get(id).is_some_and(|p| !p.api_key.trim().is_empty());
+        choices.iter().find(|(id, _)| usable(id)).map(|(id, model)| Self::new(id, model))
     }
 }
 
@@ -184,6 +192,72 @@ impl Default for CommandSettings {
     }
 }
 
+/// Speech-to-text for meetings: tells voices apart where there is a choice.
+const MEETING_STT: &[(&str, &str)] = &[
+    ("openrouter", "microsoft/mai-transcribe-2.5"),
+    ("openai", "gpt-4o-transcribe-diarize"),
+    ("mistral", "voxtral-mini-latest"),
+    ("groq", "whisper-large-v3-turbo"),
+];
+/// Language models that write good records.
+const MEETING_LLM: &[(&str, &str)] = &[
+    ("openrouter", "anthropic/claude-sonnet-5.6"),
+    ("anthropic", "claude-sonnet-5-6"),
+    ("openai", "gpt-6.2-sol"),
+    ("gemini", "gemini-3.8-flash"),
+    ("mistral", "mistral-large-latest"),
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MeetingSettings {
+    pub stt: ModelRef,
+    /// Writes the record and answers questions about it.
+    pub llm: ModelRef,
+    /// The language people speak: ISO-639-1 code, or "auto".
+    pub language: String,
+    /// The language of the record, by its English name; empty = the one people spoke.
+    pub record_language: String,
+    /// What the user is called in transcripts and records.
+    pub my_name: String,
+    /// The template for meetings nobody chose one for.
+    pub template: String,
+    /// The user's own templates.
+    pub templates: Vec<Template>,
+    /// Wishes for every record.
+    pub instructions: String,
+    /// The model checks its draft against the transcript.
+    pub check: bool,
+    /// Delete the sound this many days after a meeting; 0 = once it is written down, null = never.
+    pub keep_audio_days: Option<u32>,
+    /// End a recording after this many minutes without a word; 0 = never.
+    pub quiet_minutes: u32,
+    /// Save every record as a Markdown file in this folder; empty = don't.
+    pub folder: String,
+    /// macOS: say so when a call begins and nothing is being recorded.
+    pub remind: bool,
+}
+
+impl Default for MeetingSettings {
+    fn default() -> Self {
+        Self {
+            stt: ModelRef::new(MEETING_STT[0].0, MEETING_STT[0].1),
+            llm: ModelRef::new(MEETING_LLM[0].0, MEETING_LLM[0].1),
+            language: "auto".into(),
+            record_language: String::new(),
+            my_name: String::new(),
+            template: "auto".into(),
+            templates: vec![],
+            instructions: String::new(),
+            check: true,
+            keep_audio_days: Some(30),
+            quiet_minutes: 15,
+            folder: String::new(),
+            remind: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum HotkeyMode {
@@ -220,6 +294,8 @@ pub struct HotkeySettings {
     /// When dictate and command share the same key: tap dictates, hold runs a command.
     pub hold_threshold_ms: u64,
     pub escape_cancels: bool,
+    /// Starts and ends the recording of a meeting; empty = no shortcut.
+    pub meeting: String,
 }
 
 impl Default for HotkeySettings {
@@ -240,6 +316,7 @@ impl Default for HotkeySettings {
             command_mode: HotkeyMode::Hold,
             hold_threshold_ms: 350,
             escape_cancels: true,
+            meeting: String::new(),
         }
     }
 }
@@ -330,7 +407,7 @@ impl Default for GeneralSettings {
             history_enabled: true,
             history_limit: 1000,
             start_hidden: false,
-            theme: "dark".into(),
+            theme: "system".into(),
             check_updates: true,
         }
     }
@@ -345,7 +422,7 @@ fn or_default<'a>(value: &'a str, default: &'a str) -> &'a str {
 }
 
 /// Bumped when settings need migrating; see [`Settings::migrate`].
-pub const SETTINGS_VERSION: u32 = 2;
+pub const SETTINGS_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -355,6 +432,7 @@ pub struct Settings {
     pub providers: Providers,
     pub dictation: DictationSettings,
     pub command: CommandSettings,
+    pub meetings: MeetingSettings,
     pub hotkeys: HotkeySettings,
     pub audio: AudioSettings,
     pub output: OutputSettings,
@@ -369,6 +447,7 @@ impl Default for Settings {
             providers: Providers::default(),
             dictation: DictationSettings::default(),
             command: CommandSettings::default(),
+            meetings: MeetingSettings::default(),
             hotkeys: HotkeySettings::default(),
             audio: AudioSettings::default(),
             output: OutputSettings::default(),
@@ -399,6 +478,19 @@ impl Settings {
                 self.command.prompt_generate.clear();
             }
         }
+        if self.version < 3 {
+            // Meetings are new: begin with models the user has a key for, and with the theme
+            // following the system (there was only a dark one, whatever was stored).
+            let custom = !self.providers.custom.base_url.trim().is_empty();
+            let own = |m: &ModelRef| (custom && m.provider == "custom").then(|| m.clone());
+            if let Some(m) = ModelRef::first_usable(&self.providers, MEETING_STT).or_else(|| own(&self.dictation.stt)) {
+                self.meetings.stt = m;
+            }
+            if let Some(m) = ModelRef::first_usable(&self.providers, MEETING_LLM).or_else(|| own(&self.command.llm)) {
+                self.meetings.llm = m;
+            }
+            self.general.theme = "system".into();
+        }
         self.version = SETTINGS_VERSION;
         self
     }
@@ -415,7 +507,7 @@ impl Settings {
         or_default(&self.command.prompt_generate, DEFAULT_COMMAND_PROMPT_GENERATE)
     }
 
-    pub fn load(path: &PathBuf) -> Self {
+    pub fn load(path: &Path) -> Self {
         let parsed: Option<Settings> = fs::read_to_string(path).ok().map(|text| {
             serde_json::from_str::<Settings>(&text).unwrap_or_else(|e| {
                 log::error!("settings file is invalid ({e}); keeping a backup and using defaults");
@@ -429,26 +521,35 @@ impl Settings {
                 let text = fs::read_to_string(path).unwrap_or_default();
                 let versioned = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v.get("version").cloned()).is_some();
                 let s = if versioned { s } else { Settings { version: 0, ..s } };
-                s.migrate()
+                let new = s.version < 3;
+                let mut s = s.migrate();
+                if new {
+                    s.meetings.my_name = crate::platform::first_name();
+                }
+                s
             }
-            None => Settings::default(),
+            None => {
+                let mut s = Settings::default();
+                s.meetings.my_name = crate::platform::first_name();
+                s
+            }
         }
     }
 
-    pub fn save(&self, path: &PathBuf) -> anyhow::Result<()> {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
+    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        // The file holds API keys: keep it private to the user.
+        Ok(crate::files::write_private(path, &serde_json::to_vec_pretty(self)?)?)
+    }
+
+    /// The names and terms speech recognition should know, one by one.
+    pub fn terms(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for t in self.dictation.vocabulary.split([',', '\n', ';']).map(str::trim).filter(|t| !t.is_empty()) {
+            if !out.iter().any(|o| o == t) {
+                out.push(t.into());
+            }
         }
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            // The file holds API keys: keep it private to the user.
-            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-        }
-        fs::rename(&tmp, path)?;
-        Ok(())
+        out
     }
 }
 
@@ -475,6 +576,28 @@ mod tests {
         assert!(s.dictation.polish_prompt.is_empty());
         assert_eq!(s.polish_prompt(), DEFAULT_POLISH_PROMPT);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn meetings_start_with_a_provider_the_user_has() {
+        let load = |json: &str| {
+            let s: Settings = serde_json::from_str(json).unwrap();
+            s.migrate().meetings
+        };
+        let m = load(r#"{"version": 2, "providers": {"groq": {"api_key": "k"}, "gemini": {"api_key": "k"}}}"#);
+        assert_eq!((m.stt.provider.as_str(), m.llm.provider.as_str()), ("groq", "gemini"));
+        let m = load(r#"{"version": 2, "providers": {"custom": {"base_url": "http://localhost:1/v1"}}, "dictation": {"stt": {"provider": "custom", "model": "w"}}}"#);
+        assert_eq!((m.stt.model.as_str(), m.llm.provider.as_str()), ("w", "openrouter"));
+        // Chosen later: kept.
+        let m = load(r#"{"version": 3, "providers": {"groq": {"api_key": "k"}}, "meetings": {"keep_audio_days": null}}"#);
+        assert_eq!((m.stt.provider.as_str(), m.keep_audio_days), ("openrouter", None));
+    }
+
+    #[test]
+    fn splits_the_vocabulary() {
+        let mut s = Settings::default();
+        s.dictation.vocabulary = "OpenDictate, Ada Lovelace\nIyzico,, OpenDictate ;Kubernetes".into();
+        assert_eq!(s.terms(), ["OpenDictate", "Ada Lovelace", "Iyzico", "Kubernetes"]);
     }
 
     #[test]

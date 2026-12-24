@@ -1,0 +1,369 @@
+//! Where meetings are kept: a folder for each, with its details, its transcript and its sound.
+//! Plain files, so that a crash costs at most the last change.
+
+use std::{
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+    sync::Arc,
+};
+
+use anyhow::{anyhow, Result};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+
+use super::{capture::Track, summary::Summary, transcribe::Transcript};
+use crate::files;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// A call: what the computer plays, and the user at the microphone.
+    #[default]
+    Computer,
+    /// People around one microphone.
+    Room,
+    /// A recording made with something else.
+    File,
+}
+
+impl Kind {
+    pub fn tracks(self) -> &'static [Track] {
+        if self == Kind::Computer { &[Track::Mic, Track::System] } else { &[Track::Mic] }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Recording,
+    /// Over, but not all of it is written down yet.
+    Transcribing,
+    Summarizing,
+    #[default]
+    Ready,
+    /// It could not be written down. The recording is still there, to try again.
+    Failed,
+}
+
+/// What went wrong, and where it can be put right.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Trouble {
+    pub text: String,
+    /// `models` (a key, a model), `chatgpt` (sign in) or `usage` (the plan's limit).
+    pub fix: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Asked {
+    pub question: String,
+    pub answer: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Meeting {
+    pub id: String,
+    /// Unix milliseconds.
+    pub started: u64,
+    /// Length of the recording.
+    pub secs: f32,
+    pub kind: Kind,
+    /// Others sat next to the user during a call.
+    pub company: bool,
+    pub state: State,
+    pub trouble: Option<Trouble>,
+    /// Empty until it is known what the meeting was about.
+    pub title: String,
+    /// The title was typed in, not written by a model.
+    pub titled: bool,
+    pub notes: String,
+    /// Empty: whatever is set for all meetings.
+    pub template: String,
+    /// Wishes for this record.
+    pub wishes: String,
+    pub summary: Option<Summary>,
+    /// The record was changed by hand.
+    pub edited: bool,
+    pub asked: Vec<Asked>,
+    /// What the people who spoke are called, in the order they were heard.
+    pub people: Vec<String>,
+    /// The Markdown file kept for it, see `MeetingSettings::folder`.
+    pub file: Option<PathBuf>,
+}
+
+/// A meeting that fits a search, and the passage that shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Hit {
+    pub id: String,
+    pub passage: String,
+    /// Its line in the transcript, when it was said rather than written.
+    pub line: Option<u32>,
+}
+
+pub struct Store {
+    root: PathBuf,
+    /// Newest first.
+    meetings: Mutex<Vec<Meeting>>,
+    /// The transcripts used last. Lock this before `meetings`.
+    transcripts: Mutex<Vec<(String, Arc<Transcript>)>>,
+}
+
+const DETAILS: &str = "meeting.json";
+const TRANSCRIPT: &str = "transcript.json";
+pub const SOUND: &str = "audio.flac";
+const REMEMBERED: usize = 6;
+
+impl Store {
+    pub fn load(root: PathBuf) -> Self {
+        let folders = fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path());
+        let mut meetings: Vec<Meeting> = folders
+            .filter_map(|dir| {
+                let mut m: Meeting = files::read_json(&dir.join(DETAILS))?;
+                m.id = dir.file_name()?.to_str()?.to_string();
+                Some(m)
+            })
+            .collect();
+        meetings.sort_by_key(|m| std::cmp::Reverse(m.started));
+        Self { root, meetings: Mutex::new(meetings), transcripts: Mutex::default() }
+    }
+
+    pub fn dir(&self, id: &str) -> PathBuf {
+        self.root.join(id)
+    }
+
+    pub fn all(&self) -> Vec<Meeting> {
+        self.meetings.lock().clone()
+    }
+
+    pub fn get(&self, id: &str) -> Result<Meeting> {
+        self.meetings.lock().iter().find(|m| m.id == id).cloned().ok_or_else(gone)
+    }
+
+    /// Adds a meeting; its folder is named after the time it started.
+    pub fn add(&self, mut meeting: Meeting) -> Result<Meeting> {
+        let when: chrono::DateTime<chrono::Local> = chrono::DateTime::from_timestamp_millis(meeting.started as i64).unwrap_or_default().into();
+        let name = when.format("%Y-%m-%d-%H%M%S").to_string();
+        fs::create_dir_all(&self.root)?;
+        let mut number = 1;
+        meeting.id = loop {
+            let id = if number == 1 { name.clone() } else { format!("{name}-{number}") };
+            match fs::create_dir(self.dir(&id)) {
+                Ok(()) => break id,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && number < 100 => number += 1,
+                Err(e) => return Err(e.into()),
+            }
+        };
+        files::write_json(&self.dir(&meeting.id).join(DETAILS), &meeting)?;
+        let mut all = self.meetings.lock();
+        let at = all.partition_point(|m| m.started > meeting.started);
+        all.insert(at, meeting.clone());
+        Ok(meeting)
+    }
+
+    /// Changes a meeting's details and saves them.
+    pub fn change<R>(&self, id: &str, f: impl FnOnce(&mut Meeting) -> R) -> Result<R> {
+        let mut all = self.meetings.lock();
+        let m = all.iter_mut().find(|m| m.id == id).ok_or_else(gone)?;
+        let before = m.clone();
+        let result = f(m);
+        if *m != before {
+            files::write_json(&self.dir(id).join(DETAILS), m)?;
+        }
+        Ok(result)
+    }
+
+    pub fn remove(&self, id: &str) -> Result<()> {
+        // Only what is in the list: `id` may come from the window.
+        self.get(id)?;
+        self.transcripts.lock().retain(|(i, _)| i != id);
+        fs::remove_dir_all(self.dir(id))?;
+        self.meetings.lock().retain(|m| m.id != id);
+        Ok(())
+    }
+
+    fn open(&self, open: &mut Vec<(String, Arc<Transcript>)>, id: &str) -> Arc<Transcript> {
+        let t = match open.iter().position(|(i, _)| i == id) {
+            Some(at) => open.remove(at).1,
+            None => Arc::new(files::read_json(&self.dir(id).join(TRANSCRIPT)).unwrap_or_default()),
+        };
+        open.insert(0, (id.to_string(), t.clone()));
+        open.truncate(REMEMBERED);
+        t
+    }
+
+    pub fn transcript(&self, id: &str) -> Arc<Transcript> {
+        self.open(&mut self.transcripts.lock(), id)
+    }
+
+    /// Changes a transcript and saves it, along with who took part.
+    pub fn rewrite<R>(&self, id: &str, f: impl FnOnce(&mut Transcript) -> R) -> Result<R> {
+        let mut open = self.transcripts.lock();
+        let mut t = self.open(&mut open, id);
+        let before = t.clone();
+        let result = f(Arc::make_mut(&mut t));
+        if t != before {
+            // A meeting that was deleted meanwhile must not come back.
+            self.change(id, |m| m.people = t.people().iter().map(|p| p.label()).collect())?;
+            files::write_json(&self.dir(id).join(TRANSCRIPT), &*t)?;
+            open[0].1 = t;
+        }
+        Ok(result)
+    }
+
+    /// The sound of a finished meeting, unless it was deleted.
+    pub fn sound(&self, id: &str) -> Option<PathBuf> {
+        Some(self.dir(id).join(SOUND)).filter(|p| p.is_file())
+    }
+
+    /// The meetings in which all words of `query` occur, wherever that is.
+    pub fn search(&self, query: &str) -> Vec<Hit> {
+        let query = fold(query);
+        let words: Vec<&str> = query.split_whitespace().collect();
+        if words.is_empty() {
+            return vec![];
+        }
+        self.all().iter().filter_map(|m| self.look_through(m, &words)).collect()
+    }
+
+    fn look_through(&self, m: &Meeting, words: &[&str]) -> Option<Hit> {
+        let mut missing: Vec<&str> = words.to_vec();
+        // The passage with the most words wins; what was written goes before what was said.
+        let mut best: (usize, String, Option<u32>) = (0, String::new(), None);
+        let mut look = |text: &str, line: Option<u32>, quote: bool| {
+            let folded = fold(text);
+            let count = words.iter().filter(|w| folded.contains(**w)).count();
+            missing.retain(|w| !folded.contains(*w));
+            if quote && count > best.0 {
+                best = (count, text.to_string(), line);
+            }
+        };
+        look(&m.title, None, false);
+        look(&m.people.join(" "), None, false);
+        for text in m.summary.iter().flat_map(Summary::passages).chain(m.notes.lines()) {
+            look(text, None, true);
+        }
+        for (i, l) in self.unremembered(&m.id).lines.iter().enumerate() {
+            look(&l.text, Some(i as u32), true);
+        }
+        missing.is_empty().then(|| Hit { id: m.id.clone(), passage: excerpt(&best.1, words), line: best.2 })
+    }
+
+    /// For looking at all of them, one after the other.
+    fn unremembered(&self, id: &str) -> Arc<Transcript> {
+        let known = self.transcripts.lock().iter().find(|(i, _)| i == id).map(|(_, t)| t.clone());
+        known.unwrap_or_else(|| Arc::new(files::read_json(&self.dir(id).join(TRANSCRIPT)).unwrap_or_default()))
+    }
+
+    /// Names people were given, the most frequent first.
+    pub fn names(&self) -> Vec<String> {
+        let mut count: HashMap<String, usize> = HashMap::new();
+        for name in self.meetings.lock().iter().flat_map(|m| &m.people) {
+            if !name.starts_with("Speaker ") && name != "Me" {
+                *count.entry(name.clone()).or_default() += 1;
+            }
+        }
+        let mut names: Vec<(String, usize)> = count.into_iter().collect();
+        names.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        names.into_iter().map(|(n, _)| n).take(200).collect()
+    }
+}
+
+fn gone() -> anyhow::Error {
+    anyhow!("This meeting is no longer there.")
+}
+
+/// For comparing: without case, and with one kind of i.
+fn fold(text: &str) -> String {
+    text.to_lowercase().chars().filter(|c| *c != '\u{307}').map(|c| if c == 'ı' { 'i' } else { c }).collect()
+}
+
+/// The part of `text` around the first of the words.
+fn excerpt(text: &str, words: &[&str]) -> String {
+    const LENGTH: usize = 160;
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= LENGTH {
+        return text.to_string();
+    }
+    let folded: Vec<char> = chars.iter().map(|c| fold(&c.to_string()).chars().next().unwrap_or(' ')).collect();
+    let at = |w: &str| {
+        let w: Vec<char> = w.chars().collect();
+        folded.windows(w.len()).position(|part| part == w)
+    };
+    let found = words.iter().filter_map(|w| at(w)).min().unwrap_or(0);
+    let mut from = found.saturating_sub(LENGTH / 3).min(chars.len() - LENGTH);
+    while from > 0 && !chars[from - 1].is_whitespace() {
+        from -= 1;
+    }
+    let to = (from + LENGTH).min(chars.len());
+    let part: String = chars[from..to].iter().collect();
+    format!("{}{}{}", if from > 0 { "…" } else { "" }, part.trim(), if to < chars.len() { "…" } else { "" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        summary::Point,
+        transcribe::{Line, Speaker},
+    };
+    use super::*;
+
+    fn store(name: &str) -> Store {
+        let root = std::env::temp_dir().join(format!("od-store-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        Store::load(root)
+    }
+
+    fn line(speaker: u32, text: &str) -> Line {
+        Line { speaker: Some(speaker), text: text.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn keeps_meetings() {
+        let s = store("keep");
+        let old = s.add(Meeting { started: 1_000_000, title: "Old".into(), ..Default::default() }).unwrap();
+        let new = s.add(Meeting { started: 9_000_000, title: "New".into(), ..Default::default() }).unwrap();
+        let same = s.add(Meeting { started: 9_000_000, title: "Same time".into(), ..Default::default() }).unwrap();
+        assert!(same.id != new.id && same.id.starts_with(&new.id));
+        s.change(&old.id, |m| m.notes = "Bring the plan".into()).unwrap();
+        s.rewrite(&old.id, |t| {
+            t.lines = vec![line(1, "Hello."), line(2, "Hi.")];
+            t.speakers = vec![Speaker { id: 1, name: "Ada".into(), ..Default::default() }, Speaker { id: 2, ..Default::default() }];
+        })
+        .unwrap();
+        // Everything is there after a restart.
+        let s = Store::load(s.root.clone());
+        assert_eq!(s.all().iter().map(|m| m.title.as_str()).filter(|t| *t != "Same time").collect::<Vec<_>>(), ["New", "Old"]);
+        let m = s.get(&old.id).unwrap();
+        assert_eq!((m.notes.as_str(), m.people.as_slice()), ("Bring the plan", &["Ada".to_string(), "Speaker 2".into()][..]));
+        assert_eq!(s.transcript(&old.id).lines.len(), 2);
+        assert_eq!(s.names(), ["Ada"]);
+        s.remove(&old.id).unwrap();
+        assert!(s.get(&old.id).is_err() && !s.dir(&old.id).exists());
+        assert!(s.rewrite(&old.id, |t| t.lines.push(line(1, "Ghost"))).is_err() && !s.dir(&old.id).exists());
+        assert!(s.remove("../elsewhere").is_err());
+        let _ = fs::remove_dir_all(&s.root);
+    }
+
+    #[test]
+    fn finds_meetings() {
+        let s = store("find");
+        let a = s.add(Meeting { started: 1, title: "Fiyat görüşmesi".into(), ..Default::default() }).unwrap();
+        let point = |t: &str| Point { text: t.into(), ..Default::default() };
+        s.change(&a.id, |m| m.summary = Some(Summary { decisions: vec![point("İYZİCO komisyonu %2,5 olacak")], ..Default::default() })).unwrap();
+        let b = s.add(Meeting { started: 2, title: "Weekly".into(), ..Default::default() }).unwrap();
+        let long = format!("{} the Lisbon conference {}", "word ".repeat(60), "more ".repeat(60));
+        s.rewrite(&b.id, |t| t.lines = vec![line(1, "Nothing here."), line(1, &long)]).unwrap();
+        let ids = |q: &str| s.search(q).into_iter().map(|h| h.id).collect::<Vec<_>>();
+        assert_eq!(ids("iyzico"), [a.id.as_str()]);
+        assert_eq!(ids("FİYAT komisyon"), [a.id.as_str()]);
+        assert_eq!(ids("weekly lisbon"), [b.id.as_str()]);
+        assert!(ids("lisbon iyzico").is_empty() && ids("  ").is_empty());
+        let hit = &s.search("lisbon")[0];
+        assert_eq!(hit.line, Some(1));
+        assert!(hit.passage.starts_with('…') && hit.passage.ends_with('…') && hit.passage.contains("Lisbon"), "{}", hit.passage);
+        let _ = fs::remove_dir_all(&s.root);
+    }
+}

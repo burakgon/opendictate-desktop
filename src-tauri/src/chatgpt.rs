@@ -29,12 +29,10 @@ use tokio::{
 
 use crate::{
     files,
-    providers::{ChatMessage, ChatOptions, ModelInfo, Reasoning},
+    providers::{ChatMessage, ChatOptions, ModelInfo, Reasoning, Unreachable},
 };
 
 pub const PROVIDER: &str = "chatgpt";
-/// Where people see and limit what apps use of their plan.
-pub const USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 
 const ISSUER: &str = "https://auth.openai.com";
 const API: &str = "https://api.openai.com/v1";
@@ -383,7 +381,7 @@ impl ChatGpt {
             .timeout(Duration::from_secs(30))
             .send()
             .await
-            .map_err(|_| anyhow!("Couldn't reach ChatGPT. Check your internet connection."))?;
+            .map_err(|e| unreachable(&e))?;
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
         if status.is_success() {
@@ -486,7 +484,7 @@ impl ChatGpt {
         let mut rejected = None;
         for _ in 0..2 {
             let token = self.access_token(rejected.as_deref()).await?;
-            let r = self.http.get(format!("{}/models", self.api)).bearer_auth(&token).timeout(Duration::from_secs(20)).send().await?;
+            let r = self.http.get(format!("{}/models", self.api)).bearer_auth(&token).timeout(Duration::from_secs(20)).send().await.map_err(|e| unreachable(&e))?;
             let refused = r.status() == reqwest::StatusCode::UNAUTHORIZED;
             resp = Some(r);
             if !refused {
@@ -545,7 +543,8 @@ impl ChatGpt {
             if let Some(s) = schema {
                 body["text"] = json!({ "format": { "type": "json_schema", "name": s.name, "strict": true, "schema": s.schema } });
             }
-            let resp = self.http.post(format!("{}/responses", self.api)).bearer_auth(&token).json(&body).timeout(options.timeout).send().await?;
+            let resp = self.http.post(format!("{}/responses", self.api)).bearer_auth(&token).json(&body).timeout(options.timeout).send().await;
+            let resp = resp.map_err(|e| unreachable(&e))?;
             let status = resp.status().as_u16();
             let failed = if resp.status().is_success() {
                 match read_stream(resp).await? {
@@ -582,6 +581,10 @@ impl ChatGpt {
             return Err(failure(failed.0, &failed.1));
         }
     }
+}
+
+fn unreachable(e: &reqwest::Error) -> anyhow::Error {
+    Unreachable::new("ChatGPT", "Check your internet connection.", e).into()
 }
 
 fn error_code(body: &str) -> String {
@@ -631,7 +634,7 @@ fn parse_models(v: &Value) -> Vec<Model> {
 async fn read_stream(mut resp: reqwest::Response) -> Result<std::result::Result<String, String>> {
     let mut pending: Vec<u8> = Vec::new();
     let mut text = String::new();
-    while let Some(chunk) = resp.chunk().await? {
+    while let Some(chunk) = resp.chunk().await.map_err(|e| unreachable(&e))? {
         pending.extend_from_slice(&chunk);
         while let Some(event) = next_event(&mut pending) {
             let v: Value = serde_json::from_str(&event).unwrap_or_default();

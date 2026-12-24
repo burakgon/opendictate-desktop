@@ -64,6 +64,16 @@ pub struct Speaker {
     pub sample: Option<Sample>,
 }
 
+impl Speaker {
+    pub fn label(&self) -> String {
+        match self {
+            s if !s.name.is_empty() => s.name.clone(),
+            s if s.me => "Me".into(),
+            s => format!("Speaker {}", s.id),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Transcript {
@@ -100,26 +110,48 @@ impl Transcript {
         out
     }
 
-    /// What to call each person: their name, or "Speaker 2".
+    /// What to call each person: their name, or "Speaker 2". The number stays when others get
+    /// names, because the record uses it too.
     pub fn labels(&self) -> HashMap<u32, String> {
-        let mut unnamed = 0;
-        let mut labels = HashMap::new();
-        for p in self.people() {
-            let label = if !p.name.is_empty() {
-                p.name.clone()
-            } else if p.me {
-                "Me".into()
-            } else {
-                unnamed += 1;
-                format!("Speaker {unnamed}")
-            };
-            labels.insert(p.id, label);
-        }
-        labels
+        self.people().into_iter().map(|p| (p.id, p.label())).collect()
     }
 
-    pub fn secs_spoken(&self) -> f32 {
-        self.lines.iter().map(|l| l.end - l.start).sum()
+    /// Voices heard for no more than a moment are usually someone else's, misheard. Their lines
+    /// stay, without a speaker.
+    pub fn drop_strays(&mut self) {
+        let mut spoken: HashMap<u32, f32> = HashMap::new();
+        for l in &self.lines {
+            if let Some(p) = l.speaker.and_then(|s| self.person(s)) {
+                *spoken.entry(p.id).or_default() += l.end - l.start;
+            }
+        }
+        let stray = |s: &Speaker| !s.me && s.name.is_empty() && s.same_as.is_none() && spoken.get(&s.id).is_some_and(|t| *t < STRAY);
+        let strays: Vec<u32> = self.speakers.iter().filter(|s| stray(s)).map(|s| s.id).collect();
+        for l in &mut self.lines {
+            if l.speaker.is_some_and(|s| strays.contains(&s)) {
+                l.speaker = None;
+            }
+        }
+        self.speakers.retain(|s| !strays.contains(&s.id));
+    }
+
+    /// `who` turns out to be `other`.
+    pub fn merge(&mut self, who: u32, other: u32) {
+        if who == other || self.person(other).is_some_and(|p| p.id == who) {
+            return;
+        }
+        let me = self.speakers.iter().any(|s| s.id == who && s.me);
+        for s in &mut self.speakers {
+            if s.id == who {
+                (s.same_as, s.me) = (Some(other), false);
+            } else if s.id == other {
+                s.me |= me;
+            }
+        }
+    }
+
+    pub fn next_id(&self) -> u32 {
+        self.speakers.iter().map(|s| s.id + 1).max().unwrap_or(1).max(1)
     }
 }
 
@@ -156,7 +188,7 @@ impl Piece {
     pub fn add_to(self, book: &mut Transcript) {
         let mut ids = Vec::new();
         for sample in self.new {
-            let id = book.speakers.iter().map(|s| s.id + 1).max().unwrap_or(1).max(1);
+            let id = book.next_id();
             book.speakers.push(Speaker { id, sample: Some(sample), ..Default::default() });
             ids.push(id);
         }
@@ -196,6 +228,8 @@ pub struct Scribe {
     pub company: bool,
 }
 
+/// Seconds a voice must have been heard to count as a person.
+const STRAY: f32 = 1.2;
 /// Length of a piece, and how far around that a quiet moment is looked for.
 const PIECE: f32 = 150.0;
 /// When there is a lot to catch up with.

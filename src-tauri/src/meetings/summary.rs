@@ -78,6 +78,19 @@ impl Summary {
             .chain(actions)
     }
 
+    /// Everything it says, for searching.
+    pub fn passages(&self) -> impl Iterator<Item = &str> {
+        let points = self.decisions.iter().chain(self.topics.iter().flat_map(|t| &t.points)).chain(&self.questions).map(|p| p.text.as_str());
+        points.chain(self.actions.iter().map(|a| a.task.as_str())).chain(self.topics.iter().map(|t| t.title.as_str())).chain([self.overview.as_str()])
+    }
+
+    /// A new version of the record: what was done before is still done.
+    pub fn keep_done(&mut self, old: &Summary) {
+        for a in &mut self.actions {
+            a.done |= old.actions.iter().any(|o| o.done && (o.task == a.task || (!o.refs.is_empty() && o.refs == a.refs)));
+        }
+    }
+
     /// Someone goes by another name now.
     pub fn rename(&mut self, from: &str, to: &str) {
         if !from.is_empty() && !to.is_empty() && from != to {
@@ -617,7 +630,7 @@ mod tests {
         assert_eq!(ranges.len(), 4);
         assert!(ranges.iter().all(|r| (24..=26).contains(&r.len())), "{ranges:?}");
         assert_eq!((ranges[0].start, ranges[3].end), (0, 100));
-        assert_eq!(parts(&t, 1_000_000), [0..100]);
+        assert_eq!(parts(&t, 1_000_000), vec![0..100]);
     }
 
     #[test]
