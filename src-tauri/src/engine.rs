@@ -30,9 +30,10 @@ use crate::{
     audio::{self, Captured, Recorder, Sound},
     history::{self, Entry, History},
     hotkeys::{HotkeyEvent, Slot},
+    llm::Llm,
     output::{InsertOutcome, Output},
     overlay,
-    providers::{self, msg, Endpoint, SttRequest},
+    providers::{self, msg, ChatOptions, Endpoint, SttRequest},
     settings::{HotkeyMode, ModelRef, SelectionMethod, Settings},
     tray,
 };
@@ -191,7 +192,7 @@ pub struct Engine {
     pub settings: Arc<RwLock<Settings>>,
     recorder: Arc<Recorder>,
     pub output: Arc<Output>,
-    http: reqwest::Client,
+    pub llm: Llm,
     pub history: Arc<History>,
     phase: Mutex<Phase>,
     tx: mpsc::UnboundedSender<Input>,
@@ -224,6 +225,7 @@ impl Engine {
         app: AppHandle,
         settings: Arc<RwLock<Settings>>,
         history: Arc<History>,
+        llm: Llm,
     ) -> (Arc<Self>, mpsc::UnboundedReceiver<Input>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let engine = Arc::new(Self {
@@ -231,7 +233,7 @@ impl Engine {
             settings,
             recorder: Arc::new(Recorder::new()),
             output: Arc::new(Output::new()),
-            http: providers::client(),
+            llm,
             history,
             phase: Mutex::new(Phase::Idle),
             tx,
@@ -256,7 +258,7 @@ impl Engine {
     }
 
     pub fn http(&self) -> &reqwest::Client {
-        &self.http
+        &self.llm.http
     }
 
     pub fn recorder(&self) -> &Arc<Recorder> {
@@ -596,7 +598,7 @@ impl Engine {
         }
         // Pre-open the TLS connection while the user speaks.
         if let Ok(ep) = Endpoint::resolve(&settings.providers, &settings.dictation.stt.provider) {
-            let http = self.http.clone();
+            let http = self.llm.http.clone();
             tauri::async_runtime::spawn(async move { providers::warm_up(&http, &ep).await });
         }
         self.spawn_level_meter(id);
@@ -664,7 +666,7 @@ impl Engine {
     /// Asks GitHub for a newer release; remembers and announces it. Returns what was found, or
     /// why GitHub could not be asked - what was known before is kept then.
     pub async fn check_updates(&self) -> Result<Option<crate::updates::UpdateInfo>> {
-        let found = crate::updates::check(&self.app, &self.http).await?;
+        let found = crate::updates::check(&self.app, &self.llm.http).await?;
         if let Some(info) = &found {
             log::info!("OpenDictate {} is available", info.version);
             let _ = self.app.emit("od://update", info);
@@ -843,7 +845,7 @@ impl Engine {
             let language = if d.language.is_empty() || d.language == "auto" { None } else { Some(d.language.as_str()) };
             let vocab = d.vocabulary.trim();
             providers::transcribe(
-                &self.http,
+                &self.llm.http,
                 &ep,
                 SttRequest {
                     model: &d.stt.model,
@@ -868,14 +870,14 @@ impl Engine {
         }
     }
 
-    async fn llm(&self, settings: &Settings, model: &ModelRef, system: &str, user: String, temperature: f32) -> Result<String> {
-        let ep = Endpoint::resolve(&settings.providers, &model.provider)?;
-        let started = Instant::now();
-        let reasoning = settings.command.reasoning;
-        let out = providers::chat(&self.http, &ep, &model.model, &[msg("system", system), msg("user", user)], Some(temperature), reasoning)
-            .await?;
-        log::info!("llm '{}' answered in {} ms", model.model, started.elapsed().as_millis());
-        Ok(out)
+    async fn ask(&self, settings: &Settings, model: &ModelRef, system: &str, user: String, temperature: f32) -> Result<String> {
+        let options = ChatOptions {
+            temperature: Some(temperature),
+            reasoning: settings.command.reasoning,
+            schema: None,
+            timeout: Duration::from_secs(90),
+        };
+        self.llm.ask(&settings.providers, model, &[msg("system", system), msg("user", user)], &options).await
     }
 
     /// Types `text` into the focused app. Returns (copied_only, app id).
@@ -956,7 +958,7 @@ impl Engine {
             self.step(id, mode, "polishing", None);
             // Formatting is a refinement: if it's slow or fails, insert the raw transcript.
             let budget = Duration::from_secs(6 + history::count_words(&text) as u64 / 40);
-            let polish = self.llm(&settings, &d.polish_model, settings.polish_prompt(), format!("<transcript>\n{text}\n</transcript>"), 0.0);
+            let polish = self.ask(&settings, &d.polish_model, settings.polish_prompt(), format!("<transcript>\n{text}\n</transcript>"), 0.0);
             match tokio::time::timeout(budget, polish).await {
                 Ok(Ok(t)) if !t.trim().is_empty() => {
                     text = t;
@@ -1015,7 +1017,7 @@ impl Engine {
             ),
             None => (settings.generate_prompt().to_string(), instruction.clone()),
         };
-        let result = self.llm(settings, &c.llm, &system, user, c.temperature).await?;
+        let result = self.ask(settings, &c.llm, &system, user, c.temperature).await?;
         if result.trim().is_empty() {
             return Err(anyhow!("The model returned an empty answer"));
         }
@@ -1085,7 +1087,7 @@ impl Engine {
             };
             let c = &settings.command;
             let user = format!("<instruction>\n{}\n</instruction>\n\n<selected_text>\n{selection}\n</selected_text>", action.prompt);
-            let result = engine.llm(&settings, &c.llm, settings.selection_prompt(), user, c.temperature).await?;
+            let result = engine.ask(&settings, &c.llm, settings.selection_prompt(), user, c.temperature).await?;
             let (copied_only, app) = engine.insert(&result, &settings, &turn).await?;
             engine.record(Entry {
                 kind: "action".into(),

@@ -70,28 +70,44 @@ pub fn selected_text() -> Option<String> {
     }
 }
 
+type Activity = RefCell<Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>>;
+
 thread_local! {
     /// Main thread only.
-    static ACTIVITY: RefCell<Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>> = const { RefCell::new(None) };
+    static ACTIVITY: Activity = const { RefCell::new(None) };
+    static AWAKE: Activity = const { RefCell::new(None) };
+}
+
+/// Begins or ends an activity macOS knows about. Main thread only.
+fn activity(slot: &'static std::thread::LocalKey<Activity>, wanted: Option<(NSActivityOptions, &str)>) {
+    slot.with(|a| {
+        let mut a = a.borrow_mut();
+        let info = NSProcessInfo::processInfo();
+        match wanted {
+            Some((options, reason)) if a.is_none() => {
+                *a = Some(info.beginActivityWithOptions_reason(options, &NSString::from_str(reason)));
+            }
+            None => {
+                if let Some(token) = a.take() {
+                    // SAFETY: the token came from `beginActivityWithOptions_reason`.
+                    unsafe { info.endActivity(&token) };
+                }
+            }
+            _ => {}
+        }
+    })
+}
+
+/// While there is a `reason`, the Mac doesn't go to sleep by itself (the display may).
+pub fn keep_awake(reason: Option<&'static str>) {
+    super::on_main(move || activity(&AWAKE, reason.map(|r| (NSActivityOptions::UserInitiated, r))));
 }
 
 /// While OpenDictate is listening or working, keep macOS from App-Napping it: the hold and
 /// feedback timers must fire on time even before the overlay is on screen.
 pub fn set_busy(busy: bool) {
     super::on_main(move || {
-        ACTIVITY.with(|a| {
-            let mut a = a.borrow_mut();
-            let info = NSProcessInfo::processInfo();
-            if busy && a.is_none() {
-                let options = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep | NSActivityOptions::LatencyCritical;
-                *a = Some(info.beginActivityWithOptions_reason(options, &NSString::from_str("Dictation in progress")));
-            } else if !busy {
-                if let Some(token) = a.take() {
-                    // SAFETY: the token came from `beginActivityWithOptions_reason`.
-                    unsafe { info.endActivity(&token) };
-                }
-            }
-        })
+        let options = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep | NSActivityOptions::LatencyCritical;
+        activity(&ACTIVITY, busy.then_some((options, "Dictation in progress")));
     });
 }
-

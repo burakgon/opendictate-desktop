@@ -146,7 +146,7 @@ fn replay_thread(path: &str, level: Arc<AtomicU32>, stop_rx: mpsc::Receiver<()>,
 #[cfg(target_os = "linux")]
 const PULSE_PREFIX: &str = "pulse:";
 
-fn find_input_device(name: &str) -> Result<cpal::Device> {
+pub fn find_input_device(name: &str) -> Result<cpal::Device> {
     let host = cpal::default_host();
     #[cfg(target_os = "linux")]
     let wanted = if let Some(source) = name.strip_prefix(PULSE_PREFIX) {
@@ -172,6 +172,61 @@ fn find_input_device(name: &str) -> Result<cpal::Device> {
     host.default_input_device().ok_or_else(|| anyhow!("no microphone found"))
 }
 
+/// Opens `device` for recording. `deliver` gets every buffer as mono samples; it runs on the audio
+/// thread, so it must not take long. `failed` is called when the device stops working.
+pub fn open_stream(
+    device: &cpal::Device,
+    config: cpal::SupportedStreamConfig,
+    deliver: impl FnMut(&[f32]) + Send + 'static,
+    failed: impl FnMut() + Send + 'static,
+) -> Result<cpal::Stream> {
+    let format = config.sample_format();
+    let config: cpal::StreamConfig = config.into();
+    log::info!("recording from '{}' ({} Hz, {} ch, {format:?})", device.name().unwrap_or_default(), config.sample_rate.0, config.channels);
+    let stream = match format {
+        SampleFormat::F32 => build_stream::<f32>(device, &config, deliver, failed),
+        SampleFormat::I16 => build_stream::<i16>(device, &config, deliver, failed),
+        SampleFormat::U16 => build_stream::<u16>(device, &config, deliver, failed),
+        SampleFormat::I32 => build_stream::<i32>(device, &config, deliver, failed),
+        SampleFormat::I8 => build_stream::<i8>(device, &config, deliver, failed),
+        SampleFormat::U8 => build_stream::<u8>(device, &config, deliver, failed),
+        SampleFormat::F64 => build_stream::<f64>(device, &config, deliver, failed),
+        other => Err(anyhow!("unsupported sample format {other:?}")),
+    }?;
+    stream.play().context("could not start the audio stream")?;
+    Ok(stream)
+}
+
+fn build_stream<T>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    mut deliver: impl FnMut(&[f32]) + Send + 'static,
+    mut failed: impl FnMut() + Send + 'static,
+) -> Result<cpal::Stream>
+where
+    T: SizedSample,
+    f32: cpal::FromSample<T>,
+{
+    let channels = usize::from(config.channels.max(1));
+    let mut mono: Vec<f32> = Vec::with_capacity(8192);
+    Ok(device.build_input_stream(
+        config,
+        move |data: &[T], _: &cpal::InputCallbackInfo| {
+            mono.clear();
+            mono.extend(
+                data.chunks(channels)
+                    .map(|frame| frame.iter().map(|s| <f32 as cpal::FromSample<T>>::from_sample_(*s)).sum::<f32>() / frame.len() as f32),
+            );
+            deliver(&mono);
+        },
+        move |err| {
+            log::error!("audio stream error: {err}");
+            failed();
+        },
+        None,
+    )?)
+}
+
 fn capture_thread(
     device_name: &str,
     level: Arc<AtomicU32>,
@@ -183,29 +238,22 @@ fn capture_thread(
         let device = find_input_device(device_name)?;
         let config = device.default_input_config().context("the microphone has no usable configuration")?;
         let sample_rate = config.sample_rate().0;
-        let channels = config.channels() as usize;
-        let format = config.sample_format();
-        let stream_config: cpal::StreamConfig = config.into();
         let buffer = Arc::new(Mutex::new(Vec::<f32>::with_capacity(sample_rate as usize * 30)));
-        log::info!(
-            "recording from '{}' ({} Hz, {} ch, {:?})",
-            device.name().unwrap_or_default(),
-            sample_rate,
-            channels,
-            format
-        );
-
-        let stream = match format {
-            SampleFormat::F32 => build_stream::<f32>(&device, &stream_config, channels, buffer.clone(), level.clone()),
-            SampleFormat::I16 => build_stream::<i16>(&device, &stream_config, channels, buffer.clone(), level.clone()),
-            SampleFormat::U16 => build_stream::<u16>(&device, &stream_config, channels, buffer.clone(), level.clone()),
-            SampleFormat::I32 => build_stream::<i32>(&device, &stream_config, channels, buffer.clone(), level.clone()),
-            SampleFormat::I8 => build_stream::<i8>(&device, &stream_config, channels, buffer.clone(), level.clone()),
-            SampleFormat::U8 => build_stream::<u8>(&device, &stream_config, channels, buffer.clone(), level.clone()),
-            SampleFormat::F64 => build_stream::<f64>(&device, &stream_config, channels, buffer.clone(), level.clone()),
-            other => Err(anyhow!("unsupported sample format {other:?}")),
-        }?;
-        stream.play().context("could not start the microphone stream")?;
+        let window = (sample_rate / 30).max(1) as usize;
+        let (mut sum, mut count) = (0f32, 0usize);
+        let into = buffer.clone();
+        let deliver = move |mono: &[f32]| {
+            into.lock().extend_from_slice(mono);
+            for v in mono {
+                sum += v * v;
+                count += 1;
+                if count >= window {
+                    level.store((sum / count as f32).sqrt().to_bits(), Ordering::Relaxed);
+                    (sum, count) = (0.0, 0);
+                }
+            }
+        };
+        let stream = open_stream(&device, config, deliver, || {})?;
         Ok((stream, buffer, sample_rate))
     };
 
@@ -225,48 +273,6 @@ fn capture_thread(
     drop(stream);
     let samples = std::mem::take(&mut *buffer.lock());
     Ok(Captured { samples, sample_rate })
-}
-
-fn build_stream<T>(
-    device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    channels: usize,
-    buffer: Arc<Mutex<Vec<f32>>>,
-    level: Arc<AtomicU32>,
-) -> Result<cpal::Stream>
-where
-    T: SizedSample,
-    f32: cpal::FromSample<T>,
-{
-    let meter_window = (config.sample_rate.0 / 30).max(1) as usize;
-    let mut sum_sq = 0f32;
-    let mut count = 0usize;
-    let channels = channels.max(1);
-    let stream = device.build_input_stream(
-        config,
-        move |data: &[T], _: &cpal::InputCallbackInfo| {
-            let mut buf = buffer.lock();
-            for frame in data.chunks(channels) {
-                let mut acc = 0f32;
-                for s in frame {
-                    acc += <f32 as cpal::FromSample<T>>::from_sample_(*s);
-                }
-                let v = acc / frame.len() as f32;
-                buf.push(v);
-                sum_sq += v * v;
-                count += 1;
-                if count >= meter_window {
-                    let rms = (sum_sq / count as f32).sqrt();
-                    level.store(rms.to_bits(), Ordering::Relaxed);
-                    sum_sq = 0.0;
-                    count = 0;
-                }
-            }
-        },
-        |err| log::error!("audio stream error: {err}"),
-        None,
-    )?;
-    Ok(stream)
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -329,31 +335,88 @@ fn pulse_sources() -> Option<Vec<InputDevice>> {
     )
 }
 
-/// Low-pass + resample to 16 kHz using a box filter matched to the decimation ratio.
+/// Converts a stream of audio to 16 kHz with a windowed-sinc low-pass, block by block.
+pub struct Resampler {
+    rate: u32,
+    /// Input samples per output sample.
+    step: f64,
+    /// Filter values for [`PHASES`] positions between two input samples.
+    table: Vec<f32>,
+    half: usize,
+    /// Input that is still needed, beginning at input position `base`.
+    held: Vec<f32>,
+    base: i64,
+    produced: u64,
+}
+
+const PHASES: usize = 128;
+
+impl Resampler {
+    pub fn new(rate: u32) -> Self {
+        let rate = rate.max(1);
+        let step = f64::from(rate) / f64::from(TARGET_RATE);
+        // Cut off just below the lower of the two Nyquist frequencies (in cycles per input sample).
+        let cutoff = 0.5 / step.max(1.0) * 0.92;
+        let half = (12.0 * step.max(1.0)).ceil() as usize;
+        let taps = 2 * half;
+        let mut table = vec![0f32; (PHASES + 1) * taps];
+        for phase in 0..=PHASES {
+            let row = &mut table[phase * taps..(phase + 1) * taps];
+            for (i, tap) in row.iter_mut().enumerate() {
+                let x = i as f64 - half as f64 + 1.0 - phase as f64 / PHASES as f64;
+                let angle = std::f64::consts::TAU * cutoff * x;
+                let sinc = if x.abs() < 1e-9 { 1.0 } else { angle.sin() / angle };
+                let window = 0.5 + 0.5 * (std::f64::consts::PI * (x / half as f64).clamp(-1.0, 1.0)).cos();
+                *tap = (sinc * window) as f32;
+            }
+            let sum: f32 = row.iter().sum();
+            row.iter_mut().for_each(|t| *t /= sum);
+        }
+        Self { rate, step, table, half, held: vec![0.0; half], base: -(half as i64), produced: 0 }
+    }
+
+    pub fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    /// Takes the next samples in and appends what can be computed so far to `out`.
+    pub fn push(&mut self, samples: &[f32], out: &mut Vec<f32>) {
+        if self.rate == TARGET_RATE {
+            out.extend_from_slice(samples);
+            return;
+        }
+        self.held.extend_from_slice(samples);
+        let taps = 2 * self.half;
+        loop {
+            let position = self.produced as f64 * self.step;
+            let whole = position.floor() as i64;
+            let first = (whole - self.half as i64 + 1 - self.base) as usize;
+            if first + taps > self.held.len() {
+                // Forget what no later sample needs.
+                let done = first.min(self.held.len());
+                self.held.drain(..done);
+                self.base += done as i64;
+                return;
+            }
+            let phase = ((position - whole as f64) * PHASES as f64).round() as usize;
+            let filter = &self.table[phase * taps..(phase + 1) * taps];
+            out.push(self.held[first..first + taps].iter().zip(filter).map(|(s, f)| s * f).sum());
+            self.produced += 1;
+        }
+    }
+}
+
+/// Resamples a whole recording to 16 kHz.
 pub fn resample_to_16k(samples: &[f32], rate: u32) -> Vec<f32> {
     if rate == TARGET_RATE || samples.is_empty() {
         return samples.to_vec();
     }
-    let ratio = rate as f64 / TARGET_RATE as f64;
-    let out_len = (samples.len() as f64 / ratio).floor() as usize;
-    let mut out = Vec::with_capacity(out_len);
-    let half = (ratio / 2.0).max(0.5);
-    for i in 0..out_len {
-        let center = i as f64 * ratio;
-        if ratio > 1.0 {
-            let start = (center - half).max(0.0) as usize;
-            let end = ((center + half).ceil() as usize).min(samples.len());
-            let slice = &samples[start..end.max(start + 1).min(samples.len())];
-            out.push(slice.iter().sum::<f32>() / slice.len().max(1) as f32);
-        } else {
-            // Upsampling: linear interpolation.
-            let idx = center.floor() as usize;
-            let frac = (center - idx as f64) as f32;
-            let a = samples[idx.min(samples.len() - 1)];
-            let b = samples[(idx + 1).min(samples.len() - 1)];
-            out.push(a + (b - a) * frac);
-        }
-    }
+    let len = (samples.len() as u64 * u64::from(TARGET_RATE) / u64::from(rate.max(1))) as usize;
+    let mut resampler = Resampler::new(rate);
+    let mut out = Vec::with_capacity(len + 1);
+    resampler.push(samples, &mut out);
+    resampler.push(&vec![0.0; resampler.half + 1], &mut out);
+    out.resize(len, 0.0);
     out
 }
 
@@ -578,6 +641,36 @@ mod tests {
         let s: Vec<f32> = (0..48_000).map(|i| (i as f32 * 0.01).sin()).collect();
         let r = resample_to_16k(&s, 48_000);
         assert_eq!(r.len(), 16_000);
+    }
+
+    #[test]
+    fn resampling_keeps_speech_and_drops_what_does_not_fit() {
+        for rate in [48_000u32, 44_100, 24_000, 8_000, 96_000] {
+            let tone = |hz: f32| -> Vec<f32> { (0..rate).map(|i| (i as f32 / rate as f32 * hz * std::f32::consts::TAU).sin()).collect() };
+            let level = |s: &[f32]| (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
+            let speech = resample_to_16k(&tone(1000.0), rate);
+            assert_eq!(speech.len(), 16_000);
+            assert!((level(&speech[500..15_500]) - 0.707).abs() < 0.02, "{rate}");
+            // In time with the original.
+            let same: f32 = (500..15_500).map(|i| (speech[i] - (i as f32 / 16.0 * std::f32::consts::TAU).sin()).abs()).fold(0.0, f32::max);
+            assert!(same < 0.03, "{rate}: {same}");
+            if rate > 24_000 {
+                // Would fold back to 6 kHz.
+                assert!(level(&resample_to_16k(&tone(10_000.0), rate)[500..15_500]) < 0.01, "{rate}");
+            }
+        }
+    }
+
+    #[test]
+    fn resampling_in_blocks_changes_nothing() {
+        let input: Vec<f32> = (0..44_100).map(|i| (i as f32 * 0.03).sin() * (i as f32 * 0.0007).cos()).collect();
+        let mut whole = Vec::new();
+        Resampler::new(44_100).push(&input, &mut whole);
+        let (mut parts, mut resampler) = (Vec::new(), Resampler::new(44_100));
+        for block in input.chunks(441) {
+            resampler.push(block, &mut parts);
+        }
+        assert_eq!(whole, parts);
     }
 
     #[test]
