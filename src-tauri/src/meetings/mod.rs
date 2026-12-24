@@ -28,13 +28,13 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         Arc,
     },
     time::Duration,
 };
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{bail, Result};
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
 use tokio::sync::watch;
@@ -193,6 +193,24 @@ pub struct Meetings {
     work: Mutex<HashMap<String, Work>>,
     next: AtomicU64,
     notebook: Notebook,
+    /// Questions that are being answered.
+    asking: AtomicUsize,
+}
+
+/// Is counted for as long as it lives.
+struct Counted<'a>(&'a AtomicUsize);
+
+impl<'a> Counted<'a> {
+    fn among(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count)
+    }
+}
+
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// Nobody meets for longer; somebody forgot about it.
@@ -212,6 +230,7 @@ impl Meetings {
             work: Mutex::default(),
             next: AtomicU64::new(1),
             notebook: Notebook::default(),
+            asking: AtomicUsize::new(0),
         })
     }
 
@@ -412,11 +431,15 @@ impl Meetings {
             Err(e) => Err(e),
         };
         if let Err(e) = result {
-            log::error!("meeting {id}: {e:#}");
-            let _ = self.store.change(id, |m| (m.state, m.trouble) = (State::Failed, Some(trouble(&e))));
-            if self.store.get(id).is_ok() {
-                self.tell(News::Stuck(id.into()));
-            }
+            self.give_up(id, &e);
+        }
+    }
+
+    fn give_up(&self, id: &str, e: &anyhow::Error) {
+        log::error!("meeting {id}: {e:#}");
+        let _ = self.store.change(id, |m| (m.state, m.trouble) = (State::Failed, Some(trouble(e))));
+        if self.store.get(id).is_ok() {
+            self.tell(News::Stuck(id.into()));
         }
     }
 
@@ -703,6 +726,7 @@ impl Meetings {
             let length = m.kind.tracks().iter().map(|t| t.len(&dir)).min().unwrap_or(0);
             let written = !matches!(m.state, State::Ready | State::Failed) && !self.store.transcript(&id).lines.is_empty();
             match m.state {
+                State::Transcribing if unread(&m) => self.read_again(m),
                 State::Recording | State::Transcribing if length > 0 => {
                     log::info!("meeting {id}: going on with it");
                     // A recording that ended by itself may be shorter than its files.
@@ -741,7 +765,7 @@ impl Meetings {
         });
         let _ = self.store.change(id, |m| {
             m.secs = secs(length as usize);
-            (m.state, m.trouble) = (State::Transcribing, None);
+            (m.state, m.trouble, m.source) = (State::Transcribing, None, None);
         });
         let (this, key) = (self.clone(), id.to_string());
         self.employ(id, Doing::Transcribing, async move { this.accompany(&key, None, watch::channel(Some(length)).1).await });
@@ -829,10 +853,11 @@ impl Meetings {
 
     /// Changes a meeting on behalf of the user.
     fn edit<R>(&self, id: &str, f: impl FnOnce(&mut Meeting) -> R) -> Result<R> {
-        let result = self.store.change(id, f)?;
+        let result = self.store.change(id, f);
         self.write_file(id, false);
+        // Also when it could not be saved: the window shows what there is.
         self.tell(News::Changed(id.into()));
-        Ok(result)
+        result
     }
 
     pub fn rename(&self, id: &str, title: &str) -> Result<()> {
@@ -1002,9 +1027,13 @@ impl Meetings {
         if self.session.lock().as_ref().is_some_and(|s| s.id == id) {
             bail!("The meeting is still being recorded.");
         }
-        if m.trouble.is_some_and(|t| t.is_about(FOLDER)) {
+        if m.trouble.as_ref().is_some_and(|t| t.is_about(FOLDER)) {
             self.write_file(id, true);
             self.tell(News::Changed(id.into()));
+            return Ok(());
+        }
+        if m.state == State::Failed && unread(&m) {
+            self.read_again(m);
             return Ok(());
         }
         let dir = self.store.dir(id);
@@ -1024,6 +1053,7 @@ impl Meetings {
 
     /// Answers a question about a meeting and keeps both.
     pub async fn ask(&self, id: &str, question: &str) -> Result<String> {
+        let _asking = Counted::among(&self.asking);
         let (settings, meeting, transcript) = (self.settings(), self.store.get(id)?, self.store.transcript(id));
         if transcript.lines.is_empty() {
             bail!("Nothing of this meeting is written down yet.");
@@ -1044,9 +1074,16 @@ impl Meetings {
         let before: Vec<(String, String)> = meeting.asked.iter().rev().take(6).rev().map(|a| (a.question.clone(), a.answer.clone())).collect();
         let writer = Writer::new(&self.llm, &settings.providers, &m.llm, false, &self.notebook);
         let answer = writer.answer(&input, &record, &before, question).await?;
-        self.store.change(id, |m| m.asked.push(Asked { question: question.into(), answer: answer.clone() }))?;
+        let kept = self.store.change(id, |m| m.asked.push(Asked { question: question.into(), answer: answer.clone() }));
+        // Also when it could not be saved: it has been paid for.
         self.tell(News::Changed(id.into()));
-        Ok(answer)
+        kept.map(|()| answer)
+    }
+
+    /// Somebody waits for an answer. Unlike everything else, that can't be taken up again when
+    /// OpenDictate has been restarted.
+    pub fn answering(&self) -> bool {
+        self.asking.load(Ordering::Relaxed) > 0
     }
 
     pub fn forget_answer(&self, id: &str, index: usize) -> Result<()> {
@@ -1057,27 +1094,59 @@ impl Meetings {
         })
     }
 
-    /// Brings in a recording made with something else. `source` writes it as 16 kHz samples to
-    /// the function it gets. Takes a while.
-    pub fn import(self: &Arc<Self>, title: &str, started: u64, source: impl FnOnce(import::Out) -> Result<()>) -> Result<String> {
-        let meeting = Meeting { started, kind: Kind::File, state: State::Transcribing, title: title.into(), ..Default::default() };
-        let id = self.store.add(meeting)?.id;
-        let mut length = 0;
-        let copied = (|| {
-            let mut file = std::io::BufWriter::new(files::private(&Track::Mic.path(&self.store.dir(&id)))?);
-            source(&mut |pcm: &[f32]| {
-                length += pcm.len();
-                pcm.iter().try_for_each(|v| file.write_all(&((v.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes()))
-            })?;
-            file.flush()?;
-            if length < samples(1.0) { Err(anyhow!("There is no sound in this file.")) } else { Ok(()) }
-        })();
-        if let Err(e) = copied {
-            let _ = self.store.remove(&id);
-            return Err(e);
+    /// Brings in a recording made with something else. Takes a while.
+    pub fn import(self: &Arc<Self>, path: &Path) -> Result<String> {
+        let (title, started) = import::about(path);
+        self.take_in(Meeting { started, title, source: Some(path.into()), ..Default::default() }, |out| import::read(path, out))
+    }
+
+    /// `source` writes the sound as 16 kHz samples to the function it gets.
+    fn take_in(self: &Arc<Self>, meeting: Meeting, source: impl FnOnce(import::Out) -> Result<()>) -> Result<String> {
+        let id = self.store.add(Meeting { kind: Kind::File, state: State::Transcribing, ..meeting })?.id;
+        match self.read_sound(&id, source) {
+            Ok(()) => Ok(id),
+            Err(e) => {
+                let _ = self.store.remove(&id);
+                Err(e)
+            }
         }
-        self.resume(&id, length as u64);
-        Ok(id)
+    }
+
+    fn read_sound(self: &Arc<Self>, id: &str, source: impl FnOnce(import::Out) -> Result<()>) -> Result<()> {
+        let mut length = 0;
+        let mut file = std::io::BufWriter::new(files::private(&Track::Mic.path(&self.store.dir(id)))?);
+        source(&mut |pcm: &[f32]| {
+            length += pcm.len();
+            pcm.iter().try_for_each(|v| file.write_all(&((v.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes()))
+        })?;
+        file.flush()?;
+        if length < samples(1.0) {
+            bail!("There is no sound in this file.");
+        }
+        self.resume(id, length as u64);
+        Ok(())
+    }
+
+    /// OpenDictate ended while it was still reading a file. What is there of it would pass for
+    /// the whole, so it begins again.
+    fn read_again(self: &Arc<Self>, m: Meeting) {
+        log::info!("meeting {}: reading the file again", m.id);
+        let _ = self.store.change(&m.id, |m| (m.state, m.trouble) = (State::Transcribing, None));
+        let (this, id) = (self.clone(), m.id.clone());
+        let read = move || {
+            // Where it isn't known, the attempt to read it will tell.
+            let Some(path) = m.source.filter(|p| p.try_exists().unwrap_or(true)) else {
+                bail!("OpenDictate was closed before it had read the whole file, and now the file isn't where it was. Open it again.");
+            };
+            this.read_sound(&m.id, |out| import::read(&path, out))
+        };
+        let (this, key) = (self.clone(), id.clone());
+        self.employ(&id, Doing::Transcribing, async move {
+            if let Err(e) = tokio::task::spawn_blocking(read).await.map_err(Into::into).and_then(|r| r) {
+                this.give_up(&key, &e);
+            }
+        });
+        self.tell(News::Changed(id));
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1122,7 +1191,7 @@ impl Meetings {
             if folder.is_empty() {
                 return Ok(());
             }
-            let m = self.store.get(id)?;
+            let Ok(m) = self.store.get(id) else { return Ok(()) };
             // Whoever has changed the file wants to keep it like that.
             let ours = |p: &&PathBuf| std::fs::read(p).is_ok_and(|text| files::digest(&text) == m.file_digest);
             let path = match m.file.as_ref().filter(ours) {
@@ -1132,7 +1201,8 @@ impl Meetings {
             };
             let (markdown, _) = self.documents(id, true)?;
             files::write_shared(&path, markdown.as_bytes())?;
-            self.store.change(id, |m| (m.file, m.file_digest) = (Some(path), files::digest(markdown.as_bytes())))
+            let _ = self.store.change(id, |m| (m.file, m.file_digest) = (Some(path), files::digest(markdown.as_bytes())));
+            Ok(())
         };
         let trouble = write().err().map(|e| {
             log::error!("meeting {id}: the Markdown file could not be written: {e:#}");
@@ -1190,6 +1260,11 @@ fn free_path(folder: &Path, name: &str) -> PathBuf {
 fn loudness(level: f32) -> f32 {
     let db = 20.0 * level.max(1e-6).log10();
     ((db + 60.0) / 50.0).clamp(0.0, 1.0)
+}
+
+/// The file it is made from has not been read to the end.
+fn unread(m: &Meeting) -> bool {
+    m.kind == Kind::File && m.secs == 0.0
 }
 
 /// An error the way the user should see it.

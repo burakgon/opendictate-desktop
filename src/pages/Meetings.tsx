@@ -23,11 +23,11 @@ function State({ brief }: { brief: Brief }) {
     case "recording":
       return <span className="tabular-nums text-red">Recording{secs !== null && `, ${clock(secs)}`}</span>;
     case "transcribing":
-      return <span className="text-ink-2">{length(brief.secs)}, being written down…</span>;
+      return <span className="text-ink-2">{brief.secs ? `${length(brief.secs)}, being written down…` : "The file is being read…"}</span>;
     case "summarizing":
       return <span className="text-ink-2">{about(brief)}, being summed up…</span>;
     case "failed":
-      return <span className="text-amber">{length(brief.secs)}, not written down yet</span>;
+      return <span className="text-amber">{brief.secs ? `${length(brief.secs)}, not written down yet` : "The file could not be read"}</span>;
     default:
       return (
         <span className="text-ink-2">

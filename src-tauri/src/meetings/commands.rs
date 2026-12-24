@@ -384,11 +384,7 @@ pub async fn meeting_import(app: AppHandle, meetings: Shared<'_>, path: Option<S
         }
     };
     let m = meetings.inner().clone();
-    let read = move || {
-        let (title, made) = import::about(&path);
-        m.import(&title, made, |out| import::read(&path, out))
-    };
-    tauri::async_runtime::spawn_blocking(read).await.map_err(say)?.map(Some).map_err(say)
+    tauri::async_runtime::spawn_blocking(move || m.import(&path)).await.map_err(say)?.map(Some).map_err(say)
 }
 
 #[tauri::command]

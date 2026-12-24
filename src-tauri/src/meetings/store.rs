@@ -2,13 +2,13 @@
 //! Plain files, so that a crash costs at most the last change.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::PathBuf,
     sync::Arc,
 };
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
@@ -103,6 +103,8 @@ pub struct Meeting {
     pub file: Option<PathBuf>,
     /// The digest of what was written to it: whoever changes it keeps it.
     pub file_digest: String,
+    /// The recording it is made from, for as long as that has not been read to the end.
+    pub source: Option<PathBuf>,
 }
 
 /// A meeting that fits a search, and the passage that shows it.
@@ -120,6 +122,8 @@ pub struct Store {
     meetings: Mutex<Vec<Meeting>>,
     /// The transcripts used last. Lock this before `meetings`.
     transcripts: Mutex<Vec<(String, Arc<Transcript>)>>,
+    /// Meetings with changes that could not be written to the disk. Lock this after `meetings`.
+    unsaved: Mutex<HashSet<String>>,
 }
 
 const DETAILS: &str = "meeting.json";
@@ -138,7 +142,7 @@ impl Store {
             })
             .collect();
         meetings.sort_by_key(|m| std::cmp::Reverse(m.started));
-        Self { root, meetings: Mutex::new(meetings), transcripts: Mutex::default() }
+        Self { root, meetings: Mutex::new(meetings), transcripts: Mutex::default(), unsaved: Mutex::default() }
     }
 
     pub fn dir(&self, id: &str) -> PathBuf {
@@ -175,24 +179,47 @@ impl Store {
         Ok(meeting)
     }
 
-    /// Changes a meeting's details and saves them.
+    /// Changes a meeting's details and saves them. Where that fails, the change holds all the
+    /// same: it is saved along with the next one, or by [`Self::settle`].
     pub fn change<R>(&self, id: &str, f: impl FnOnce(&mut Meeting) -> R) -> Result<R> {
         let mut all = self.meetings.lock();
         let m = all.iter_mut().find(|m| m.id == id).ok_or_else(gone)?;
         let before = m.clone();
         let result = f(m);
-        if *m != before {
-            files::write_json(&self.dir(id).join(DETAILS), m)?;
+        if *m != before || self.unsaved.lock().contains(id) {
+            self.save(m)?;
         }
         Ok(result)
     }
 
+    fn save(&self, m: &Meeting) -> Result<()> {
+        let mut unsaved = self.unsaved.lock();
+        unsaved.insert(m.id.clone());
+        files::write_json(&self.dir(&m.id).join(DETAILS), m).context("This could not be saved, but OpenDictate keeps trying")?;
+        unsaved.remove(&m.id);
+        Ok(())
+    }
+
+    /// Saves what could not be saved before. Call this every now and then.
+    pub fn settle(&self) {
+        let all = self.meetings.lock();
+        let waiting = self.unsaved.lock().clone();
+        for m in all.iter().filter(|m| waiting.contains(&m.id)) {
+            if self.save(m).is_ok() {
+                log::info!("meeting {}: saved at last", m.id);
+            }
+        }
+    }
+
     pub fn remove(&self, id: &str) -> Result<()> {
+        // With both locks, so that nobody writes to it meanwhile and brings a part of it back.
+        let (mut open, mut all) = (self.transcripts.lock(), self.meetings.lock());
         // Only what is in the list: `id` may come from the window.
-        self.get(id)?;
-        self.transcripts.lock().retain(|(i, _)| i != id);
+        let at = all.iter().position(|m| m.id == id).ok_or_else(gone)?;
         fs::remove_dir_all(self.dir(id))?;
-        self.meetings.lock().retain(|m| m.id != id);
+        all.remove(at);
+        open.retain(|(i, _)| i != id);
+        self.unsaved.lock().remove(id);
         Ok(())
     }
 
@@ -229,7 +256,7 @@ impl Store {
             result
         })?;
         if t != before {
-            files::write_json(&self.dir(id).join(TRANSCRIPT), &*t)?;
+            files::write_json(&self.dir(id).join(TRANSCRIPT), &*t).context("This could not be saved")?;
             open[0].1 = t;
         }
         Ok(result)
@@ -366,6 +393,34 @@ mod tests {
         assert!(s.get(&old.id).is_err() && !s.dir(&old.id).exists());
         assert!(s.rewrite(&old.id, |t| t.lines.push(line(1, "Ghost"))).is_err() && !s.dir(&old.id).exists());
         assert!(s.remove("../elsewhere").is_err());
+        let _ = fs::remove_dir_all(&s.root);
+    }
+
+    #[test]
+    fn does_not_forget_what_it_could_not_save() {
+        let s = store("full");
+        let id = s.add(Meeting { started: 1, ..Default::default() }).unwrap().id;
+        // A folder where the file should be can't be replaced.
+        let file = s.dir(&id).join(DETAILS);
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        let note = || s.change(&id, |m| m.notes = "Bring the plan".into());
+        assert!(note().unwrap_err().to_string().contains("could not be saved"));
+        assert!(note().is_err(), "the same again is not saved either");
+        assert_eq!(s.get(&id).unwrap().notes, "Bring the plan");
+        s.settle();
+        fs::remove_dir(&file).unwrap();
+        s.settle();
+        let saved = || Store::load(s.root.clone()).get(&id).unwrap().notes;
+        assert_eq!(saved(), "Bring the plan");
+        // Only once: the file is left alone when there is nothing to save.
+        fs::remove_file(&file).unwrap();
+        s.settle();
+        s.change(&id, |_| ()).unwrap();
+        assert!(!file.exists());
+        note().unwrap();
+        s.change(&id, |m| m.notes.push('!')).unwrap();
+        assert_eq!(saved(), "Bring the plan!");
         let _ = fs::remove_dir_all(&s.root);
     }
 

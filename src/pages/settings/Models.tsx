@@ -2,7 +2,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useState } from "react";
 import { AnotherAccount, ContinueWithChatGpt, InBrowser, USAGE_URL, letChatGpt } from "../../components/ChatGpt";
 import { ModelPicker } from "../../components/ModelPicker";
-import { Button, Heading, Link, Secret, Setting, Text, cx, useSay } from "../../components/ui";
+import { Button, Heading, Link, Notice, Secret, Setting, Text, cx, useSay } from "../../components/ui";
 import { api, errorText, type ProviderId, type ProviderInfo } from "../../lib/api";
 import { useChatGpt } from "../../lib/live";
 import { useStore } from "../../lib/store";
@@ -16,6 +16,14 @@ const ABOUT: Partial<Record<ProviderId, string>> = {
   anthropic: "Text.",
   custom: "Your own server, or a local one: speaches, LocalAI, whisper.cpp, Ollama, LM Studio, vLLM.",
 };
+
+function NotSaved({ signedIn }: { signedIn?: boolean }) {
+  return (
+    <Notice className="basis-full">
+      This could not be saved; the disk may be full. OpenDictate keeps trying. {signedIn ? "If you quit before it succeeds, you have to sign in again." : "Wait until this message is gone before you quit."}
+    </Notice>
+  );
+}
 
 function ChatGptAccount() {
   const status = useChatGpt();
@@ -44,6 +52,7 @@ function ChatGptAccount() {
             </Link>
           </>
         )}
+        {status.unsaved && <NotSaved signedIn />}
       </Setting>
     );
   }
@@ -58,6 +67,7 @@ function ChatGptAccount() {
     >
       <ContinueWithChatGpt />
       <AnotherAccount />
+      {status.unsaved && <NotSaved />}
     </Setting>
   );
 }

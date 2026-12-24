@@ -55,7 +55,9 @@ export function Entry({
                   {when}
                 </button>
               ) : (
-                <span className="shrink-0 tabular-nums text-ink-3">{when}</span>
+                <span className="shrink-0 tabular-nums text-ink-3" title={whenTitle}>
+                  {when}
+                </span>
               ))}
           </div>
         )}

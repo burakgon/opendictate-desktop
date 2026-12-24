@@ -164,10 +164,11 @@ async fn replace_and_restart(app: &AppHandle) -> Result<()> {
             || log::info!("update downloaded"),
         )
         .await?;
-    // By now somebody may be dictating, which is over in a moment, or recording a meeting.
-    let engine = app.state::<Arc<Engine>>().inner().clone();
+    // By now somebody may be dictating or waiting for an answer, which is over in a moment, or
+    // recording a meeting.
+    let (engine, meetings) = (app.state::<Arc<Engine>>().inner().clone(), app.state::<Arc<Meetings>>().inner().clone());
     let quiet = || async {
-        while engine.busy() {
+        while engine.busy() || meetings.answering() {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
     };

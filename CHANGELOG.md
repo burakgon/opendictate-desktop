@@ -2,13 +2,23 @@
 
 All notable changes to OpenDictate are documented here.
 
+## [0.3.1] - 2026-12-25
+
+### Fixed
+- When OpenDictate was closed while it was still reading a recording you had opened, that recording disappeared from the list. Now the file is read again at the next start.
+- A change that could not be saved, because the disk was full for example, counted as saved when you tried it again. Now OpenDictate says so and keeps trying until it succeeds. The same goes for signing in and out of ChatGPT.
+- *Cancel* also ends a sign-in with ChatGPT that you have already confirmed in the browser.
+- When somebody talks for long, the later passages of the transcript can be given to someone else, too: point at one, and the name appears next to it.
+- When a model can't say which passage shows a point of the summary, the second pass looks for it. If there is none, the summary says "no source".
+- An update waits until your question about a meeting has been answered.
+
 ## [0.3.0] - 2026-12-25
 
 ### Meetings
 - OpenDictate records meetings and writes down what came out of them: an overview, the decisions, what is to do, by whom and by when, the topics and the open questions.
 - **Calls** are recorded from the computer's sound and your microphone, whatever app they take place in; no bot joins. What comes out of the loudspeakers and back into the microphone is recognised and left out. **Meetings in the room** need one microphone. **Recordings** you already have, sound or video, can be opened too.
 - Voices are told apart and stay the same person throughout. Names are taken from the conversation where someone introduces themselves; name a voice yourself and it is right everywhere.
-- Every sentence of a summary shows when it was said, and plays the passage when you click it. A second pass compares the draft with the transcript and corrects it.
+- Every point of a summary shows when it was said, and plays the passage when you click it. A second pass compares the draft with the transcript and corrects it.
 - Everything can be edited. Ask questions about a meeting, have a follow-up e-mail written, search all meetings at once, copy, save as Markdown, or keep a folder of Markdown files up to date.
 - Templates for team meetings, one-on-ones, stand-ups, client calls, interviews, talks and brainstorming, and your own.
 - A recording survives a crash, a lost connection and a change of headset. It ends by itself after 15 minutes without a word.

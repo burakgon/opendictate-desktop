@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn writes_documents() {
-        let point = |t: &str| Point { text: t.into(), refs: vec![0] };
+        let point = |t: &str| Point { text: t.into(), refs: vec![0], unproven: false };
         let summary = Summary {
             overview: "Kısaca <b>.".into(),
             topics: vec![Topic { title: "Çıkış".into(), points: vec![point("29 Ocak.")] }],

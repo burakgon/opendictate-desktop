@@ -139,6 +139,30 @@ if (scene === "trouble") {
       written: 0,
       work: { doing: "transcribing", done: 0, hitch: { text: "There is no connection to the internet.", fix: null } },
     }),
+    meeting({ id: "t6", kind: "file", started: NOW - 90 * MINUTE, secs: 0, title: "Weekly", state: "transcribing", written: 0, sound: false }),
+    meeting({
+      id: "t7",
+      kind: "file",
+      started: NOW - 95 * MINUTE,
+      secs: 0,
+      title: "Interview",
+      state: "failed",
+      written: 0,
+      sound: false,
+      trouble: { text: "OpenDictate was closed before it had read the whole file, and now the file isn’t where it was. Open it again.", fix: null },
+    }),
+    // Somebody talks for minutes, and the model named no passage for two statements.
+    meeting({
+      id: "t8",
+      started: NOW - 100 * MINUTE,
+      lines: lines.map((l, i) => (i < 30 ? { ...l, speaker: 3 } : l)),
+      speakers: speakers(lines),
+      summary: {
+        ...(demo.summary as Summary),
+        decisions: (demo.summary as Summary).decisions.map((d, i) => (i === 1 ? { ...d, refs: [], unproven: true } : d)),
+        actions: (demo.summary as Summary).actions.map((a, i) => (i === 0 ? { ...a, refs: [], unproven: true } : a)),
+      },
+    }),
   );
 }
 
@@ -228,6 +252,7 @@ let chatgpt: ChatGpt = {
   others: [{ id: "oaiapp_1", email: "tom@home.example" }],
   signing_in: false,
   welcomed: true,
+  unsaved: scene === "trouble",
 };
 
 const system: SystemStatus = {
