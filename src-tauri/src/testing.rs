@@ -1,9 +1,15 @@
 //! Stand-ins for the servers OpenDictate talks to.
 
+use std::time::Duration;
+
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
 };
+
+/// How long to wait for something that is bound to happen. The computer may be busy with
+/// something else, so that a test takes twenty times as long as usual.
+pub const PATIENCE: Duration = Duration::from_secs(180);
 
 /// Status, content type and body. With status 0 it hangs up without a word.
 pub type Answer = (u16, &'static str, String);
