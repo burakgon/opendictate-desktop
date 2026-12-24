@@ -16,6 +16,7 @@ use super::{
     echo,
     speech::{self, samples, secs, Clip, RATE},
     stt::{self, Detail, Heard, Spoken},
+    summary::rename_in,
 };
 use crate::{audio, providers::Endpoint};
 
@@ -81,12 +82,24 @@ pub struct Transcript {
     pub speakers: Vec<Speaker>,
     /// How much of the recording has been written down, in samples.
     pub done: u64,
+    /// Where something that sounds like speech was last heard, in seconds, whether or not
+    /// anything could be made out.
+    pub voices: f32,
+    /// What the user has corrected, wrong and right: the same mistakes are likely to come again.
+    pub corrected: Vec<(String, String)>,
     pub language: Option<String>,
     /// US dollars paid for it, as far as the provider says.
     pub cost: f64,
 }
 
 impl Transcript {
+    /// Applies what the user has corrected.
+    pub fn correct(&self, text: &mut String) {
+        for words in &self.corrected {
+            *text = rename_in(text, std::slice::from_ref(words));
+        }
+    }
+
     /// The person behind a speaker id.
     pub fn person(&self, mut id: u32) -> Option<&Speaker> {
         for _ in 0..self.speakers.len() {
@@ -172,9 +185,11 @@ struct Said {
 }
 
 /// What a piece of the recording adds to the transcript.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Piece {
     upto: u64,
+    /// See [`Transcript::voices`].
+    voices: Option<f32>,
     said: Vec<Said>,
     /// Voice samples of the people heard for the first time.
     new: Vec<Sample>,
@@ -194,18 +209,23 @@ impl Piece {
         }
         for (id, sample) in self.better {
             if let Some(s) = book.speakers.iter_mut().find(|s| s.id == id) {
-                s.sample = Some(sample);
+                // What is good enough stays: with every new one the wrong person may slip in.
+                if s.sample.as_ref().is_none_or(|old| sample.secs() > old.secs() + 0.5) {
+                    s.sample = Some(sample);
+                }
             }
         }
-        for s in self.said {
+        for mut s in self.said {
             let speaker = match s.who {
                 Who::Known(id) => Some(id),
                 Who::New(n) => ids.get(n).copied(),
                 Who::Unknown => None,
             };
+            book.correct(&mut s.text);
             book.lines.push(Line { start: s.start, end: s.end, speaker, text: s.text });
         }
         book.done = self.upto;
+        book.voices = self.voices.unwrap_or(book.voices);
         book.cost += self.cost;
         book.language = book.language.take().or(self.language);
     }
@@ -230,12 +250,14 @@ pub struct Scribe {
 
 /// Seconds a voice must have been heard to count as a person.
 const STRAY: f32 = 1.2;
-/// Length of a piece, and how far around that a quiet moment is looked for.
-const PIECE: f32 = 150.0;
+/// Length of a piece, and where around that a quiet moment is looked for.
+const PIECE: (f32, Range<f32>) = (150.0, 105.0..170.0);
+/// Until there is a first line, so that the user soon sees whether it works.
+const FIRST_PIECE: (f32, Range<f32>) = (45.0, 30.0..58.0);
 /// When there is a lot to catch up with.
-const LONG_PIECE: f32 = 240.0;
-const LOOK_BACK: f32 = 45.0;
-const LOOK_AHEAD: f32 = 20.0;
+const LONG_PIECE: (f32, Range<f32>) = (240.0, 195.0..260.0);
+/// There is speech in a piece when it fills this part of it: a cough or a door doesn't.
+const TALK: f32 = 0.1;
 /// Seconds of everyone's voice at the start of a request.
 const VOICE: Range<f32> = 1.6..5.5;
 /// Models without times get this much at once, so that we know when something was said.
@@ -244,14 +266,20 @@ const SHORT: f32 = 25.0;
 impl Scribe {
     /// The next piece to write down, once there is enough of it. `available` samples have been
     /// recorded; `ended` when there won't be more.
-    fn next(&self, done: u64, available: u64, ended: bool) -> Option<Range<u64>> {
+    fn next(&self, done: u64, first: bool, available: u64, ended: bool) -> Option<Range<u64>> {
         let left = secs(available.saturating_sub(done) as usize);
-        let length = if left > LONG_PIECE * 1.5 { LONG_PIECE } else { PIECE };
-        if left <= length + LOOK_AHEAD {
+        let (_, window) = if left > LONG_PIECE.0 * 1.5 {
+            LONG_PIECE
+        } else if first && !ended {
+            FIRST_PIECE
+        } else {
+            PIECE
+        };
+        if left <= window.end {
             return (ended && available > done).then_some(done..available);
         }
         let at = |s: f32| done + samples(s) as u64;
-        let window = at(length - LOOK_BACK)..at(length + LOOK_AHEAD);
+        let window = at(window.start)..at(window.end);
         let tracks: Vec<Vec<f32>> = self.tracks().iter().filter_map(|t| t.read(&self.dir, window.clone()).ok()).collect();
         let tracks: Vec<&[f32]> = tracks.iter().map(Vec::as_slice).collect();
         Some(done..window.start + speech::cut(&tracks) as u64)
@@ -264,30 +292,33 @@ impl Scribe {
     /// Writes down the next piece. `None` when there isn't enough to go on yet, or nothing left.
     pub async fn step(&self, book: &Transcript, available: u64, ended: bool) -> Result<Option<Piece>> {
         let this = self.clone();
-        let done = book.done;
+        let (done, first) = (book.done, book.lines.is_empty());
         let prepared = tokio::task::spawn_blocking(move || -> Result<_> {
-            let Some(range) = this.next(done, available, ended) else { return Ok(None) };
+            let Some(range) = this.next(done, first, available, ended) else { return Ok(None) };
             let heard = Track::Mic.read(&this.dir, range.clone())?;
             let system = if this.computer { Track::System.read(&this.dir, range.clone())? } else { vec![] };
-            let clean = echo::cancel(&heard, &system);
-            let speakers = clean.is_some();
-            let mic = match clean {
-                Some(clean) => (speech::find_in_rest(&clean, &heard), clean),
-                None => (speech::find(&heard), heard),
+            let (mic, echo) = match echo::cancel(&heard, &system) {
+                Some((clean, delay)) => ((speech::find_in_rest(&clean, &heard), clean), Some(delay)),
+                None => ((speech::find(&heard), heard), None),
             };
             let system = (speech::find(&system), system);
-            Ok(Some((range, mic, system, speakers)))
+            Ok(Some((range, mic, system, echo)))
         })
         .await??;
-        let Some((range, mic, system, speakers)) = prepared else { return Ok(None) };
+        let Some((range, mic, system, echo)) = prepared else { return Ok(None) };
+        let voices = [&mic.0, &system.0]
+            .into_iter()
+            .filter(|found| found.iter().map(ExactSizeIterator::len).sum::<usize>() as f32 > (range.end - range.start) as f32 * TALK)
+            .filter_map(|found| Some(secs(range.start as usize + found.last()?.end)))
+            .reduce(f32::max);
 
         let (own, others) = tokio::join!(self.listen(book, Track::Mic, mic, range.start), self.listen(book, Track::System, system, range.start));
         let (mut own, others) = (own?, others?);
-        if speakers {
-            own.forget_echo(&others);
+        if let Some(delay) = echo {
+            own.forget_echo(&others, delay);
         }
         let (mut mic, system) = (own.understand(), others.understand());
-        if speakers {
+        if echo.is_some() {
             mic.said = without_echo(mic.said, &system.said);
         }
         let offset = mic.new.len();
@@ -297,6 +328,7 @@ impl Scribe {
         });
         let mut piece = Piece {
             upto: range.end,
+            voices,
             said: mic.said.into_iter().chain(theirs).collect(),
             new: mic.new.into_iter().chain(system.new).collect(),
             better: mic.better.into_iter().chain(system.better).collect(),
@@ -315,7 +347,7 @@ impl Scribe {
             return Ok(Answer::default());
         }
         let alone = track == Track::Mic && self.computer && !self.company;
-        let can = stt::abilities(&self.http, &self.endpoint, &self.model).await.detail;
+        let can = stt::abilities(&self.http, &self.endpoint, &self.model).await.best(!alone);
         if can == Detail::Text {
             return self.listen_bit_by_bit(track, &audio, found, from).await;
         }
@@ -436,8 +468,10 @@ struct Answer {
 
 impl Answer {
     /// Leaves out the words that were also said on the other track, at the same moment: the
-    /// microphone hears them again, a little later.
-    fn forget_echo(&mut self, others: &Answer) {
+    /// microphone hears them again, `delay` seconds later.
+    fn forget_echo(&mut self, others: &Answer, delay: f32) {
+        /// The two clips are written down one by one, and the times are only roughly right.
+        const NEAR: f32 = 0.5;
         if !self.heard.words || !others.heard.words {
             return;
         }
@@ -445,9 +479,9 @@ impl Answer {
         let theirs: Vec<(f32, String)> = others.heard.spoken.iter().map(|w| (others.clip.original(w.start), word(w))).collect();
         let clip = &self.clip;
         self.heard.spoken.retain(|w| {
-            let (at, text) = (clip.original(w.start), word(w));
-            let near = theirs.partition_point(|(t, _)| *t < at - 0.7);
-            !theirs[near..].iter().take_while(|(t, _)| *t < at + 0.3).any(|(_, other)| *other == text)
+            let (at, text) = (clip.original(w.start) - delay, word(w));
+            let near = theirs.partition_point(|(t, _)| *t < at - NEAR);
+            !theirs[near..].iter().take_while(|(t, _)| *t < at + NEAR).any(|(_, other)| *other == text)
         });
     }
 
@@ -485,13 +519,16 @@ fn understand(heard: Heard, clip: &Clip, known: &[u32], track: Track, only: Opti
     pairs.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let mut names: HashMap<String, Who> = HashMap::new();
     let mut settled = vec![false; known.len()];
-    for ((part, voice), _) in pairs {
-        // The number someone's seconds got most; a second number for one person only if nobody
-        // else has a claim to it.
-        if !settled[part] || !names.contains_key(&voice) {
-            settled[part] = true;
-            names.entry(voice).or_insert(Who::Known(known[part]));
+    // First everyone gets the number most of their seconds were given ...
+    for ((part, voice), _) in &pairs {
+        if !settled[*part] && !names.contains_key(voice) {
+            settled[*part] = true;
+            names.insert(voice.clone(), Who::Known(known[*part]));
         }
+    }
+    // ... and then a second one, if nobody else has a claim to it.
+    for ((part, voice), _) in pairs {
+        names.entry(voice).or_insert(Who::Known(known[part]));
     }
 
     let mut lines = lines(rest, clip, heard.words);
@@ -679,6 +716,46 @@ mod tests {
         assert_eq!((labels[&1].as_str(), labels[&3].as_str()), ("Speaker 1", "Speaker 3"));
     }
 
+    /// The model splits Ada's sample between two numbers, one of which is Bob's.
+    #[test]
+    fn everyone_gets_a_voice_of_their_own() {
+        let mut clip = Clip::default();
+        clip.add(&tone(5.4), 0);
+        clip.add(&tone(2.0), 0);
+        clip.add(&tone(20.0), samples(100.0));
+        let segment = |start: f32, end: f32, voice: &str| Spoken { start, end, ..word("Well.", start, voice) };
+        let spoken = vec![segment(0.0, 3.4, "0"), segment(3.4, 5.4, "1"), segment(5.9, 7.4, "1"), segment(9.4, 14.4, "0"), segment(16.4, 21.4, "1")];
+        let piece = understand(Heard { words: false, ..heard(spoken) }, &clip, &[1, 2], Track::System, None);
+        assert_eq!(piece.said.iter().map(|s| s.who).collect::<Vec<_>>(), [Who::Known(1), Who::Known(2)]);
+        // A sample is only replaced by a clearly longer one.
+        let sample = |secs: f32| Some(Sample { track: Track::System, start: 0.0, end: secs });
+        let mut book = Transcript { speakers: vec![Speaker { id: 1, sample: sample(5.4), ..Default::default() }, Speaker { id: 2, sample: sample(2.0), ..Default::default() }], ..Default::default() };
+        piece.add_to(&mut book);
+        let lengths: Vec<f32> = book.speakers.iter().map(|s| s.sample.as_ref().unwrap().secs()).collect();
+        assert!((lengths[0] - 5.4).abs() < 0.01 && (lengths[1] - 5.0).abs() < 0.01, "{lengths:?}");
+    }
+
+    #[test]
+    fn the_first_lines_come_soon() {
+        let dir = std::env::temp_dir().join(format!("od-first-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Speech with a pause every ten seconds.
+        let pcm: Vec<u8> = (0..samples(400.0)).flat_map(|i| (if secs(i) % 10.0 < 9.0 { (i as f32 * 0.4).sin() * 6000.0 } else { 0.0 } as i16).to_le_bytes()).collect();
+        std::fs::write(Track::Mic.path(&dir), pcm).unwrap();
+        let endpoint = Arc::new(Endpoint { info: crate::providers::info("custom").unwrap(), base_url: String::new(), api_key: String::new() });
+        let scribe = Scribe { http: crate::providers::client(), endpoint, model: String::new(), language: None, terms: Arc::default(), dir: dir.clone(), computer: false, company: false };
+        let next = |first: bool, available: f32, ended: bool| scribe.next(0, first, samples(available) as u64, ended).map(|r| secs(r.end as usize));
+        assert!(next(true, 57.0, false).is_none() && next(false, 165.0, false).is_none());
+        let end = next(true, 59.0, false).unwrap();
+        assert!((30.0..58.0).contains(&end) && end % 10.0 > 8.9, "{end}");
+        let end = next(false, 171.0, false).unwrap();
+        assert!((105.0..170.0).contains(&end) && end % 10.0 > 8.9, "{end}");
+        // A lot to catch up with, and what is left at the end.
+        assert!((195.0..260.0).contains(&next(true, 400.0, false).unwrap()));
+        assert_eq!(next(true, 100.0, true), Some(100.0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn merged_people_are_one() {
         let mut book = Transcript {
@@ -734,7 +811,7 @@ mod tests {
         let others = answer(vec![word("Yes,", 5.0, "0"), word("I'll", 5.4, "0"), word("write.", 5.8, "0")], 100.0);
         // The same moment, although this clip begins somewhere else.
         let mut own = answer(vec![word("Can", 13.0, "0"), word("you?", 13.4, "0"), word("Yes.", 15.2, "0"), word("write", 19.0, "0")], 90.0);
-        own.forget_echo(&others);
+        own.forget_echo(&others, 0.2);
         assert_eq!(own.heard.spoken.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["Can", "you?", "write"]);
     }
 

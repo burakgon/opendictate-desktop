@@ -25,12 +25,16 @@ All notable changes to OpenDictate are documented here.
 
 ### Changed
 - New suggestions for models, by what we measured. The models you chose are kept.
+- OpenAI shuts down `whisper-1` and the `gpt-4o` models for speech on 26 February 2027, and Mistral `voxtral-mini-latest` on 30 April. If you use one of them, OpenDictate goes on with its successor from then on.
+- An update that you start is installed as soon as nothing is being recorded or written.
+- On a Mac, OpenDictate now needs macOS 12.3. On older ones the settings could not be saved.
 - When a dictation could not be cleaned up, it is typed as you said it, as before, and the strip now says why.
 
 ### Fixed
 - Your list of names and terms had no effect on speech recognition through OpenRouter. It is now passed on to every model that takes one.
 - When a model stopped half-way, the selected text was replaced by half an answer. Now it stays as it is, and you are told.
 - With a key from Anthropic, every request to a current Claude model was sent twice.
+- On a Mac, a microphone chosen in the settings stayed switched on after a dictation.
 
 ## [0.2.5] - 2026-12-01
 

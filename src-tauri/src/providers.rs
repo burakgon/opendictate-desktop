@@ -121,21 +121,64 @@ pub fn info(id: &str) -> Option<&'static ProviderInfo> {
     PROVIDERS.iter().find(|p| p.id == id)
 }
 
-/// Nobody answered: the computer is offline, the address is wrong, or it took too long. Trying
-/// again later may help.
+/// Models that are going to be shut down, OpenAI's on 26 February and Mistral's on 30 April 2027,
+/// and the ones that take their place.
+const RETIRING: &[(&str, &str, &str)] = &[
+    ("openai", "whisper-1", "gpt-transcribe"),
+    ("openai", "gpt-4o-transcribe", "gpt-transcribe"),
+    ("openai", "gpt-4o-mini-transcribe", "gpt-transcribe"),
+    ("openai", "gpt-4o-transcribe-diarize", "gpt-transcribe"),
+    ("mistral", "voxtral-mini-latest", "voxtral-mini-transcribe-3"),
+    ("mistral", "voxtral-mini-2602", "voxtral-mini-transcribe-3"),
+];
+/// Those of them that turned out to be gone.
+static GONE: parking_lot::Mutex<Vec<&str>> = parking_lot::Mutex::new(vec![]);
+
+/// The model that is asked when the user has chosen `model`: usually that one.
+pub fn in_service<'a>(ep: &Endpoint, model: &'a str) -> &'a str {
+    let successor = RETIRING.iter().find(|(provider, old, _)| *provider == ep.info.id && *old == model);
+    successor.filter(|(_, old, _)| GONE.lock().contains(old)).map_or(model, |(_, _, new)| new)
+}
+
+/// Whether a provider refused because it has shut `model` down: from now on its successor is
+/// asked instead, and what the user has chosen goes on working.
+pub fn is_gone(ep: &Endpoint, model: &str, status: u16, body: &str) -> bool {
+    let body = body.to_lowercase();
+    let unknown = status == 404 || matches!(status, 400 | 410 | 422) && ["model_not_found", "invalid_model", "invalid model", "deprecated"].iter().any(|w| body.contains(w));
+    let Some((_, old, new)) = RETIRING.iter().find(|(provider, old, _)| unknown && *provider == ep.info.id && *old == model) else { return false };
+    log::warn!("{} has shut '{old}' down; using '{new}'", ep.info.name);
+    let mut gone = GONE.lock();
+    if !gone.contains(old) {
+        gone.push(old);
+    }
+    true
+}
+
+/// Nobody answered. Trying again later may help.
 #[derive(Debug)]
-pub struct Unreachable(String);
+pub struct Unreachable {
+    text: String,
+    /// There is no connection at all: the computer is offline, the server isn't running, or the
+    /// address is wrong. Otherwise it took too long.
+    pub offline: bool,
+}
 
 impl Unreachable {
     pub fn new(who: &str, hint: &str, e: &reqwest::Error) -> Self {
         log::info!("no answer from {who}: {e:?}");
-        Self(if e.is_timeout() && !e.is_connect() { format!("{who} took too long to answer.") } else { format!("Couldn't reach {who}. {hint}") })
+        let offline = !e.is_timeout() || e.is_connect();
+        Self { text: if offline { format!("Couldn't reach {who}. {hint}") } else { format!("{who} took too long to answer.") }, offline }
     }
+}
+
+/// Whether something failed only because there is no connection at the moment.
+pub fn offline(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<Unreachable>().is_some_and(|u| u.offline)
 }
 
 impl std::fmt::Display for Unreachable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 
@@ -152,6 +195,11 @@ impl Refused {
     /// A key, the account or the choice of model is wrong: trying again won't help.
     pub fn needs_settings(&self) -> bool {
         matches!(self.status, 401..=404)
+    }
+
+    /// The provider is busy or has a problem, which usually passes.
+    pub fn may_pass(&self) -> bool {
+        reqwest::StatusCode::from_u16(self.status).is_ok_and(retryable)
     }
 }
 
@@ -269,6 +317,20 @@ pub async fn error_from(resp: reqwest::Response, ep: &Endpoint) -> anyhow::Error
     refused(ep.who(), status, &resp.text().await.unwrap_or_default()).into()
 }
 
+/// Adds the language and the names to listen for to a request with a recording. OpenAI's present
+/// models have fields of their own for both.
+pub fn with_hints(form: reqwest::multipart::Form, ep: &Endpoint, model: &str, language: Option<&str>, terms: &[String]) -> reqwest::multipart::Form {
+    let language = language.map(str::to_string);
+    if ep.info.id == "openai" && model.starts_with("gpt-transcribe") {
+        let form = language.into_iter().fold(form, |f, l| f.text("languages[]", l));
+        // With one of these characters in it, OpenAI refuses the whole request.
+        let terms = terms.iter().map(|t| t.replace(['<', '>', '\r', '\n'], " ").trim().to_string()).filter(|t| !t.is_empty());
+        return terms.fold(form, |f, t| f.text("keywords[]", t));
+    }
+    let form = language.into_iter().fold(form, |f, l| f.text("language", l));
+    if terms.is_empty() { form } else { form.text("prompt", terms.join(", ")) }
+}
+
 pub struct SttRequest<'a> {
     pub model: &'a str,
     pub wav: Vec<u8>,
@@ -280,6 +342,14 @@ pub struct SttRequest<'a> {
 /// Statuses worth retrying: rate limits and transient upstream failures.
 pub fn retryable(status: reqwest::StatusCode) -> bool {
     matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504 | 529)
+}
+
+/// OpenRouter also reports a failure upstream with the status for success. Its real status, and
+/// what it says.
+pub fn failure_in(v: &Value) -> Option<(u16, String)> {
+    let e = v.get("error").filter(|e| !e.is_null())?;
+    let code = e.get("code").and_then(|c| c.as_u64().or_else(|| c.as_str()?.parse().ok())).unwrap_or(502);
+    Some((code as u16, v.to_string()))
 }
 
 /// How long to wait before attempt `attempt` (1-based), honouring a provider's hint.
@@ -306,12 +376,12 @@ pub async fn transcribe(http: &reqwest::Client, ep: &Endpoint, req: SttRequest<'
         bail!("No speech-to-text model selected");
     }
     let timeout = Duration::from_secs(30 + (req.wav.len() as u64 / 32_000) / 2);
-    let build = || -> Result<reqwest::RequestBuilder> {
+    let build = |model: &str| -> Result<reqwest::RequestBuilder> {
         Ok(match ep.info.stt {
             SttStyle::None => bail!("{} does not offer speech-to-text. Pick another provider for transcription.", ep.info.name),
             SttStyle::OpenRouterJson => {
                 let mut body = json!({
-                    "model": req.model,
+                    "model": model,
                     "input_audio": {
                         "data": base64::engine::general_purpose::STANDARD.encode(&req.wav),
                         "format": "wav",
@@ -321,44 +391,48 @@ pub async fn transcribe(http: &reqwest::Client, ep: &Endpoint, req: SttRequest<'
                 if let Some(lang) = req.language {
                     body["language"] = json!(lang);
                 }
-                if !req.terms.is_empty() && stt::known(ep, req.model).is_some_and(|a| a.terms) {
+                if !req.terms.is_empty() && stt::known(ep, model).is_some_and(|a| a.terms) {
                     body["keyterms"] = json!(req.terms);
                 }
                 ep.auth(ep.http_post(http, "audio/transcriptions")).json(&body).timeout(timeout)
             }
             SttStyle::Multipart => {
                 let part = reqwest::multipart::Part::bytes(req.wav.clone()).file_name("audio.wav").mime_str("audio/wav")?;
-                let mut form = reqwest::multipart::Form::new()
+                let form = reqwest::multipart::Form::new()
                     .part("file", part)
-                    .text("model", req.model.to_string())
-                    .text("response_format", "json")
-                    .text("temperature", "0");
-                if let Some(lang) = req.language {
-                    form = form.text("language", lang.to_string());
-                }
-                if !req.terms.is_empty() {
-                    form = form.text("prompt", req.terms.join(", "));
-                }
+                    .text("model", model.to_string())
+                    .text("response_format", "json");
+                // OpenAI's models begin with 0 by themselves.
+                let form = if ep.info.id == "openai" { form } else { form.text("temperature", "0") };
+                let form = with_hints(form, ep, model, req.language, req.terms);
                 ep.auth(ep.http_post(http, "audio/transcriptions")).multipart(form).timeout(timeout)
             }
         })
     };
     let mut attempt = 1;
     let resp = loop {
-        let resp = build()?.send().await.map_err(|e| ep.unreachable(&e))?;
-        if retryable(resp.status()) && attempt < ATTEMPTS {
+        let model = in_service(ep, req.model);
+        let resp = build(model)?.send().await.map_err(|e| ep.unreachable(&e))?;
+        let status = resp.status();
+        if retryable(status) && attempt < ATTEMPTS {
             let wait = backoff(resp, attempt).await;
             log::warn!("transcription attempt {attempt} was rate limited or failed upstream; retrying in {wait:?}");
             tokio::time::sleep(wait).await;
             attempt += 1;
             continue;
         }
-        break resp;
+        if status.is_success() {
+            break resp;
+        }
+        let body = resp.text().await.unwrap_or_default();
+        if !is_gone(ep, model, status.as_u16(), &body) {
+            return Err(refused(ep.who(), status.as_u16(), &body).into());
+        }
     };
-    if !resp.status().is_success() {
-        return Err(error_from(resp, ep).await);
-    }
     let v: Value = resp.json().await?;
+    if let Some((code, text)) = failure_in(&v) {
+        return Err(refused(ep.who(), code, &text).into());
+    }
     let text = v
         .get("text")
         .and_then(Value::as_str)
@@ -517,9 +591,18 @@ pub async fn chat(http: &reqwest::Client, ep: &Endpoint, model: &str, messages: 
             return Err(error_from(resp, ep).await);
         }
         if idx != start {
-            reasoning_cache().lock().insert(cache_key, idx);
+            reasoning_cache().lock().insert(cache_key.clone(), idx);
         }
         let v: Value = resp.json().await.map_err(|e| ep.unreachable(&e))?;
+        if let Some((code, text)) = failure_in(&v) {
+            if attempt < ATTEMPTS && reqwest::StatusCode::from_u16(code).is_ok_and(retryable) {
+                log::warn!("language model attempt {attempt} failed upstream ({code}); retrying");
+                tokio::time::sleep(Duration::from_millis(600 * u64::from(attempt * attempt))).await;
+                attempt += 1;
+                continue;
+            }
+            return Err(refused(ep.who(), code, &text).into());
+        }
         let content = v.pointer("/choices/0/message/content");
         let text = match content {
             Some(Value::String(s)) => s.clone(),
@@ -528,12 +611,7 @@ pub async fn chat(http: &reqwest::Client, ep: &Endpoint, model: &str, messages: 
                 .filter_map(|p| p.get("text").and_then(Value::as_str))
                 .collect::<Vec<_>>()
                 .join(""),
-            _ => {
-                if let Some(err) = v.pointer("/error/message").and_then(Value::as_str) {
-                    bail!("Language model error: {err}");
-                }
-                bail!("The model returned an empty response")
-            }
+            _ => bail!("The model returned an empty response"),
         };
         // Half an answer must never replace the text the user has selected.
         match v.pointer("/choices/0/finish_reason").and_then(Value::as_str) {
@@ -684,6 +762,49 @@ mod tests {
         assert_eq!(say(403, "").to_string(), "OpenAI refused (403).");
     }
 
+    /// What a form sends, as text.
+    async fn sent(form: reqwest::multipart::Form) -> String {
+        let seen: std::sync::Arc<parking_lot::Mutex<String>> = Default::default();
+        let heard = seen.clone();
+        let base = crate::testing::serve(move |_, body| {
+            *heard.lock() = String::from_utf8_lossy(body).into_owned();
+            (200, "application/json", "{}".into())
+        })
+        .await;
+        client().post(base).multipart(form).send().await.unwrap();
+        let text = seen.lock().clone();
+        text
+    }
+
+    #[tokio::test]
+    async fn tells_every_model_in_its_own_way_what_to_listen_for() {
+        let ep = |id: &str| Endpoint { info: info(id).unwrap(), base_url: String::new(), api_key: "k".into() };
+        let terms = ["Ayşegül".to_string(), "a<b".to_string()];
+        let new = sent(with_hints(reqwest::multipart::Form::new(), &ep("openai"), "gpt-transcribe", Some("tr"), &terms)).await;
+        assert!(new.contains("languages[]") && new.contains("keywords[]") && new.contains("Ayşegül") && new.contains("a b") && !new.contains("\"language\""), "{new}");
+        let old = sent(with_hints(reqwest::multipart::Form::new(), &ep("groq"), "whisper-large-v3", Some("tr"), &terms)).await;
+        assert!(old.contains("\"language\"") && old.contains("Ayşegül, a<b") && !old.contains("keywords"), "{old}");
+    }
+
+    #[tokio::test]
+    async fn goes_on_with_the_successor_of_a_model() {
+        let asked: std::sync::Arc<parking_lot::Mutex<Vec<bool>>> = Default::default();
+        let heard = asked.clone();
+        let base = crate::testing::serve(move |_, body| {
+            let old = String::from_utf8_lossy(body).contains("voxtral-mini-2602");
+            heard.lock().push(old);
+            if old { (400, "application/json", r#"{"message":"Invalid model: voxtral-mini-2602","type":"invalid_model"}"#.into()) } else { (200, "application/json", r#"{"text":"Hello."}"#.into()) }
+        })
+        .await;
+        let ep = Endpoint { info: info("mistral").unwrap(), base_url: base, api_key: "k".into() };
+        let request = || SttRequest { model: "voxtral-mini-2602", wav: vec![0; 64], language: None, terms: &[] };
+        assert_eq!(transcribe(&client(), &ep, request()).await.unwrap(), "Hello.");
+        assert_eq!(transcribe(&client(), &ep, request()).await.unwrap(), "Hello.");
+        assert_eq!(*asked.lock(), [true, false, false], "the old one is only asked once");
+        assert_eq!(in_service(&ep, "voxtral-small-latest"), "voxtral-small-latest");
+        assert!(!is_gone(&ep, "voxtral-mini-latest", 400, "The file is too short"));
+    }
+
     #[test]
     fn formats_token_prices() {
         let m = json!({"pricing": {"prompt": "0.0000001", "completion": "0.0000005"}});
@@ -729,6 +850,16 @@ mod tests {
         let error = asked("groq", vec![answer("The first half of", "length")]).await.0.unwrap_err();
         assert!(error.to_string().contains("too long"), "{error}");
         assert!(asked("groq", vec![answer("", "content_filter")]).await.0.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_failure_may_look_like_success() {
+        let broken = (200, json!({ "error": { "message": "Upstream error", "code": 502 } }));
+        let (text, asked_for) = asked("openrouter", vec![broken.clone(), answer("Hello", "stop")]).await;
+        assert_eq!((text.unwrap().as_str(), asked_for.len()), ("Hello", 2));
+        let gone = (200, json!({ "error": { "message": "No credits", "code": 402 } }));
+        let (text, _) = asked("openrouter", vec![gone]).await;
+        assert!(text.unwrap_err().downcast_ref::<Refused>().unwrap().needs_settings());
     }
 
     #[tokio::test]

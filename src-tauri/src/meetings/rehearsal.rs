@@ -7,7 +7,8 @@
 //!
 //! `OD_SETTINGS` provides the API keys. Leave out `OD_SYSTEM` for a meeting in a room. `OD_STT` and
 //! `OD_LLM` choose the models as `provider:model`, `OD_ECHO=0.5` lets the microphone hear the
-//! others, `OD_TRANSCRIPT` reads the lines from a file instead (or writes them there).
+//! others, `OD_LIVE=1` writes it down as if it were still being recorded, `OD_TRANSCRIPT` reads
+//! the lines from a file instead (or writes them there).
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
@@ -78,9 +79,17 @@ async fn rehearsal() {
             company: false,
         };
         let begun = Instant::now();
-        while let Some(piece) = scribe.step(&book, mic.len() as u64, true).await.unwrap() {
-            piece.add_to(&mut book);
-            println!("written down up to {} after {:.1} s", summary::clock(book.done as f32 / RATE as f32), begun.elapsed().as_secs_f32());
+        let total = mic.len() as u64;
+        let mut available = if var("OD_LIVE").is_some() { 0 } else { total };
+        loop {
+            match scribe.step(&book, available, available == total).await.unwrap() {
+                Some(piece) => {
+                    piece.add_to(&mut book);
+                    println!("written down up to {} after {:.1} s", summary::clock(book.done as f32 / RATE as f32), begun.elapsed().as_secs_f32());
+                }
+                None if available == total => break,
+                None => available = (available + samples(5.0) as u64).min(total),
+            }
         }
         assert_eq!(book.done, samples(mic.len() as f32 / RATE as f32) as u64);
         println!("{} lines, ${:.4}, language {:?}", book.lines.len(), book.cost, book.language);
@@ -99,7 +108,8 @@ async fn rehearsal() {
     }
     let llm = Llm { http: http.clone(), chatgpt: Arc::new(crate::chatgpt::ChatGpt::load(std::env::temp_dir().join("od-none.json"), http)) };
     let model = model("OD_LLM", "openrouter:anthropic/claude-sonnet-5.6");
-    let mut writer = Writer::new(&llm, &settings.providers, &model, var("OD_CHECK").as_deref() != Some("0"));
+    let notebook = Default::default();
+    let mut writer = Writer::new(&llm, &settings.providers, &model, var("OD_CHECK").as_deref() != Some("0"), &notebook);
     if let Some(part) = var("OD_PART").and_then(|p| p.parse().ok()) {
         writer.part = part;
     }

@@ -1,9 +1,10 @@
-// What is going on right now: the recording that is running, and the list of meetings. Kept
-// outside React, because the recording reports a dozen times a second.
+// What is going on right now, whichever page is shown: the recording that is running, the list of
+// meetings, questions that are being answered, an update that is being installed. Kept outside
+// React, because the recording reports a dozen times a second.
 
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { meetings, type Brief, type ChatGpt, type Meeting, type Now, api, errorText } from "./api";
+import { meetings, type Brief, type ChatGpt, type Meeting, type Now, type Trouble, type UpdateInfo, type UpdateProgress, api, errorText } from "./api";
 
 class Cell<T> {
   private heard = new Set<() => void>();
@@ -21,6 +22,8 @@ class Cell<T> {
 const now = new Cell<Now | null>(null);
 const briefs = new Cell<Brief[] | null>(null);
 const chatgpt = new Cell<ChatGpt | null>(null);
+const questions = new Cell<Record<string, Question>>({});
+const update = new Cell<Update>({ known: null, installing: false, progress: null, failure: null });
 
 function useCell<T, R>(cell: Cell<T>, pick: (value: T) => R): R {
   return useSyncExternalStore(cell.subscribe, () => pick(cell.value));
@@ -43,6 +46,12 @@ export function follow() {
   });
   listen<string>("od://meeting", refreshList);
   listen<ChatGpt>("od://chatgpt", (e) => chatgpt.set(e.payload));
+
+  api.updateInfo().then((known) => tell({ known }), console.error);
+  listen<UpdateInfo>("od://update", (e) => tell({ known: e.payload }));
+  // Also in a window that was opened after the download had begun.
+  listen<UpdateProgress>("od://update-progress", (e) => tell({ progress: e.payload, installing: true }));
+  listen<string>("od://update-failed", (e) => failed(e.payload));
 }
 
 /** A part of the running recording. Only what `pick` returns causes a new rendering. */
@@ -56,6 +65,47 @@ export function useBriefs(): Brief[] | null {
 
 export function useChatGpt(): ChatGpt | null {
   return useCell(chatgpt, (c) => c);
+}
+
+/** What the user wants to know about a meeting. */
+interface Question {
+  /** What stands in the field. */
+  text: string;
+  /** On its way to the model. */
+  asked: string | null;
+  trouble: Trouble | null;
+}
+const NONE: Question = { text: "", asked: null, trouble: null };
+
+/** The question about a meeting that is being written or answered. */
+export function useQuestion(id: string): [Question, (change: Partial<Question>) => void] {
+  const question = useCell(questions, (q) => q[id] ?? NONE);
+  const change = (c: Partial<Question>) => questions.set({ ...questions.value, [id]: { ...(questions.value[id] ?? NONE), ...c } });
+  return [question, change];
+}
+
+interface Update {
+  known: UpdateInfo | null;
+  installing: boolean;
+  progress: UpdateProgress | null;
+  /** Why the last attempt to install it failed. */
+  failure: string | null;
+}
+const tell = (change: Partial<Update>) => update.set({ ...update.value, ...change });
+const failed = (failure: string) => tell({ installing: false, progress: null, failure });
+
+/** Downloads and installs the update. OpenDictate restarts when that succeeds. */
+function install() {
+  if (update.value.installing) return;
+  tell({ installing: true, progress: null, failure: null });
+  api.installUpdate().catch((e) => failed(errorText(e)));
+}
+
+/** The update OpenDictate knows about, and installing it. */
+export function useUpdate() {
+  const { known, installing, progress, failure } = useCell(update, (u) => u);
+  const percent = progress?.total ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100)) : null;
+  return { update: known, setUpdate: (known: UpdateInfo | null) => tell({ known }), installing, percent, install, failure };
 }
 
 /** One meeting, always as it is. `null` while it is loaded, "gone" when there is none. */

@@ -172,6 +172,18 @@ pub fn find_input_device(name: &str) -> Result<cpal::Device> {
     host.default_input_device().ok_or_else(|| anyhow!("no microphone found"))
 }
 
+/// A microphone, or something else that is being recorded. Dropping it ends that.
+pub struct Listening(cpal::Stream);
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        // On a Mac, cpal never lets go of a device that was chosen by its name: it would stay on.
+        if cfg!(target_os = "macos") {
+            let _ = self.0.pause();
+        }
+    }
+}
+
 /// Opens `device` for recording. `deliver` gets every buffer as mono samples; it runs on the audio
 /// thread, so it must not take long. `failed` is called when the device stops working.
 pub fn open_stream(
@@ -179,7 +191,7 @@ pub fn open_stream(
     config: cpal::SupportedStreamConfig,
     deliver: impl FnMut(&[f32]) + Send + 'static,
     failed: impl FnMut() + Send + 'static,
-) -> Result<cpal::Stream> {
+) -> Result<Listening> {
     let format = config.sample_format();
     let config: cpal::StreamConfig = config.into();
     log::info!("recording from '{}' ({} Hz, {} ch, {format:?})", device.name().unwrap_or_default(), config.sample_rate.0, config.channels);
@@ -194,7 +206,7 @@ pub fn open_stream(
         other => Err(anyhow!("unsupported sample format {other:?}")),
     }?;
     stream.play().context("could not start the audio stream")?;
-    Ok(stream)
+    Ok(Listening(stream))
 }
 
 fn build_stream<T>(
@@ -233,7 +245,7 @@ fn capture_thread(
     stop_rx: mpsc::Receiver<()>,
     ready_tx: mpsc::Sender<Result<()>>,
 ) -> Result<Captured> {
-    type Running = (cpal::Stream, Arc<Mutex<Vec<f32>>>, u32);
+    type Running = (Listening, Arc<Mutex<Vec<f32>>>, u32);
     let setup = || -> Result<Running> {
         let device = find_input_device(device_name)?;
         let config = device.default_input_config().context("the microphone has no usable configuration")?;

@@ -21,8 +21,9 @@ const TAPS: usize = 10;
 const BLOCK: usize = 500;
 const STEP: usize = 250;
 /// How far the tracks may be apart: buffers in the sound cards, and the way through the air.
-const EARLIEST: f32 = -0.25;
-const LATEST: f32 = 0.65;
+/// One of them may also have begun later than it seems.
+const EARLIEST: f32 = -0.65;
+const LATEST: f32 = 0.9;
 
 struct Spectra {
     forward: Arc<dyn RealToComplex<f32>>,
@@ -198,9 +199,10 @@ fn solve(mut r: [[Complex32; TAPS]; TAPS], mut p: [Complex32; TAPS]) -> Option<[
     Some(p)
 }
 
-/// The microphone track without what came out of the speakers. Both tracks cover the same time.
-/// `None` when there is nothing to remove: the user wears headphones.
-pub fn cancel(mic: &[f32], system: &[f32]) -> Option<Vec<f32>> {
+/// The microphone track without what came out of the speakers, and how many seconds later it was
+/// heard there. Both tracks cover the same time. `None` when there is nothing to remove: the user
+/// wears headphones.
+pub fn cancel(mic: &[f32], system: &[f32]) -> Option<(Vec<f32>, f32)> {
     let len = mic.len().min(system.len());
     let (mic, system) = (&mic[..len], &system[..len]);
     if len < samples(1.0) || power(system) < SILENCE || power(mic) < SILENCE {
@@ -278,7 +280,7 @@ pub fn cancel(mic: &[f32], system: &[f32]) -> Option<Vec<f32>> {
         begin += STEP;
     }
 
-    subtract(&y, &echo, count).map(|mut out| spectra.synthesise(&mut out, len))
+    subtract(&y, &echo, count).map(|mut out| (spectra.synthesise(&mut out, len), usual as f32 / RATE as f32))
 }
 
 /// Subtracts the echo and turns down what the subtraction leaves of it.
@@ -382,11 +384,15 @@ pub mod tests {
     fn finds_the_delay() {
         let mut far = hiss(6.0, 0.2);
         far.iter_mut().enumerate().for_each(|(i, v)| *v *= (i as f32 / 3000.0).sin().abs());
-        for delay_secs in [0.02, 0.35] {
+        for delay_secs in [0.02, 0.35, 0.85] {
             let mic = mix(&[&room(&far, 0.4, delay_secs), &hiss(6.0, 0.001)]);
             let found = delay(&mic, &far).unwrap();
             assert!((found - samples(delay_secs) as isize).abs() < 20, "{found}");
         }
+        // The computer's track began half a second too late.
+        let mic = mix(&[&room(&far, 0.4, 0.05), &hiss(6.0, 0.001)]);
+        let late = [silence(0.6), far[..samples(5.4)].to_vec()].concat();
+        assert!((delay(&mic, &late).unwrap() + samples(0.55) as isize).abs() < 20);
         assert_eq!(delay(&voice(6.0, 0.2, 130.0), &hiss(6.0, 0.2)), None);
     }
 
@@ -398,8 +404,8 @@ pub mod tests {
         let user = [silence(5.0), voice(7.0, 0.2, 110.0)].concat();
         let echo = room(&far, 0.5, 0.06);
         let mic = mix(&[&user, &echo, &hiss(12.0, 0.0008)]);
-        let clean = cancel(&mic, &far).unwrap();
-        assert_eq!(clean.len(), mic.len());
+        let (clean, delay) = cancel(&mic, &far).unwrap();
+        assert!(clean.len() == mic.len() && (delay - 0.06).abs() < 0.005, "{delay}");
         let part = |a: &[f32], from: f32, to: f32| power(&a[samples(from)..samples(to)]);
         let removed = db(part(&mic, 1.0, 4.5), part(&clean, 1.0, 4.5));
         assert!(removed > 22.0, "echo only: {removed} dB");
@@ -416,7 +422,7 @@ pub mod tests {
         // The user speaks once in between, and says a word while the others speak.
         let user = [silence(7.0), voice(2.0, 0.2, 110.0), silence(4.0), voice(0.8, 0.2, 110.0), silence(2.2)].concat();
         let mic = mix(&[&user, &room(&far, 0.6, 0.06), &hiss(16.0, 0.0008)]);
-        let clean = cancel(&mic, &far).unwrap();
+        let (clean, _) = cancel(&mic, &far).unwrap();
         let found: Vec<(f32, f32)> = speech::find_in_rest(&clean, &mic).iter().map(|r| (speech::secs(r.start), speech::secs(r.end))).collect();
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found[0].0 > 6.5 && found[0].1 < 9.7, "{found:?}");

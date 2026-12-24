@@ -60,7 +60,7 @@
       }
     },
     "macOS": {
-      "minimumSystemVersion": "11.0",
+      "minimumSystemVersion": "12.3",
       "signingIdentity": "-",
       "entitlements": "./Entitlements.plist"
     }

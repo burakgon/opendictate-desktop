@@ -3,7 +3,7 @@
 use std::{
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU64, Ordering},
         Arc,
     },
     time::Duration,
@@ -29,7 +29,8 @@ pub struct AppState {
     pub hotkeys: HotkeyManager,
     pub hotkey_tx: EventTx,
     pub mic_test: Arc<Recorder>,
-    pub mic_test_on: Arc<AtomicBool>,
+    /// Changes whenever a test begins or ends, so that the one before knows it is over.
+    pub mic_test_turn: Arc<AtomicU64>,
     pub mic_test_lock: tokio::sync::Mutex<()>,
 }
 
@@ -251,16 +252,16 @@ pub fn play_sound(engine: State<'_, Arc<Engine>>, name: String) {
     audio::play(s, vol);
 }
 
-/// Starts/stops a microphone level test (emits `od://mic-level`). Async, and serialised, so that
-/// opening a slow device (or one waiting for a permission prompt) never freezes the window and a
-/// stop can't overtake the start before it.
+/// Starts/stops a microphone level test (emits `od://mic-level`, and `od://mic-test-over` when it
+/// ends by itself). Async, and serialised, so that opening a slow device (or one waiting for a
+/// permission prompt) never freezes the window and a stop can't overtake the start before it.
 #[tauri::command]
 pub async fn mic_test(app: AppHandle, engine: State<'_, Arc<Engine>>, state: State<'_, AppState>, start: bool, device: Option<String>) -> R<()> {
-    let _turn = state.mic_test_lock.lock().await;
+    let _one = state.mic_test_lock.lock().await;
     let rec = state.mic_test.clone();
-    let on = state.mic_test_on.clone();
+    let turns = state.mic_test_turn.clone();
+    let turn = turns.fetch_add(1, Ordering::Relaxed) + 1;
     if !start {
-        on.store(false, Ordering::Relaxed);
         tauri::async_runtime::spawn_blocking(move || rec.cancel()).await.map_err(err)?;
         return Ok(());
     }
@@ -290,20 +291,41 @@ pub async fn mic_test(app: AppHandle, engine: State<'_, Arc<Engine>>, state: Sta
         .map_err(err)?
         .map_err(|e| format!("{e:#}"))?;
     }
-    on.store(true, Ordering::Relaxed);
     tauri::async_runtime::spawn(async move {
-        let mut ticks = 0;
-        while on.load(Ordering::Relaxed) && ticks < 30 * 60 {
+        for _ in 0..30 * 60 {
             tokio::time::sleep(Duration::from_millis(33)).await;
+            if turns.load(Ordering::Relaxed) != turn {
+                return;
+            }
             let _ = app.emit("od://mic-level", rec.current_level());
-            ticks += 1;
         }
-        if on.swap(false, Ordering::Relaxed) {
-            // Timed out (not stopped by the UI).
-            tauri::async_runtime::spawn_blocking(move || rec.cancel());
-        }
+        end_mic_test(&app, Some(turn)).await;
     });
     Ok(())
+}
+
+/// Ends the microphone test that is running, or only the one with this number.
+async fn end_mic_test(app: &AppHandle, only: Option<u64>) {
+    let state = app.state::<AppState>();
+    let _one = state.mic_test_lock.lock().await;
+    let rec = state.mic_test.clone();
+    if !rec.is_recording() || only.is_some_and(|turn| state.mic_test_turn.load(Ordering::Relaxed) != turn) {
+        return;
+    }
+    state.mic_test_turn.fetch_add(1, Ordering::Relaxed);
+    let _ = tauri::async_runtime::spawn_blocking(move || rec.cancel()).await;
+    let _ = app.emit("od://mic-test-over", ());
+}
+
+/// The window is closed: what was going on in it doesn't go on without it.
+pub fn window_closed(app: &AppHandle) {
+    let (Some(engine), Some(state)) = (app.try_state::<Arc<Engine>>(), app.try_state::<AppState>()) else { return };
+    if engine.paused.load(Ordering::Relaxed) {
+        // A shortcut was being recorded.
+        set_paused(app, &engine, &state, false);
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { end_mic_test(&app, None).await });
 }
 
 #[tauri::command]
@@ -400,15 +422,19 @@ pub fn chatgpt_welcomed(engine: State<'_, Arc<Engine>>) {
 
 #[tauri::command]
 pub fn pause_hotkeys(app: AppHandle, engine: State<'_, Arc<Engine>>, state: State<'_, AppState>, paused: bool) {
+    set_paused(&app, &engine, &state, paused);
+}
+
+fn set_paused(app: &AppHandle, engine: &Arc<Engine>, state: &AppState, paused: bool) {
     engine.paused.store(paused, Ordering::Relaxed);
     crate::hotkeys::PAUSED.store(paused, Ordering::Relaxed);
     // System hotkeys would swallow the very keys the user is about to record.
     #[cfg(not(target_os = "linux"))]
     {
         if paused {
-            crate::hotkeys::native_backend::unregister_all(&app);
+            crate::hotkeys::native_backend::unregister_all(app);
         } else {
-            apply_settings(&app, &engine, &state);
+            apply_settings(app, engine, state);
         }
     }
     #[cfg(target_os = "linux")]

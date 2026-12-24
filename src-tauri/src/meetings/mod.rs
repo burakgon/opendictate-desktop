@@ -44,14 +44,14 @@ use self::{
     export::Document,
     speech::{samples, secs},
     store::{Asked, Kind, Meeting, State, Store, Trouble},
-    summary::{Input, Step, Summary, Template, Writer, Written},
-    transcribe::{Line, Scribe, Speaker, Transcript, ME},
+    summary::{Input, Notebook, Step, Summary, Template, Writer, Written},
+    transcribe::{Line, Piece, Scribe, Speaker, Transcript, ME},
 };
 use crate::{
-    chatgpt,
+    chatgpt, files,
     history::now_ms,
     llm::Llm,
-    providers::{Endpoint, Refused, Unreachable},
+    providers::{offline, Endpoint, Refused},
     settings::Settings,
 };
 
@@ -169,6 +169,13 @@ struct Session {
     end: watch::Sender<Option<u64>>,
 }
 
+/// The record as it was before a new one is written, and the draft of that.
+#[derive(Default)]
+struct Earlier {
+    record: Summary,
+    draft: Option<Summary>,
+}
+
 struct Work {
     number: u64,
     task: tokio::task::AbortHandle,
@@ -185,6 +192,7 @@ pub struct Meetings {
     turn: tokio::sync::Mutex<()>,
     work: Mutex<HashMap<String, Work>>,
     next: AtomicU64,
+    notebook: Notebook,
 }
 
 /// Nobody meets for longer; somebody forgot about it.
@@ -203,6 +211,7 @@ impl Meetings {
             turn: tokio::sync::Mutex::default(),
             work: Mutex::default(),
             next: AtomicU64::new(1),
+            notebook: Notebook::default(),
         })
     }
 
@@ -338,6 +347,9 @@ impl Meetings {
             m.state = State::Transcribing;
         });
         let _ = end.send(Some(length));
+        if !self.work.lock().contains_key(&id) {
+            self.resume(&id, length);
+        }
         self.tell(News::Stopped(id.clone(), why));
         Some(id)
     }
@@ -402,7 +414,9 @@ impl Meetings {
         if let Err(e) = result {
             log::error!("meeting {id}: {e:#}");
             let _ = self.store.change(id, |m| (m.state, m.trouble) = (State::Failed, Some(trouble(&e))));
-            self.tell(News::Stuck(id.into()));
+            if self.store.get(id).is_ok() {
+                self.tell(News::Stuck(id.into()));
+            }
         }
     }
 
@@ -410,10 +424,11 @@ impl Meetings {
         let (settings, meeting) = (self.settings(), self.store.get(id)?);
         let m = &settings.meetings;
         let mut terms = settings.terms();
-        let names = self.store.transcript(id).speakers.iter().filter(|s| s.named).map(|s| s.name.clone()).collect::<Vec<_>>();
-        for name in std::iter::once(m.my_name.trim().to_string()).chain(names) {
-            if !name.is_empty() && !terms.contains(&name) {
-                terms.push(name);
+        let book = self.store.transcript(id);
+        let names = book.speakers.iter().filter(|s| s.named).map(|s| s.name.as_str());
+        for term in names.chain([m.my_name.trim()]).chain(book.corrected.iter().map(|(_, right)| right.as_str())) {
+            if !term.is_empty() && !terms.iter().any(|t| t == term) {
+                terms.push(term.into());
             }
         }
         Ok(Scribe {
@@ -430,23 +445,31 @@ impl Meetings {
 
     /// Follows the recording and writes down one piece after the other.
     async fn write_down(self: &Arc<Self>, id: &str, live: Option<Arc<Live>>, mut over: watch::Receiver<Option<u64>>) -> Result<()> {
-        let mut failures = 0u32;
+        // Rounds that led to nothing: all of them, and those that were the provider's fault.
+        let (mut rounds, mut failures) = (0u32, 0u32);
+        // What has been written down, and paid for, but could not be saved.
+        let mut unsaved: Option<Piece> = None;
         loop {
             let end = *over.borrow_and_update();
             let available = end.or_else(|| live.as_ref().map(|l| l.written.load(Ordering::Relaxed))).unwrap_or(0);
             let book = self.store.transcript(id);
             // Everything that can be changed in the settings may be the solution to a problem.
-            let step = match self.scribe(id) {
-                Ok(scribe) => scribe.step(&book, available, end.is_some()).await,
-                Err(e) => Err(e),
+            let step = match (unsaved.take(), self.scribe(id)) {
+                (Some(piece), _) => Ok(Some(piece)),
+                (None, Ok(scribe)) => scribe.step(&book, available, end.is_some()).await,
+                (None, Err(e)) => Err(e),
             };
+            let step = step.and_then(|piece| {
+                let Some(piece) = piece else { return Ok(None) };
+                let saved = self.store.rewrite(id, |t| {
+                    piece.clone().add_to(t);
+                    t.done
+                });
+                saved.map(Some).inspect_err(|_| unsaved = Some(piece))
+            });
             let pause = match step {
-                Ok(Some(piece)) => {
-                    failures = 0;
-                    let done = self.store.rewrite(id, |t| {
-                        piece.add_to(t);
-                        t.done
-                    })?;
+                Ok(Some(done)) => {
+                    (rounds, failures) = (0, 0);
                     self.progress(id, |p| {
                         p.hitch = None;
                         p.done = end.map(|e| done as f32 / e.max(1) as f32);
@@ -457,15 +480,21 @@ impl Meetings {
                 Ok(None) if end.is_some() => return Ok(()),
                 Ok(None) => Some(2.0),
                 Err(e) => {
-                    failures += 1;
-                    let offline = e.downcast_ref::<Unreachable>().is_some();
-                    let hopeless = e.downcast_ref::<Refused>().is_some_and(Refused::needs_settings) || failures >= 4;
-                    log::warn!("meeting {id}, attempt {failures}: {e:#}");
-                    if end.is_some() && hopeless && !offline {
-                        return Err(e);
+                    // Not if it was deleted.
+                    self.store.get(id)?;
+                    rounds += 1;
+                    log::warn!("meeting {id}, attempt {rounds}: {e:#}");
+                    // Without a connection, or with a full disk, it waits for as long as it takes.
+                    if !offline(&e) && unsaved.is_none() {
+                        failures += 1;
+                        let refused = e.downcast_ref::<Refused>();
+                        let patience = if refused.is_some_and(Refused::may_pass) { 12 } else { 4 };
+                        if end.is_some() && (refused.is_some_and(Refused::needs_settings) || failures >= patience) {
+                            return Err(e);
+                        }
                     }
                     self.progress(id, |p| p.hitch = Some(trouble(&e)));
-                    Some((4.0 * f64::from(failures)).min(45.0))
+                    Some((4.0 * f64::from(rounds)).min(45.0))
                 }
             };
             if end.is_none() {
@@ -499,9 +528,13 @@ impl Meetings {
     /// Everything is written down: what remains is to put it in order and sum it up.
     async fn finish(self: &Arc<Self>, id: &str) -> Result<()> {
         self.store.rewrite(id, Transcript::drop_strays)?;
+        let (meeting, book) = (self.store.get(id)?, self.store.transcript(id));
+        if book.lines.is_empty() && book.voices > 0.0 {
+            // The sound stays as it is, for another try.
+            return Err(Unheard.into());
+        }
         self.keep_sound(id).await;
-        let meeting = self.store.get(id)?;
-        if !self.store.transcript(id).lines.is_empty() {
+        if !book.lines.is_empty() {
             return self.sum_up(id).await;
         }
         if meeting.secs < MISTAKE && meeting.notes.is_empty() {
@@ -539,6 +572,30 @@ impl Meetings {
 
     /// Writes the record. Problems don't make the transcript worthless, so they are only noted.
     async fn sum_up(self: &Arc<Self>, id: &str) -> Result<()> {
+        let earlier = Mutex::new(Earlier::default());
+        let again = self.store.get(id)?.summary.is_some();
+        let mut tries = 0;
+        loop {
+            let Err(e) = self.compose(id, &earlier).await else {
+                self.tell(News::Written(id.into()));
+                return Ok(());
+            };
+            tries += 1;
+            // It waits for a connection, but not for long when there is a record already.
+            if offline(&e) && (tries < 4 || !again) {
+                self.progress(id, |p| p.hitch = Some(trouble(&e)));
+                tokio::time::sleep(Duration::from_secs((5 * tries).min(45))).await;
+                continue;
+            }
+            log::error!("meeting {id}: no record: {e:#}");
+            self.store.change(id, |m| (m.state, m.trouble) = (State::Ready, Some(trouble(&e))))?;
+            self.tell(News::Stuck(id.into()));
+            return Ok(());
+        }
+    }
+
+    /// One attempt at the record.
+    async fn compose(&self, id: &str, earlier: &Mutex<Earlier>) -> Result<()> {
         let (settings, transcript) = (self.settings(), self.store.transcript(id));
         let meeting = self.store.change(id, |m| {
             (m.state, m.trouble) = (State::Summarizing, None);
@@ -549,6 +606,7 @@ impl Meetings {
         let wanted = [&meeting.template, &m.template].into_iter().find_map(|id| templates.iter().find(|t| t.id == *id)).unwrap_or(&templates[0]);
         let wishes = [m.instructions.trim(), meeting.wishes.trim()].join("\n");
         let mut terms = settings.terms();
+        terms.extend(transcript.corrected.iter().map(|(_, right)| right.clone()));
         terms.extend(Some(m.my_name.trim().to_string()).filter(|n| !n.is_empty()));
         let input = Input {
             transcript: &transcript,
@@ -570,53 +628,54 @@ impl Meetings {
             self.progress(id, |p| *p = Progress { doing, done: None, hitch: None });
         };
         progress(Step::Writing);
-        let writer = Writer::new(&self.llm, &settings.providers, &m.llm, m.check);
-        let draft = |w| drop(self.accept(id, w, &transcript, true).inspect_err(|e| log::warn!("meeting {id}: {e:#}")));
-        match writer.write(&input, progress, draft).await {
-            Ok(written) => {
-                self.accept(id, written, &transcript, false)?;
-                self.tell(News::Written(id.into()));
-            }
-            Err(e) => {
-                log::error!("meeting {id}: no record: {e:#}");
-                self.store.change(id, |m| (m.state, m.trouble) = (State::Ready, Some(trouble(&e))))?;
-                self.tell(News::Stuck(id.into()));
-            }
-        }
-        Ok(())
+        let writer = Writer::new(&self.llm, &settings.providers, &m.llm, m.check, &self.notebook);
+        let draft = |w| drop(self.accept(id, w, &transcript, earlier, true).inspect_err(|e| log::warn!("meeting {id}: {e:#}")));
+        let written = writer.write(&input, progress, draft).await?;
+        self.accept(id, written, &transcript, earlier, false)
     }
 
-    /// Takes over what a model wrote about the transcript as it was in `basis`.
-    fn accept(&self, id: &str, mut written: Written, basis: &Transcript, draft: bool) -> Result<()> {
-        if !draft {
-            self.store.rewrite(id, |t| {
-                for (who, name) in &written.names {
-                    if let Some(s) = t.speakers.iter_mut().find(|s| s.id == *who && !s.named) {
-                        s.name.clone_from(name);
-                    }
+    /// Takes over what a model wrote about the transcript as it was in `basis`. Whatever the user
+    /// has changed since then counts.
+    fn accept(&self, id: &str, written: Written, basis: &Transcript, earlier: &Mutex<Earlier>, draft: bool) -> Result<()> {
+        let Written { mut title, mut summary, names } = written;
+        let mut earlier = earlier.lock();
+        self.store.revise(id, |t, m| {
+            let mut called: Vec<(String, String)> = Vec::new();
+            for (who, label) in basis.labels() {
+                let found = names.iter().find(|(w, _)| *w == who).map(|(_, name)| name);
+                let Some(person) = t.person(who).cloned() else { continue };
+                // Nobody gets a name that the user has given to somebody else.
+                let free = |name: &&String| !person.named && !t.people().iter().any(|p| p.id != person.id && p.name.to_lowercase() == name.to_lowercase());
+                let name = found.filter(free);
+                if let (Some(name), false) = (name, draft) {
+                    t.speakers.iter_mut().filter(|s| s.id == person.id).for_each(|s| s.name.clone_from(name));
                 }
-            })?;
-        }
-        // Someone may have been given a name in the meantime.
-        let now = self.store.transcript(id);
-        for (who, label) in basis.labels() {
-            let used = written.names.iter().find(|(w, _)| *w == who).map_or(&label, |(_, name)| name).clone();
-            let Some(person) = now.person(who).filter(|p| p.named) else { continue };
-            written.summary.rename(&used, &person.label());
-            written.title = summary::rename_in(&written.title, &used, &person.label());
-        }
-        self.store.change(id, |m| {
-            if let Some(old) = &m.summary {
-                written.summary.keep_done(old);
+                called.push((found.cloned().unwrap_or(label), name.cloned().unwrap_or_else(|| person.label())));
             }
-            if !m.titled && !written.title.is_empty() {
-                m.title = written.title;
+            summary.rename(&called);
+            title = summary::rename_in(&title, &called);
+            for words in t.corrected.iter().map(std::slice::from_ref) {
+                summary.rename(words);
+                title = summary::rename_in(&title, words);
             }
-            m.summary = Some(written.summary);
-            m.edited = false;
-            if !draft {
+
+            let now = m.summary.take().unwrap_or_default();
+            if let Some(shown) = &earlier.draft {
+                summary.keep_done(&earlier.record, |_| true);
+                // What was ticked off in the draft, or not any more.
+                summary.keep_done(&now, |i| shown.actions.get(i).is_some_and(|a| a.done != now.actions[i].done));
+            } else {
+                summary.keep_done(&now, |_| true);
+            }
+            if draft {
+                *earlier = Earlier { record: now, draft: Some(summary.clone()) };
+            } else {
                 m.state = State::Ready;
             }
+            if !m.titled && !title.is_empty() {
+                m.title = title;
+            }
+            (m.summary, m.edited) = (Some(summary), false);
         })?;
         if !draft {
             self.write_file(id, true);
@@ -662,6 +721,12 @@ impl Meetings {
 
     /// Writes down a recording that is over.
     fn resume(self: &Arc<Self>, id: &str, length: u64) {
+        // If nothing was made out the last time, another model may do better.
+        let _ = self.store.rewrite(id, |t| {
+            if t.lines.is_empty() {
+                (t.done, t.voices) = (0, 0.0);
+            }
+        });
         let _ = self.store.change(id, |m| {
             m.secs = secs(length as usize);
             (m.state, m.trouble) = (State::Transcribing, None);
@@ -676,7 +741,8 @@ impl Meetings {
         let Some(days) = self.settings.read().meetings.keep_audio_days else { return };
         let age = u64::from(days) * 24 * 3600 * 1000;
         for m in self.store.all() {
-            if m.state == State::Ready && m.started + (m.secs * 1000.0) as u64 + age < now {
+            let since = if m.added > 0 { m.added } else { m.started };
+            if m.state == State::Ready && since + (m.secs * 1000.0) as u64 + age < now {
                 if let Some(path) = self.store.sound(&m.id) {
                     log::info!("meeting {}: deleting the sound", m.id);
                     let _ = std::fs::remove_file(path);
@@ -785,24 +851,18 @@ impl Meetings {
 
     /// Changes who is who, and lets the record follow.
     fn identify(&self, id: &str, f: impl FnOnce(&mut Transcript)) -> Result<()> {
-        let before = self.store.transcript(id).labels();
-        self.store.rewrite(id, f)?;
-        let now = self.store.transcript(id);
-        let changed: Vec<(String, String)> = before
-            .into_iter()
-            .filter_map(|(who, old)| Some((old, now.person(who)?.label())))
-            .filter(|(old, new)| old != new)
-            .collect();
-        self.edit(id, |m| {
-            for (old, new) in &changed {
-                if let Some(s) = &mut m.summary {
-                    s.rename(old, new);
-                }
-                if !m.titled {
-                    m.title = summary::rename_in(&m.title, old, new);
-                }
+        self.store.revise(id, |t, m| {
+            let before = t.labels();
+            f(t);
+            let called: Vec<(String, String)> = before.into_iter().filter_map(|(who, old)| Some((old, t.person(who)?.label()))).collect();
+            if let Some(s) = &mut m.summary {
+                s.rename(&called);
             }
-        })
+            if !m.titled {
+                m.title = summary::rename_in(&m.title, &called);
+            }
+        })?;
+        self.edit(id, |_| ())
     }
 
     /// Gives a speaker a name. If it is somebody else's in this meeting, the two are one person.
@@ -825,12 +885,29 @@ impl Meetings {
 
     /// One of the voices is the user.
     pub fn this_is_me(&self, id: &str, speaker: u32) -> Result<()> {
-        let name = self.settings.read().meetings.my_name.trim().to_string();
+        let mut name = self.settings.read().meetings.my_name.trim().to_string();
+        let meeting = self.store.get(id)?;
         self.identify(id, |t| {
             let Some(who) = t.person(speaker).map(|p| p.id) else { return };
-            for s in &mut t.speakers {
-                s.me = s.id == who;
-                if s.me && !name.is_empty() {
+            if meeting.kind == Kind::Computer && !meeting.company {
+                // The microphone is the user as well.
+                return t.merge(who, ME);
+            }
+            // It was somebody else, then, who was taken for the user, and called like them.
+            for s in t.speakers.iter_mut().filter(|s| s.me && s.id != who) {
+                let old = std::mem::take(&mut s.name);
+                (s.me, s.named) = (false, false);
+                if name.is_empty() {
+                    name = old;
+                }
+            }
+            let same = t.people().into_iter().find(|p| p.id != who && !name.is_empty() && p.name.to_lowercase() == name.to_lowercase()).map(|p| p.id);
+            if let Some(same) = same {
+                t.merge(same, who);
+            }
+            for s in t.speakers.iter_mut().filter(|s| s.id == who) {
+                s.me = true;
+                if !name.is_empty() {
                     (s.name, s.named) = (name.clone(), true);
                 }
             }
@@ -853,27 +930,29 @@ impl Meetings {
         self.edit(id, |_| ())
     }
 
-    /// Corrects a word wherever it was misheard.
+    /// In how many places of the transcript and the record a word stands.
+    pub fn places(&self, id: &str, word: &str) -> Result<usize> {
+        let (mut m, t) = (self.store.get(id)?, self.store.transcript(id));
+        let count = |text: &str| summary::places(text, word.trim()).count();
+        Ok(t.lines.iter().map(|l| count(&l.text)).sum::<usize>() + count(&m.title) + m.summary.as_mut().map_or(0, |s| s.places(word.trim())))
+    }
+
+    /// Corrects a word wherever it was misheard, also in what is still to be written.
     pub fn replace(&self, id: &str, from: &str, to: &str) -> Result<usize> {
-        let (from, to) = (from.trim(), to.trim());
-        if from.is_empty() || to.is_empty() {
+        let words = [(from.trim().to_string(), to.trim().to_string())];
+        if words[0].0.is_empty() || words[0].1.is_empty() {
             bail!("Nothing to replace.");
         }
-        let mut count = 0;
-        let mut fix = |text: &mut String| {
-            let new = summary::rename_in(text, from, to);
-            if new != *text {
-                count += 1;
-                *text = new;
-            }
-        };
-        self.store.rewrite(id, |t| t.lines.iter_mut().for_each(|l| fix(&mut l.text)))?;
-        self.edit(id, |m| {
-            fix(&mut m.title);
+        let count = self.places(id, from)?;
+        self.store.revise(id, |t, m| {
+            t.lines.iter_mut().for_each(|l| l.text = summary::rename_in(&l.text, &words));
+            m.title = summary::rename_in(&m.title, &words);
             if let Some(s) = &mut m.summary {
-                s.rename(from, to);
+                s.rename(&words);
             }
+            t.corrected.extend(words);
         })?;
+        self.edit(id, |_| ())?;
         Ok(count)
     }
 
@@ -908,6 +987,14 @@ impl Meetings {
     /// Tries again after something went wrong.
     pub fn retry(self: &Arc<Self>, id: &str) -> Result<()> {
         let m = self.store.get(id)?;
+        if self.session.lock().as_ref().is_some_and(|s| s.id == id) {
+            bail!("The meeting is still being recorded.");
+        }
+        if m.trouble.is_some_and(|t| t.is_about(FOLDER)) {
+            self.write_file(id, true);
+            self.tell(News::Changed(id.into()));
+            return Ok(());
+        }
         let dir = self.store.dir(id);
         let length = m.kind.tracks().iter().map(|t| t.len(&dir)).min().unwrap_or(0);
         if matches!(m.state, State::Failed | State::Transcribing) && length > 0 {
@@ -943,7 +1030,7 @@ impl Meetings {
             terms: "",
         };
         let before: Vec<(String, String)> = meeting.asked.iter().rev().take(6).rev().map(|a| (a.question.clone(), a.answer.clone())).collect();
-        let writer = Writer::new(&self.llm, &settings.providers, &m.llm, false);
+        let writer = Writer::new(&self.llm, &settings.providers, &m.llm, false, &self.notebook);
         let answer = writer.answer(&input, &record, &before, question).await?;
         self.store.change(id, |m| m.asked.push(Asked { question: question.into(), answer: answer.clone() }))?;
         self.tell(News::Changed(id.into()));
@@ -965,7 +1052,7 @@ impl Meetings {
         let id = self.store.add(meeting)?.id;
         let mut length = 0;
         let copied = (|| {
-            let mut file = std::io::BufWriter::new(crate::files::private(&Track::Mic.path(&self.store.dir(&id)))?);
+            let mut file = std::io::BufWriter::new(files::private(&Track::Mic.path(&self.store.dir(&id)))?);
             source(&mut |pcm: &[f32]| {
                 length += pcm.len();
                 pcm.iter().try_for_each(|v| file.write_all(&((v.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes()))
@@ -1015,36 +1102,65 @@ impl Meetings {
         Ok(export::file_name(if m.title.is_empty() { "Meeting" } else { &m.title }, m.started) + ".md")
     }
 
-    /// Keeps the Markdown file up to date, if the user wants one. `new`: it may not exist yet.
+    /// Keeps the Markdown file up to date, if the user wants one. `new`: there is a new record,
+    /// and maybe no file yet.
     fn write_file(&self, id: &str, new: bool) {
         let folder = self.settings.read().meetings.folder.trim().to_string();
         let write = || -> Result<()> {
+            if folder.is_empty() {
+                return Ok(());
+            }
             let m = self.store.get(id)?;
-            let path = match &m.file {
-                Some(p) if p.is_file() => p.clone(),
-                _ if new && !folder.is_empty() => free_path(Path::new(&folder), &self.file_name(id)?),
-                _ => return Ok(()),
+            // Whoever has changed the file wants to keep it like that.
+            let ours = |p: &&PathBuf| std::fs::read(p).is_ok_and(|text| files::digest(&text) == m.file_digest);
+            let path = match m.file.as_ref().filter(ours) {
+                Some(p) => p.clone(),
+                None if new => free_path(Path::new(&folder), &self.file_name(id)?),
+                None => return Ok(()),
             };
             let (markdown, _) = self.documents(id, true)?;
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            std::fs::write(&path, markdown)?;
-            self.store.change(id, |m| m.file = Some(path))
+            files::write_shared(&path, markdown.as_bytes())?;
+            self.store.change(id, |m| (m.file, m.file_digest) = (Some(path), files::digest(markdown.as_bytes())))
         };
-        if let Err(e) = write() {
+        let trouble = write().err().map(|e| {
             log::error!("meeting {id}: the Markdown file could not be written: {e:#}");
-        }
+            Trouble { text: format!("The Markdown file could not be written: {e:#}"), fix: Some(FOLDER.into()) }
+        });
+        let _ = self.store.change(id, |m| {
+            // Whatever else is wrong matters more.
+            if m.trouble.as_ref().is_none_or(|t| t.is_about(FOLDER)) {
+                m.trouble = trouble;
+            }
+        });
     }
 }
 
+/// See [`Trouble::fix`].
+const FOLDER: &str = "folder";
+
+/// Somebody spoke, but the model returned no words.
+#[derive(Debug)]
+struct Unheard;
+
+impl std::fmt::Display for Unheard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("There is sound in this recording, but the model made out no words. Try again, or choose another model.")
+    }
+}
+
+impl std::error::Error for Unheard {}
+
 /// Whether a recording goes on without anybody being there, and where it should have ended.
 fn forgotten(book: &Transcript, available: u64, quiet_minutes: u32) -> Option<(Why, Option<u64>)> {
-    let heard = book.lines.last().map_or(0.0, |l| l.end);
+    let said = book.lines.last().map_or(0.0, |l| l.end);
+    let heard = said.max(book.voices);
     // What isn't written down yet may have words in it.
-    let quiet = secs(book.done as usize) - heard;
-    if quiet_minutes > 0 && quiet > quiet_minutes as f32 * 60.0 {
-        Some((Why::Quiet, Some(samples(heard + 5.0) as u64)))
+    let done = secs(book.done as usize);
+    let patience = quiet_minutes as f32 * 60.0;
+    // Voices without words may be music, or people the model doesn't understand.
+    let over = done - heard > patience || !book.lines.is_empty() && done - said > patience * 3.0;
+    if quiet_minutes > 0 && over {
+        Some((Why::Quiet, (heard > 0.0).then(|| samples(heard + 5.0) as u64)))
     } else {
         (secs(available as usize) > LONGEST).then_some((Why::TooLong, None))
     }
@@ -1071,7 +1187,7 @@ pub fn trouble(e: &anyhow::Error) -> Trouble {
             // Signing in again wouldn't change that.
             chatgpt::Problem::NotEligible => "models",
         })
-    } else if e.downcast_ref::<Refused>().is_some_and(Refused::needs_settings) {
+    } else if e.is::<Unheard>() || e.downcast_ref::<Refused>().is_some_and(Refused::needs_settings) {
         Some("models")
     } else {
         None

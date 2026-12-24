@@ -11,7 +11,8 @@ export type Route =
 
 interface Nav {
   route: Route;
-  go: (to: Route) => void;
+  /** `instead`: the page the user is on isn't there any more; Back doesn't lead to it. */
+  go: (to: Route, instead?: boolean) => void;
   /** To the page the user came from, or the one above this one. */
   back: () => void;
 }
@@ -50,8 +51,9 @@ export function NavProvider({ children }: { children: ReactNode }) {
   const current = useRef(route);
   current.current = route;
 
-  const go = useCallback((to: Route) => {
-    before.current = [...before.current.slice(-20), current.current];
+  const go = useCallback((to: Route, instead?: boolean) => {
+    const same = JSON.stringify(to) === JSON.stringify(current.current);
+    if (!instead && !same) before.current = [...before.current.slice(-20), current.current];
     setRoute(to);
   }, []);
   const back = useCallback(() => {

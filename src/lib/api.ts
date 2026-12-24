@@ -210,7 +210,7 @@ export type MeetingState = "recording" | "transcribing" | "summarizing" | "ready
 /** What went wrong, and where it can be put right. */
 export interface Trouble {
   text: string;
-  fix: "models" | "chatgpt" | "usage" | "microphone" | "system_audio" | null;
+  fix: "models" | "chatgpt" | "usage" | "microphone" | "system_audio" | "folder" | null;
 }
 
 export interface Brief {
@@ -435,6 +435,8 @@ export const meetings = {
   me: (id: string, speaker: number) => invoke<void>("meeting_me", { id, speaker }),
   /** Lines `from..to` were said by `speaker`, or (null) by someone new. */
   reassign: (id: string, from: number, to: number, speaker: number | null) => invoke<void>("meeting_reassign", { id, from, to, speaker }),
+  /** In how many places of the transcript and the summary a word stands. */
+  places: (id: string, word: string) => invoke<number>("meeting_places", { id, word }),
   replace: (id: string, from: string, to: string) => invoke<number>("meeting_replace", { id, from, to }),
   summarize: (id: string, template: string | null, wishes: string | null) => invoke<void>("meeting_summarize", { id, template, wishes }),
   retry: (id: string) => invoke<void>("meeting_retry", { id }),

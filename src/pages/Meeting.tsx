@@ -5,6 +5,7 @@ import { FIND, SearchField, Sheet } from "../components/Sheet";
 import { Area, Button, Dialog, Entry, IconButton, Link, MenuItem, MenuLine, Notice, Popover, Select, Text, cx, useSay } from "../components/ui";
 import { api, errorText, meetings, type Meeting, type Progress, type Template } from "../lib/api";
 import { clock, length, longDay, time } from "../lib/format";
+import { isEnter } from "../lib/keys";
 import { useMeeting, useNow } from "../lib/live";
 import { useNav } from "../lib/nav";
 import { useStore } from "../lib/store";
@@ -22,7 +23,7 @@ export function MeetingPage({ id, line }: { id: string; line?: number }) {
   const { go } = useNav();
   const gone = meeting === "gone";
   useEffect(() => {
-    if (gone) go({ page: "meetings" });
+    if (gone) go({ page: "meetings" }, true);
   }, [gone]);
   if (!meeting || gone) return <Sheet>{null}</Sheet>;
   return (
@@ -37,6 +38,17 @@ function fallback(m: Meeting): string {
 function Title({ meeting, change, live }: { meeting: Meeting; change: Change; live?: boolean }) {
   const say = useSay();
   const [draft, setDraft] = useState<string | null>(null);
+  const save = () => {
+    setDraft(null);
+    const title = draft?.trim();
+    if (title === undefined || title === meeting.title) return;
+    change((m) => ({ ...m, title }));
+    meetings.rename(meeting.id, title).catch((e) => say(errorText(e), true));
+  };
+  // The recording may end, or another page be opened, while the user is still typing.
+  const leave = useRef(save);
+  leave.current = save;
+  useEffect(() => () => leave.current(), []);
   return (
     <Area
       bare
@@ -47,7 +59,7 @@ function Title({ meeting, change, live }: { meeting: Meeting; change: Change; li
       value={draft ?? meeting.title}
       onChange={(e) => setDraft(e.target.value.replace(/\n/g, " "))}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+        if (isEnter(e)) {
           e.preventDefault();
           e.currentTarget.blur();
         } else if (e.key === "Escape") {
@@ -57,13 +69,7 @@ function Title({ meeting, change, live }: { meeting: Meeting; change: Change; li
           window.setTimeout(() => el.blur(), 0);
         }
       }}
-      onBlur={() => {
-        if (draft === null || draft.trim() === meeting.title) return setDraft(null);
-        const title = draft.trim();
-        change((m) => ({ ...m, title }));
-        setDraft(null);
-        meetings.rename(meeting.id, title).catch((e) => say(errorText(e), true));
-      }}
+      onBlur={save}
     />
   );
 }
@@ -142,7 +148,7 @@ function Live({ meeting, change }: { meeting: Meeting; change: Change }) {
               onClick={async () => {
                 if (await api.confirm("Discard this recording?", "It is stopped, and nothing of it is kept.", "Discard")) {
                   await meetings.discard();
-                  go({ page: "meetings" });
+                  go({ page: "meetings" }, true);
                 }
               }}
             >
@@ -211,6 +217,8 @@ function Finished({ meeting, change, line }: { meeting: Meeting; change: Change;
   const [tab, setTab] = useState<Tab>(line !== undefined ? "transcript" : "summary");
   const [show, setShow] = useState<number | undefined>(line);
   const [query, setQuery] = useState("");
+  // The search field appears because the user wants to type into it.
+  const [finding, setFinding] = useState(false);
   const [person, setPerson] = useState<number | null>(null);
   const [dialog, setDialog] = useState<"rewrite" | "correct" | null>(null);
   const [picked, setPicked] = useState("");
@@ -225,12 +233,16 @@ function Finished({ meeting, change, line }: { meeting: Meeting; change: Change;
   };
   const choose = (t: Tab) => {
     setTab(t);
+    setFinding(false);
     setShow(undefined);
     if (sheet.current) sheet.current.scrollTop = 0;
   };
 
   useEffect(() => {
-    const find = () => setTab("transcript");
+    const find = () => {
+      setFinding(true);
+      setTab("transcript");
+    };
     window.addEventListener(FIND, find, true);
     return () => window.removeEventListener(FIND, find, true);
   }, []);
@@ -288,7 +300,7 @@ function Finished({ meeting, change, line }: { meeting: Meeting; change: Change;
               ))}
             </div>
             <div className="flex-1" />
-            {tab === "transcript" && <SearchField className="w-44" value={query} placeholder="Find" onEnter={nextHit} onChange={(v) => ((hit.current = -1), setQuery(v))} />}
+            {tab === "transcript" && <SearchField autoFocus={finding} className="w-44" value={query} placeholder="Find" onEnter={nextHit} onChange={(v) => ((hit.current = -1), setQuery(v))} />}
             <Button className="ml-1" onClick={copy} disabled={tab === "summary" ? !m.summary : tab === "transcript" ? !m.lines.length : !m.notes}>
               Copy
             </Button>
@@ -322,9 +334,8 @@ function Finished({ meeting, change, line }: { meeting: Meeting; change: Change;
                     )}
                     <MenuItem
                       onClick={item(async () => {
-                        if (!(await api.confirm(`Delete “${m.title || fallback(m)}”?`, "Its summary, transcript, notes and sound are deleted for good.", "Delete"))) return;
-                        await meetings.delete(m.id).catch(failed);
-                        go({ page: "meetings" });
+                        if (!(await api.confirm(`Delete “${m.title || fallback(m)}”?`, `Its summary, transcript, notes and sound are deleted for good.${m.file ? " The Markdown file stays." : ""}`, "Delete"))) return;
+                        meetings.delete(m.id).then(() => go({ page: "meetings" }, true), failed);
                       })}
                     >
                       Delete the meeting…
@@ -433,14 +444,32 @@ function Correct({ meeting, picked, onClose }: { meeting: Meeting; picked: strin
   const [from, setFrom] = useState(picked.length <= 60 && !picked.includes("\n") ? picked : "");
   const [to, setTo] = useState("");
   const [learn, setLearn] = useState(true);
-  const places = from.trim() ? meeting.lines.filter((l) => l.text.includes(from.trim())).length : 0;
+  // Only where it stands as a word of its own. The backend knows best where that is.
+  const [places, setPlaces] = useState<number | null>(null);
+  const word = from.trim();
+  useEffect(() => {
+    let live = true;
+    setPlaces(null);
+    if (word) meetings.places(meeting.id, word).then((n) => live && setPlaces(n), console.error);
+    return () => {
+      live = false;
+    };
+  }, [word, meeting.id]);
+  const said = () => {
+    if (!word) return "Upper and lower case matter.";
+    if (places === null) return " ";
+    if (places) return `Found in ${places === 1 ? "one place" : `${places} places`}.`;
+    const inside = meeting.lines.some((l) => l.text.includes(word)) || JSON.stringify(meeting.summary ?? "").includes(word);
+    return inside ? "Only found inside longer words, which stay as they are." : "That isn’t in this meeting.";
+  };
+  const ready = !!places && !!to.trim();
   const correct = async () => {
     onClose();
     try {
-      await meetings.replace(meeting.id, from, to);
+      const count = await meetings.replace(meeting.id, from, to);
       const terms = settings.dictation.vocabulary;
       if (learn && !terms.toLowerCase().includes(to.trim().toLowerCase())) update((s) => void (s.dictation.vocabulary = [terms.trim().replace(/[,;]$/, ""), to.trim()].filter(Boolean).join(", ")));
-      say("Corrected");
+      say(count === 1 ? "Corrected in one place" : `Corrected in ${count} places`);
     } catch (e) {
       say(errorText(e), true);
     }
@@ -452,7 +481,7 @@ function Correct({ meeting, picked, onClose }: { meeting: Meeting; picked: strin
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button primary disabled={!from.trim() || !to.trim()} onClick={correct}>
+          <Button primary disabled={!ready} onClick={correct}>
             Correct
           </Button>
         </>
@@ -462,13 +491,13 @@ function Correct({ meeting, picked, onClose }: { meeting: Meeting; picked: strin
         <label htmlFor="heard" className="text-ink-2">
           It says
         </label>
-        <Text id="heard" autoFocus={!from} value={from} onChange={(e) => setFrom(e.target.value)} />
+        <Text id="heard" data-start={from ? undefined : true} value={from} onChange={(e) => setFrom(e.target.value)} />
         <label htmlFor="meant" className="text-ink-2">
           It should say
         </label>
-        <Text id="meant" autoFocus={!!from} value={to} onChange={(e) => setTo(e.target.value)} onKeyDown={(e) => e.key === "Enter" && from.trim() && to.trim() && correct()} />
+        <Text id="meant" data-start={from ? true : undefined} value={to} onChange={(e) => setTo(e.target.value)} onKeyDown={(e) => isEnter(e) && ready && correct()} />
       </div>
-      <p className="mt-2 text-small text-ink-2">{from.trim() ? (places ? `Said in ${places === 1 ? "one place" : `${places} places`}.` : "That isn’t in the transcript.") : "Upper and lower case matter."}</p>
+      <p className="mt-2 text-small text-ink-2">{said()}</p>
       <label className="mt-2 flex items-start gap-2">
         <input type="checkbox" className="mt-[2.5px]" checked={learn} onChange={(e) => setLearn(e.target.checked)} />
         <span>Listen for the right word from now on</span>
