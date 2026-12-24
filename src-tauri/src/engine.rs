@@ -22,7 +22,7 @@ use std::{
 use anyhow::{anyhow, Result};
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
 
 use crate::{
@@ -31,6 +31,7 @@ use crate::{
     history::{self, Entry, History},
     hotkeys::{HotkeyEvent, Slot},
     llm::Llm,
+    meetings::{self, Meetings},
     output::{InsertOutcome, Output},
     overlay,
     providers::{self, msg, ChatOptions, Endpoint, SttRequest},
@@ -156,7 +157,7 @@ impl Drop for Turn {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
-    /// idle | recording | processing | done | error | cancelled
+    /// idle | recording | processing | done | error | cancelled | notice
     pub phase: &'static str,
     pub mode: Mode,
     pub message: Option<String>,
@@ -168,6 +169,29 @@ pub struct Status {
     pub step: Option<&'static str>,
     /// The recording was kept and can be retried.
     pub retryable: bool,
+    /// A second line under the message, for `notice`.
+    pub detail: Option<String>,
+    /// What a `notice` is about: "recording", "error" or "done".
+    pub about: &'static str,
+    /// What clicking on it does.
+    pub act: Option<Act>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Act {
+    RecordCall,
+}
+
+/// Something to say that isn't about dictating.
+#[derive(Debug, Clone, Default)]
+pub struct Notice {
+    pub text: String,
+    pub detail: Option<String>,
+    /// A recording has begun.
+    pub recording: bool,
+    pub error: bool,
+    pub act: Option<Act>,
 }
 
 /// A recording after resampling and trimming.
@@ -334,7 +358,41 @@ impl Engine {
     }
 
     fn status(&self, phase: &'static str, mode: Mode, session: u64) -> Status {
-        Status { phase, mode, message: None, preview: None, session, selection_chars: None, step: None, retryable: false }
+        Status { phase, mode, message: None, preview: None, session, selection_chars: None, step: None, retryable: false, detail: None, about: "", act: None }
+    }
+
+    /// Shows a notice, once nothing else is going on.
+    pub fn notify(self: &Arc<Self>, notice: Notice) {
+        let engine = self.clone();
+        tauri::async_runtime::spawn(async move {
+            for _ in 0..200 {
+                if !engine.busy() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+            let g = engine.settings.read().general.clone();
+            if !g.show_overlay || !overlay::available() {
+                crate::notify::send(notice.text, notice.detail.unwrap_or_default());
+                return;
+            }
+            let id = engine.next_id.fetch_add(1, Ordering::Relaxed);
+            let mut st = engine.status("notice", Mode::Dictate, id);
+            st.about = if notice.error { "error" } else if notice.recording { "recording" } else { "done" };
+            st.message = Some(notice.text);
+            st.detail = notice.detail;
+            st.act = notice.act;
+            engine.emit_status(st);
+            overlay::show(&engine.app, g.overlay_position);
+            engine.hide_later(id, Duration::from_millis(if notice.act.is_some() { 12_000 } else if notice.error { 7000 } else { 3500 }));
+        });
+    }
+
+    /// While the user dictates into another app, a meeting that is being recorded doesn't listen.
+    fn leave_out_of_meeting(&self, dictating: bool) {
+        if let Some(m) = self.app.try_state::<Arc<Meetings>>() {
+            m.dictating(dictating);
+        }
     }
 
     fn schedule(&self, session: u64, kind: TimerKind, after: Duration) {
@@ -363,7 +421,20 @@ impl Engine {
             self.held.lock().clear();
             return;
         }
+        // A key like Right ⌥ alone only counts when it is let go without having been part of
+        // something else.
+        let alone = |slot| self.modifier_only.read().get(&slot).copied().unwrap_or(false);
         match ev {
+            HotkeyEvent::Pressed(Slot::Meeting) => {
+                if self.held.lock().insert(Slot::Meeting) && !alone(Slot::Meeting) {
+                    meetings::commands::toggle(&self.app, None);
+                }
+            }
+            HotkeyEvent::Released(Slot::Meeting) => {
+                if self.held.lock().remove(&Slot::Meeting) && alone(Slot::Meeting) {
+                    meetings::commands::toggle(&self.app, None);
+                }
+            }
             HotkeyEvent::Pressed(slot) => {
                 self.held.lock().insert(slot);
                 self.on_press(slot);
@@ -418,6 +489,7 @@ impl Engine {
                     Slot::Dictate => (Mode::Dictate, hk.dictate_mode),
                     Slot::Command => (Mode::Command, hk.command_mode),
                     Slot::Shared => (Mode::Pending, HotkeyMode::Hybrid),
+                    Slot::Meeting => return,
                 };
                 let delay = self.modifier_only.read().get(&slot).copied().unwrap_or(false);
                 self.start_recording(Some(slot), mode, key_mode, delay);
@@ -578,6 +650,7 @@ impl Engine {
             key_mode,
         };
         *self.phase.lock() = Phase::Recording(session);
+        self.leave_out_of_meeting(true);
         log::info!("recording started (session {id}, {mode:?})");
 
         if delay_feedback {
@@ -599,7 +672,11 @@ impl Engine {
         // Pre-open the TLS connection while the user speaks.
         if let Ok(ep) = Endpoint::resolve(&settings.providers, &settings.dictation.stt.provider) {
             let http = self.llm.http.clone();
-            tauri::async_runtime::spawn(async move { providers::warm_up(&http, &ep).await });
+            let model = settings.dictation.stt.model.clone();
+            tauri::async_runtime::spawn(async move {
+                providers::warm_up(&http, &ep).await;
+                meetings::stt::abilities(&http, &ep, &model).await;
+            });
         }
         self.spawn_level_meter(id);
     }
@@ -638,6 +715,7 @@ impl Engine {
         let (id, mode, had_feedback) = match previous {
             Phase::Recording(s) => {
                 self.recorder.cancel();
+                self.leave_out_of_meeting(false);
                 tauri::async_runtime::spawn(crate::media::resume_paused());
                 (s.id, s.mode, s.feedback)
             }
@@ -721,6 +799,7 @@ impl Engine {
                 Phase::Idle => return,
             }
         };
+        self.leave_out_of_meeting(false);
         tauri::async_runtime::spawn(crate::media::resume_paused());
         let captured = match self.recorder.stop() {
             Ok(c) => c,
@@ -843,7 +922,7 @@ impl Engine {
         let result = async {
             let ep = Endpoint::resolve(&settings.providers, &d.stt.provider)?;
             let language = if d.language.is_empty() || d.language == "auto" { None } else { Some(d.language.as_str()) };
-            let vocab = d.vocabulary.trim();
+            let terms = settings.terms();
             providers::transcribe(
                 &self.llm.http,
                 &ep,
@@ -851,7 +930,7 @@ impl Engine {
                     model: &d.stt.model,
                     wav: wav.as_ref().clone(),
                     language,
-                    prompt: if vocab.is_empty() { None } else { Some(vocab) },
+                    terms: &terms,
                 },
             )
             .await

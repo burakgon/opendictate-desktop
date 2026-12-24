@@ -150,8 +150,10 @@ pub fn supported() -> bool {
     tap_functions().is_some() && AnyClass::get(c"CATapDescription").is_some()
 }
 
+type Deliver = Box<dyn FnMut(&[f32]) + Send>;
+
 struct Receiver {
-    deliver: Box<dyn FnMut(&[f32]) + Send>,
+    deliver: Deliver,
     mono: Vec<f32>,
 }
 
@@ -334,8 +336,8 @@ pub fn request_permission(done: impl Fn(bool) + Send + 'static) {
 // Calls
 // ---------------------------------------------------------------------------------------------
 
-/// Bundle ids of the other apps that are using a microphone right now: most likely, a call.
-pub fn apps_using_microphone() -> Vec<String> {
+/// Bundle ids of the other apps that are listening to a microphone and playing something right now.
+pub fn apps_in_conversation() -> Vec<String> {
     let list = address(b"prs#");
     let mut size = 0u32;
     // SAFETY: asks for the size of the list, then for the list; Core Audio updates `size`.
@@ -352,7 +354,7 @@ pub fn apps_using_microphone() -> Vec<String> {
     };
     let ours = this_process();
     ids.into_iter()
-        .filter(|id| Some(*id) != ours && get::<u32>(*id, b"piri") == Some(1))
+        .filter(|id| Some(*id) != ours && get::<u32>(*id, b"piri") == Some(1) && get::<u32>(*id, b"piro") == Some(1))
         .filter_map(|id| get_string(id, b"pbid"))
         .collect()
 }

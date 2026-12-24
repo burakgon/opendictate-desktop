@@ -51,38 +51,10 @@ struct World {
 type Shared = Arc<Mutex<World>>;
 
 async fn serve() -> (String, Shared) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let world: Shared = Arc::new(Mutex::new(World { issuer: base.clone(), scope: SCOPES.into(), ..Default::default() }));
+    let world: Shared = Arc::new(Mutex::new(World { scope: SCOPES.into(), ..Default::default() }));
     let shared = world.clone();
-    tokio::spawn(async move {
-        while let Ok((mut stream, _)) = listener.accept().await {
-            let world = shared.clone();
-            tokio::spawn(async move {
-                let mut request = Vec::new();
-                let mut chunk = [0u8; 16 * 1024];
-                let (head, body) = loop {
-                    let n = stream.read(&mut chunk).await.unwrap_or(0);
-                    if n == 0 {
-                        return;
-                    }
-                    request.extend_from_slice(&chunk[..n]);
-                    let text = String::from_utf8_lossy(&request).into_owned();
-                    let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
-                    let wanted = head
-                        .lines()
-                        .find_map(|l| l.to_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok()))
-                        .unwrap_or(0);
-                    if body.len() >= wanted {
-                        break (head.to_string(), body.to_string());
-                    }
-                };
-                let (status, kind, answer) = route(&world, &head, &body);
-                let response = format!("HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
-                let _ = stream.write_all(response.as_bytes()).await;
-            });
-        }
-    });
+    let base = crate::testing::serve(move |head, body| route(&shared, head, &String::from_utf8_lossy(body))).await;
+    world.lock().issuer.clone_from(&base);
     (base, world)
 }
 

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
 
 const RELEASES_URL: &str = "https://github.com/burakgon/opendictate-desktop/releases";
@@ -116,6 +116,9 @@ async fn latest_release(http: &reqwest::Client) -> Result<Option<UpdateInfo>> {
 pub async fn install(app: AppHandle) -> Result<()> {
     if !self_updating() {
         return Err(anyhow!("This copy of OpenDictate can't update itself; download the new version from GitHub."));
+    }
+    if app.try_state::<std::sync::Arc<crate::meetings::Meetings>>().is_some_and(|m| m.recording()) {
+        return Err(anyhow!("A meeting is being recorded. Update when it is over: OpenDictate has to restart for it."));
     }
     let update = app.updater()?.check().await?.ok_or_else(|| anyhow!("OpenDictate is already up to date."))?;
     log::info!("downloading OpenDictate {}", update.version);

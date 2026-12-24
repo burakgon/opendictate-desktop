@@ -160,6 +160,21 @@ fn test_system_audio() -> Option<String> {
     std::env::var("OPENDICTATE_TEST_SYSTEM_AUDIO").ok().filter(|p| !p.is_empty())
 }
 
+/// A file is played instead of listening to a device.
+pub fn replaying(track: Track) -> bool {
+    match track {
+        Track::Mic => audio::test_audio(),
+        Track::System => test_system_audio(),
+    }
+    .is_some()
+}
+
+/// The program that records the computer's sound is installed.
+#[cfg(target_os = "linux")]
+pub fn can_monitor() -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|dir| dir.join("parec").is_file()))
+}
+
 fn open(track: Track, microphone: &str, inbox: &Arc<Inbox>, elapsed: f64) -> Result<Source> {
     match track {
         Track::Mic => {
@@ -198,8 +213,7 @@ fn open(track: Track, microphone: &str, inbox: &Arc<Inbox>, elapsed: f64) -> Res
 /// What the source of a track depends on; when it changes, the source is opened again.
 fn device_now(track: Track, microphone: &str) -> String {
     match track {
-        Track::Mic if audio::test_audio().is_some() => String::new(),
-        Track::System if test_system_audio().is_some() => String::new(),
+        _ if replaying(track) => String::new(),
         // PulseAudio and PipeWire move streams to a new default device themselves.
         #[cfg(target_os = "linux")]
         _ => {
@@ -256,6 +270,8 @@ const SETTLE: f32 = 0.7;
 const GAP: f32 = 0.6;
 /// Being ahead of the clock by this much means the sound card is fast.
 const AHEAD: f32 = 0.25;
+/// The recording never takes this long for one round, unless the computer was asleep.
+const ASLEEP: Duration = Duration::from_secs(20);
 
 impl Channel {
     fn new(track: Track, dir: &Path) -> Result<Self> {
@@ -393,13 +409,23 @@ impl Recording {
         let (dir, tracks, microphone, shared) = (dir.to_path_buf(), tracks.to_vec(), microphone.to_string(), live.clone());
         let thread = thread::Builder::new().name("od-meeting".into()).spawn(move || {
             let setup = || -> Result<Vec<Channel>> {
-                let mut channels = Vec::new();
+                let (mut channels, mut open, mut problem) = (Vec::new(), 0, None);
                 for track in tracks {
                     let mut channel = Channel::new(track, &dir)?;
-                    channel.open(&microphone, 0.0)?;
+                    match channel.open(&microphone, 0.0) {
+                        Ok(()) => open += 1,
+                        Err(e) => {
+                            log::warn!("{track:?}: {e:#}");
+                            problem = Some(e);
+                        }
+                    }
                     channels.push(channel);
                 }
-                Ok(channels)
+                // One side of a call is better than nothing: the other is tried again and again.
+                match problem {
+                    Some(e) if open == 0 => Err(e),
+                    _ => Ok(channels),
+                }
             };
             let channels = match setup() {
                 Ok(c) => c,
@@ -438,17 +464,20 @@ impl Recording {
 
 fn record(mut channels: Vec<Channel>, microphone: &str, live: &Live, orders: &mpsc::Receiver<Order>) -> Result<()> {
     let _awake = crate::platform::keep_awake("Recording a meeting");
-    // Recorded time before the last pause, and when the current stretch began.
-    let (mut before, mut since) = (Duration::ZERO, Some(Instant::now()));
+    let (mut running, mut elapsed, mut last) = (true, Duration::ZERO, Instant::now());
     let mut written = 0u64;
     let mut checked = Instant::now();
     loop {
         let order = orders.recv_timeout(Duration::from_millis(80));
-        let elapsed = before + since.map_or(Duration::ZERO, |s| s.elapsed());
+        let step = std::mem::replace(&mut last, Instant::now()).elapsed();
+        // When the computer was asleep, nothing was recorded and nothing is missing.
+        if running && step < ASLEEP {
+            elapsed += step;
+        }
         let now = (elapsed.as_secs_f64() * RATE as f64) as u64;
         let ending = !matches!(order, Err(mpsc::RecvTimeoutError::Timeout) | Ok(Order::Pause(false)));
 
-        if since.is_some() {
+        if running {
             for c in &mut channels {
                 let muted = c.track == Track::Mic && (live.muted.load(Ordering::Relaxed) || live.dictating.load(Ordering::Relaxed));
                 let level = c.collect(written, now, muted);
@@ -468,19 +497,18 @@ fn record(mut channels: Vec<Channel>, microphone: &str, live: &Live, orders: &mp
 
         match order {
             Ok(Order::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
-            Ok(Order::Pause(true)) if since.is_some() => {
-                before = elapsed;
-                since = None;
+            Ok(Order::Pause(true)) if running => {
+                running = false;
                 for c in &mut channels {
                     c.source = None;
                     c.queue.clear();
                 }
                 live.levels.iter().for_each(|l| l.store(0, Ordering::Relaxed));
             }
-            Ok(Order::Pause(false)) if since.is_none() => {
-                since = Some(Instant::now());
+            Ok(Order::Pause(false)) if !running => {
+                running = true;
                 for c in &mut channels {
-                    if let Err(e) = c.open(microphone, before.as_secs_f64()) {
+                    if let Err(e) = c.open(microphone, elapsed.as_secs_f64()) {
                         log::warn!("{:?}: {e:#}", c.track);
                     }
                 }
@@ -488,7 +516,7 @@ fn record(mut channels: Vec<Channel>, microphone: &str, live: &Live, orders: &mp
             _ => {}
         }
 
-        if since.is_some() && checked.elapsed() > Duration::from_secs(1) {
+        if running && checked.elapsed() > Duration::from_secs(1) {
             checked = Instant::now();
             let mut problem = None;
             for c in &mut channels {
@@ -513,7 +541,7 @@ fn supervise(c: &mut Channel, microphone: &str, elapsed: f64, problem: &mut Opti
     }
     let lost = c.source.is_none() || stalled;
     match c.track {
-        Track::Mic if lost => *problem = Some("The microphone is gone. Connect one to go on.".into()),
+        Track::Mic if lost => *problem = Some("There is no microphone. Connect one, and it will be recorded too.".into()),
         Track::Mic if c.zeros.is_some_and(|z| z.elapsed() > Duration::from_secs(8)) => {
             *problem = Some("No sound from the microphone. Is it muted?".into());
         }

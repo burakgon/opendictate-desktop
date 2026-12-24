@@ -19,6 +19,8 @@ mod overlay;
 mod platform;
 mod providers;
 mod settings;
+#[cfg(test)]
+mod testing;
 mod tray;
 mod updates;
 
@@ -35,10 +37,11 @@ use crate::{
     history::History,
     hotkeys::{manager::HotkeyManager, HotkeyEvent},
     llm::Llm,
+    meetings::Meetings,
     settings::Settings,
 };
 
-const USAGE: &str = "OpenDictate - voice dictation and voice commands for your desktop
+const USAGE: &str = "OpenDictate - dictation, voice commands and meeting notes for your desktop
 
 Usage: opendictate [COMMAND]
 
@@ -49,7 +52,9 @@ Commands (sent to the running instance; it is started if needed):
   cancel               Cancel recording / processing
   retry                Retry the last recording whose transcription failed
   action <id>          Apply a quick action to the selected text (e.g. `action fix`)
-  show [page]          Open the main window (home, dictation, commands, providers, history, settings)
+  meeting [what]       Record a meeting, or end it: call, room, stop, pause, resume, mute, unmute
+  show [page]          Open the main window (library, meetings, dictations, dictation, commands,
+                       meeting-settings, models, settings)
   update               Install the latest version (macOS, Windows, AppImage) and restart
   quit                 Quit OpenDictate
 
@@ -76,6 +81,7 @@ fn handle_args(app: &AppHandle, args: &[String]) -> bool {
             Some(id) => send(Trigger::QuickAction(id.clone())),
             None => return false,
         },
+        Some("meeting") => return meetings::commands::from_args(app, it.map(String::as_str)),
         Some("show") | Some("settings") => tray::show_main(app, it.next().map(|s| s.as_str())),
         Some("update") => {
             let app = app.clone();
@@ -86,7 +92,7 @@ fn handle_args(app: &AppHandle, args: &[String]) -> bool {
                 }
             });
         }
-        Some("quit") => app.exit(0),
+        Some("quit") => meetings::commands::quit(app),
         _ => return false,
     }
     true
@@ -126,6 +132,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build());
 
     #[cfg(not(target_os = "linux"))]
@@ -162,8 +169,11 @@ pub fn run() {
         let http = providers::client();
         let chatgpt = Arc::new(ChatGpt::load(config_dir.join("chatgpt.json"), http.clone()));
         let llm = Llm { http, chatgpt };
-        let (engine, rx) = Engine::new(handle.clone(), settings.clone(), history, llm);
+        let (engine, rx) = Engine::new(handle.clone(), settings.clone(), history, llm.clone());
         app.manage(engine.clone());
+        let news = handle.clone();
+        let meetings = Meetings::new(data_dir.join("meetings"), settings.clone(), llm, move |n| meetings::commands::on_news(&news, &n));
+        app.manage(meetings.clone());
         tauri::async_runtime::spawn(engine.clone().run(rx));
 
         // Hotkey backends talk to the engine through this channel.
@@ -210,6 +220,10 @@ pub fn run() {
                 }
             });
         }
+
+        meetings.recover();
+        #[cfg(target_os = "macos")]
+        meetings::calls::watch(&handle);
 
         let hidden = current.onboarded && (args.iter().any(|a| a == "--hidden") || current.general.start_hidden);
         let acted = handle_args(&handle, &args);
@@ -266,6 +280,43 @@ pub fn run() {
             commands::open_privacy_settings,
             commands::check_for_updates,
             commands::install_update,
+            commands::chatgpt_status,
+            commands::chatgpt_sign_in,
+            commands::chatgpt_cancel,
+            commands::chatgpt_sign_out,
+            commands::chatgpt_welcomed,
+            meetings::commands::meetings_list,
+            meetings::commands::meetings_search,
+            meetings::commands::meeting_names,
+            meetings::commands::meeting_templates,
+            meetings::commands::meeting_now,
+            meetings::commands::meeting_start,
+            meetings::commands::meeting_stop,
+            meetings::commands::meeting_pause,
+            meetings::commands::meeting_mute,
+            meetings::commands::meeting_discard,
+            meetings::commands::meeting_get,
+            meetings::commands::meeting_delete,
+            meetings::commands::meeting_rename,
+            meetings::commands::meeting_notes,
+            meetings::commands::meeting_action,
+            meetings::commands::meeting_record,
+            meetings::commands::meeting_name_speaker,
+            meetings::commands::meeting_me,
+            meetings::commands::meeting_reassign,
+            meetings::commands::meeting_replace,
+            meetings::commands::meeting_summarize,
+            meetings::commands::meeting_retry,
+            meetings::commands::meeting_ask,
+            meetings::commands::meeting_forget_answer,
+            meetings::commands::meeting_copy,
+            meetings::commands::meeting_save,
+            meetings::commands::meeting_delete_sound,
+            meetings::commands::meeting_sound_path,
+            meetings::commands::meeting_sound,
+            meetings::commands::meeting_import,
+            meetings::commands::meeting_hearing,
+            meetings::commands::pick_folder,
         ])
         .build(tauri::generate_context!())
         .expect("error while building OpenDictate");
@@ -274,6 +325,11 @@ pub fn run() {
         RunEvent::ExitRequested { api, code, .. } => {
             if code.is_none() {
                 api.prevent_exit();
+            }
+        }
+        RunEvent::Exit => {
+            if let Some(m) = app.try_state::<Arc<Meetings>>() {
+                m.close();
             }
         }
         // Clicking the Dock icon or opening the app again from Finder / Spotlight.

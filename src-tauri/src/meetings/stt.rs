@@ -61,12 +61,17 @@ fn remember(key: &str, abilities: Abilities) {
     KNOWN.lock().get_or_insert_with(HashMap::new).insert(key.to_string(), abilities);
 }
 
+/// What has been found out about a model so far.
+pub fn known(ep: &Endpoint, model: &str) -> Option<Abilities> {
+    KNOWN.lock().as_ref()?.get(&format!("{}:{model}", ep.info.id)).copied()
+}
+
 /// What a model can do. OpenRouter publishes it; for the rest it follows from the model's name.
 pub async fn abilities(http: &reqwest::Client, ep: &Endpoint, model: &str) -> Abilities {
-    let key = format!("{}:{model}", ep.info.id);
-    if let Some(a) = KNOWN.lock().as_ref().and_then(|k| k.get(&key).copied()) {
+    if let Some(a) = known(ep, model) {
         return a;
     }
+    let key = format!("{}:{model}", ep.info.id);
     let name = model.to_lowercase();
     let guess = match ep.info.id {
         "openai" if name.contains("diarize") => Abilities { detail: Detail::Speakers, terms: false },
@@ -117,7 +122,7 @@ pub async fn transcribe(http: &reqwest::Client, ep: &Endpoint, req: &Request<'_>
                 attempt += 1;
                 continue;
             }
-            Err(e) => return Err(anyhow!("Couldn't reach {}: {e}", ep.info.name)),
+            Err(e) => return Err(ep.unreachable(&e)),
         };
         let status = resp.status();
         if (retryable(status) || status.as_u16() == 524) && attempt < ATTEMPTS {

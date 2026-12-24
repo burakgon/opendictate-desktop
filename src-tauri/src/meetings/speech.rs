@@ -83,7 +83,7 @@ pub fn cut(tracks: &[&[f32]]) -> usize {
     let quiet = (percentile(loud.iter().copied(), 0.15) * 1.8).max(0.0012);
     let (mut best, mut start) = (0..0, None);
     for i in 0..=frames {
-        if i < frames && loud[i] <= quiet {
+        if loud.get(i).is_some_and(|l| *l <= quiet) {
             start.get_or_insert(i);
         } else if let Some(s) = start.take() {
             if i - s > best.len() {
