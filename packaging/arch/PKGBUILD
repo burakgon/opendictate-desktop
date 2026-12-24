@@ -1,7 +1,7 @@
 # Maintainer: Burak Gon <burakgon12@gmail.com>
 pkgname=opendictate-desktop-bin
 _pkgname=opendictate
-pkgver=0.3.0
+pkgver=0.3.1
 pkgrel=1
 pkgdesc="Dictate into any app, and get the record of your meetings. Uses your ChatGPT plan or your own models."
 arch=('x86_64')
