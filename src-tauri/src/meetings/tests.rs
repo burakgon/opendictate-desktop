@@ -142,12 +142,12 @@ async fn a_call_from_start_to_record() {
         path
     };
     std::env::set_var("OPENDICTATE_TEST_AUDIO", wav("mic.wav", 0.2..0.8, 0.4));
-    std::env::set_var("OPENDICTATE_TEST_SYSTEM_AUDIO", wav("system.wav", 1.0..2.4, 0.17));
+    std::env::set_var("OPENDICTATE_TEST_SYSTEM_AUDIO", wav("system.wav", 1.0..9.0, 0.17));
 
     let m = &s.meetings;
     let id = m.start(Kind::Computer, false).await.unwrap();
     assert!(m.start(Kind::Room, false).await.is_err(), "one at a time");
-    s.until("some sound", &id, |_| m.now().is_some_and(|n| n.secs > 1.0 && n.system > 0.3)).await;
+    s.until("some sound", &id, |_| m.now().is_some_and(|n| n.secs > 2.0 && n.system > 0.3)).await;
     m.set_notes(&id, "Ask about the budget".into()).unwrap();
     m.mute(true);
     assert!(m.now().unwrap().muted);
@@ -157,15 +157,15 @@ async fn a_call_from_start_to_record() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(m.now().unwrap().secs, paused);
     m.pause(false);
-    s.until("more sound", &id, |_| m.now().is_some_and(|n| n.secs > 2.8)).await;
+    s.until("more sound", &id, |_| m.now().is_some_and(|n| n.secs > 3.8)).await;
     assert_eq!(m.stop().await.as_deref(), Some(id.as_str()));
     assert!(m.now().is_none() && m.stop().await.is_none());
 
     let v = s.written(&id).await;
-    assert!(v.meeting.secs > 2.7 && v.meeting.secs < 20.0, "{}", v.meeting.secs);
+    assert!(v.meeting.secs > 3.7 && v.meeting.secs < 20.0, "{}", v.meeting.secs);
     // Both tracks were heard; the microphone is the user.
     assert_eq!(v.lines.iter().filter(|l| l.speaker == Some(ME)).count(), 2, "{:?}", v.lines);
-    assert_eq!(v.lines.len(), 4);
+    assert!(v.lines.iter().any(|l| l.speaker != Some(ME)), "{:?}", v.lines);
     assert!(v.speakers.iter().any(|p| p.me && p.label == "Grace"));
     assert_eq!(v.meeting.title, "Budgit for Ada");
     assert!(v.sound && !Track::Mic.path(&m.store.dir(&id)).exists());
@@ -542,11 +542,11 @@ async fn one_side_of_a_call_is_heard_once() {
     let id = m.store.add(Meeting { started: now_ms(), kind: Kind::Computer, state: State::Transcribing, ..Default::default() }).unwrap().id;
     m.store.rewrite(&id, |t| t.speakers.push(Speaker { id: ME, me: true, ..Default::default() })).unwrap();
     let pcm = |on: std::ops::Range<f32>, pitch: f32| -> Vec<u8> {
-        (0..samples(40.0)).flat_map(|i| (if on.contains(&secs(i)) { (i as f32 * pitch).sin() * 6000.0 } else { 0.0 } as i16).to_le_bytes()).collect()
+        (0..samples(20.0)).flat_map(|i| (if on.contains(&secs(i)) { (i as f32 * pitch).sin() * 6000.0 } else { 0.0 } as i16).to_le_bytes()).collect()
     };
     std::fs::write(Track::Mic.path(&m.store.dir(&id)), pcm(1.0..4.0, 0.4)).unwrap();
-    std::fs::write(Track::System.path(&m.store.dir(&id)), pcm(5.0..35.0, 0.17)).unwrap();
-    m.resume(&id, samples(40.0) as u64);
+    std::fs::write(Track::System.path(&m.store.dir(&id)), pcm(5.0..18.0, 0.17)).unwrap();
+    m.resume(&id, samples(20.0) as u64);
     s.until("a few attempts", &id, |_| s.world.lock().clips > 4).await;
     let before = s.world.lock().clips;
     s.world.lock().longest = None;

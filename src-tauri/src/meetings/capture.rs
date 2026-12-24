@@ -445,6 +445,7 @@ impl Recording {
         let (ready, started) = mpsc::channel();
         let (dir, tracks, microphone, shared) = (dir.to_path_buf(), tracks.to_vec(), microphone.to_string(), live.clone());
         let thread = thread::Builder::new().name("od-meeting".into()).spawn(move || {
+            let begun = Instant::now();
             let setup = || -> Result<Vec<Channel>> {
                 let (mut channels, mut open, mut problem) = (Vec::new(), 0, None);
                 for track in tracks {
@@ -472,7 +473,7 @@ impl Recording {
                 }
             };
             let _ = ready.send(Ok(()));
-            let result = record(channels, &microphone, &shared, &inbox);
+            let result = record(channels, &microphone, &shared, &inbox, begun);
             if let Err(e) = result {
                 log::error!("the recording ended: {e:#}");
                 ended(e);
@@ -499,9 +500,11 @@ impl Recording {
     }
 }
 
-fn record(mut channels: Vec<Channel>, microphone: &str, live: &Live, orders: &mpsc::Receiver<Order>) -> Result<()> {
+/// `begun`: when the first device was about to be opened. That may take a moment, in which the
+/// others are listening already.
+fn record(mut channels: Vec<Channel>, microphone: &str, live: &Live, orders: &mpsc::Receiver<Order>, begun: Instant) -> Result<()> {
     let _awake = crate::platform::keep_awake("Recording a meeting");
-    let (mut running, mut elapsed, mut last) = (true, Duration::ZERO, Instant::now());
+    let (mut running, mut elapsed, mut last) = (true, Duration::ZERO, begun);
     let mut written = 0u64;
     let mut checked = Instant::now();
     loop {
@@ -638,6 +641,25 @@ mod tests {
         let back = Track::Mic.read(&dir, at(2.85)..at(2.95)).unwrap();
         assert!(back.len() == samples(0.1) && back.iter().all(|v| (v - 0.7).abs() < 0.001));
         assert!(Track::System.read(&dir, 0..1).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn keeps_what_is_said_while_the_devices_open() {
+        let dir = folder("opening");
+        let mic = channel(&dir);
+        // The microphone was there after a moment, the computer's sound a second later.
+        arrive(&mic, 1.0, 0.5);
+        let begun = Instant::now().checked_sub(Duration::from_millis(1200)).unwrap();
+        let (orders, inbox) = mpsc::channel();
+        orders.send(Order::Stop).unwrap();
+        let live = Live::default();
+        record(vec![mic, Channel::new(Track::System, &dir).unwrap()], "", &live, &inbox, begun).unwrap();
+        let end = live.written.load(Ordering::Relaxed);
+        assert!(end >= samples(1.2) as u64 && Track::System.len(&dir) == end);
+        let back = Track::Mic.read(&dir, 0..end).unwrap();
+        let (silence, said) = back.split_at(back.len() - samples(1.0));
+        assert!(silence.iter().all(|v| *v == 0.0) && said.iter().all(|v| (v - 0.5).abs() < 0.001));
         let _ = std::fs::remove_dir_all(dir);
     }
 
