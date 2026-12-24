@@ -142,7 +142,7 @@ pub async fn transcribe(http: &reqwest::Client, ep: &Endpoint, req: &Request<'_>
             continue;
         }
         if !status.is_success() {
-            return Err(error_from(resp, "Transcription").await);
+            return Err(error_from(resp, ep).await);
         }
         let v: Value = resp.json().await.map_err(|_| anyhow!("The transcription could not be read."))?;
         return Ok(parse(&v));
