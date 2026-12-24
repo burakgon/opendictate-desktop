@@ -29,9 +29,9 @@ const STATES: Status[] = [
   status({ phase: "done", preview: "Hi Ines, thanks for coming by on Friday. The format for the import is attached; a file from the old system would do.", message: "Inserted" }),
   status({ phase: "done", preview: "Running ten minutes late, please start without me.", message: "Copied to clipboard" }),
   status({ phase: "cancelled", message: "Cancelled" }),
-  status({ phase: "error", message: "OpenRouter didn’t answer in time.", retryable: true }),
-  status({ phase: "notice", message: "Recording the call", detail: "Tell the others that you are recording.", about: "recording" }),
-  status({ phase: "notice", message: "The meeting is summed up", detail: "Outage, Pro price, support hire, Lisbon", about: "done" }),
+  status({ phase: "error", message: "OpenRouter took too long to answer.", retryable: true }),
+  status({ phase: "notice", message: "Recording the meeting", about: "recording" }),
+  status({ phase: "notice", message: "The summary is ready", detail: "Outage, Pro price, support hire, Lisbon", about: "done" }),
 ];
 
 export function show(root: Root) {
