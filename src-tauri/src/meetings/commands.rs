@@ -298,6 +298,11 @@ pub fn meeting_reassign(meetings: Shared, id: String, from: usize, to: usize, sp
 }
 
 #[tauri::command]
+pub fn meeting_places(meetings: Shared, id: String, word: String) -> R<usize> {
+    meetings.places(&id, &word).map_err(say)
+}
+
+#[tauri::command]
 pub fn meeting_replace(meetings: Shared, id: String, from: String, to: String) -> R<usize> {
     meetings.replace(&id, &from, &to).map_err(say)
 }

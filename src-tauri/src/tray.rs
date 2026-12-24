@@ -324,6 +324,7 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
 
 /// Called when the main window is closed (it is hidden, not destroyed, right away).
 pub fn main_window_closed(app: &AppHandle) {
+    crate::commands::window_closed(app);
     #[cfg(target_os = "macos")]
     {
         // Back to a menu bar app: no Dock icon, and hand the focus to the app the user was in.
@@ -341,8 +342,6 @@ pub fn main_window_closed(app: &AppHandle) {
             }
         });
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
 }
 
 /// Shows or hides the tray icon as `general.show_tray_icon` asks. While a meeting is being

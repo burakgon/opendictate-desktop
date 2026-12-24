@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { buildAccelerator, codeToToken, isModifier } from "../lib/keys";
+import { buildAccelerator, codeToToken, isModifier, neededForWriting, prettyToken } from "../lib/keys";
 import { Button, Keys, Link } from "./ui";
 
 const MOUSE: Record<number, string> = { 1: "MouseMiddle", 3: "Mouse4", 4: "Mouse5" };
@@ -19,21 +19,34 @@ export function HotkeyRecorder({
 }) {
   const [recording, setRecording] = useState(false);
   const [live, setLive] = useState<string[]>([]);
+  const [refused, setRefused] = useState<string | null>(null);
   const down = useRef(new Set<string>());
   const all = useRef<string[]>([]);
   const allowMouse = os === "linux" || os === "macos";
+  // The page is drawn again every few seconds: that is no reason to forget which keys are down.
+  const done = useRef(onChange);
+  done.current = onChange;
 
   useEffect(() => {
     if (!recording) return;
     api.pauseHotkeys(true).catch(() => {});
-    down.current = new Set();
-    all.current = [];
-    setLive([]);
+    const begin = () => {
+      down.current = new Set();
+      all.current = [];
+      setLive([]);
+    };
+    begin();
+    setRefused(null);
 
     const finish = (accel: string | null) => {
+      if (accel && neededForWriting(accel)) {
+        begin();
+        return setRefused(accel);
+      }
       setRecording(false);
-      if (accel) onChange(accel);
+      if (accel) done.current(accel);
     };
+    const stop = () => setRecording(false);
     const onDown = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
@@ -68,13 +81,16 @@ export function HotkeyRecorder({
     window.addEventListener("keydown", onDown, true);
     window.addEventListener("keyup", onUp, true);
     window.addEventListener("mousedown", onMouse, true);
+    // Whatever is pressed in another window isn't meant for this one, and doesn't get here either.
+    window.addEventListener("blur", stop);
     return () => {
       window.removeEventListener("keydown", onDown, true);
       window.removeEventListener("keyup", onUp, true);
       window.removeEventListener("mousedown", onMouse, true);
+      window.removeEventListener("blur", stop);
       api.pauseHotkeys(false).catch(() => {});
     };
-  }, [recording, onChange, allowMouse]);
+  }, [recording, allowMouse]);
 
   if (!recording) {
     return (
@@ -87,7 +103,13 @@ export function HotkeyRecorder({
   }
   return (
     <span className="inline-flex items-center gap-3">
-      {live.length ? <Keys accel={live.join("+")} os={os} /> : <span className="text-ink-2">Press the keys…</span>}
+      {live.length ? (
+        <Keys accel={live.join("+")} os={os} />
+      ) : (
+        <span className="text-ink-2">
+          {refused ? `${refused.split("+").map((k) => prettyToken(k, os)).join(" ")} is needed for writing. Add ${os === "macos" ? "⌘, ⌥ or ⌃" : "Ctrl or Alt"}.` : "Press the keys…"}
+        </span>
+      )}
       {/* macOS doesn't pass the fn (🌐) key to web content, so it can't be recorded by pressing it. */}
       {os === "macos" && (
         <Button

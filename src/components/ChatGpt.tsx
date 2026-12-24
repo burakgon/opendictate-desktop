@@ -128,7 +128,7 @@ export function Welcome() {
       title="You’re using your ChatGPT plan"
       onClose={done}
       actions={
-        <Button primary onClick={done}>
+        <Button primary data-start onClick={done}>
           Got it
         </Button>
       }

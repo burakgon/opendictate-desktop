@@ -13,7 +13,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use super::{capture::Track, summary::Summary, transcribe::Transcript};
-use crate::files;
+use crate::{files, history::now_ms};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -51,8 +51,15 @@ pub enum State {
 #[serde(default)]
 pub struct Trouble {
     pub text: String,
-    /// `models` (a key, a model), `chatgpt` (sign in) or `usage` (the plan's limit).
+    /// `models` (a key, a model), `chatgpt` (sign in), `usage` (the plan's limit), `folder`
+    /// (for the Markdown files), `microphone` or `system_audio` (permissions).
     pub fix: Option<String>,
+}
+
+impl Trouble {
+    pub fn is_about(&self, fix: &str) -> bool {
+        self.fix.as_deref() == Some(fix)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -68,6 +75,8 @@ pub struct Meeting {
     pub id: String,
     /// Unix milliseconds.
     pub started: u64,
+    /// When it came to be here, which for a file is later. 0 when that wasn't noted.
+    pub added: u64,
     /// Length of the recording.
     pub secs: f32,
     pub kind: Kind,
@@ -92,6 +101,8 @@ pub struct Meeting {
     pub people: Vec<String>,
     /// The Markdown file kept for it, see `MeetingSettings::folder`.
     pub file: Option<PathBuf>,
+    /// The digest of what was written to it: whoever changes it keeps it.
+    pub file_digest: String,
 }
 
 /// A meeting that fits a search, and the passage that shows it.
@@ -156,6 +167,7 @@ impl Store {
                 Err(e) => return Err(e.into()),
             }
         };
+        meeting.added = now_ms();
         files::write_json(&self.dir(&meeting.id).join(DETAILS), &meeting)?;
         let mut all = self.meetings.lock();
         let at = all.partition_point(|m| m.started > meeting.started);
@@ -200,13 +212,23 @@ impl Store {
 
     /// Changes a transcript and saves it, along with who took part.
     pub fn rewrite<R>(&self, id: &str, f: impl FnOnce(&mut Transcript) -> R) -> Result<R> {
+        self.revise(id, |t, _| f(t))
+    }
+
+    /// Changes a transcript and the meeting's details in one go.
+    pub fn revise<R>(&self, id: &str, f: impl FnOnce(&mut Transcript, &mut Meeting) -> R) -> Result<R> {
         let mut open = self.transcripts.lock();
         let mut t = self.open(&mut open, id);
         let before = t.clone();
-        let result = f(Arc::make_mut(&mut t));
+        // Fails for a meeting that was deleted meanwhile, so that it doesn't come back.
+        let result = self.change(id, |m| {
+            let result = f(Arc::make_mut(&mut t), m);
+            if t != before {
+                m.people = t.people().iter().map(|p| if p.me { "Me".into() } else { p.label() }).collect();
+            }
+            result
+        })?;
         if t != before {
-            // A meeting that was deleted meanwhile must not come back.
-            self.change(id, |m| m.people = t.people().iter().map(|p| if p.me { "Me".into() } else { p.label() }).collect())?;
             files::write_json(&self.dir(id).join(TRANSCRIPT), &*t)?;
             open[0].1 = t;
         }

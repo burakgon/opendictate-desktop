@@ -160,7 +160,7 @@ export function MeetingSettings() {
           Check every summary against what was said
         </Check>
       </Setting>
-      <Setting name="Save a copy" hint="As a Markdown file for each meeting, for Obsidian and the like. It follows when you change something.">
+      <Setting name="Save a copy" hint="As a Markdown file for each meeting, for Obsidian and the like. It follows what you change here, until you change the file itself.">
         {m.folder ? (
           <>
             <span className="selectable max-w-[44ch] truncate" title={m.folder}>

@@ -201,7 +201,7 @@ impl Default for CommandSettings {
 const MEETING_STT: &[(&str, &str)] = &[
     ("openrouter", "microsoft/mai-transcribe-2.5"),
     ("openai", "gpt-4o-transcribe-diarize"),
-    ("mistral", "voxtral-mini-latest"),
+    ("mistral", "voxtral-mini-transcribe-3"),
     ("groq", "whisper-large-v3-turbo"),
 ];
 /// Language models that write good records.

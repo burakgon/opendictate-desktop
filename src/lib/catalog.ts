@@ -20,14 +20,15 @@ const DICTATION: Catalog = {
   ],
   openai: [
     { id: "gpt-transcribe", name: "GPT Transcribe", note: "Accurate and quick" },
-    { id: "gpt-4o-mini-transcribe", name: "GPT-4o mini Transcribe", note: "Less expensive" },
-    { id: "whisper-1", name: "Whisper" },
   ],
   groq: [
     { id: "whisper-large-v3-turbo", name: "Whisper Large v3 Turbo", note: "The quickest" },
     { id: "whisper-large-v3", name: "Whisper Large v3", note: "More accurate" },
   ],
-  mistral: [{ id: "voxtral-mini-latest", name: "Voxtral Mini", note: "Quick" }],
+  mistral: [
+    { id: "voxtral-mini-transcribe-3", name: "Voxtral Mini Transcribe 3", note: "Quick" },
+    { id: "voxtral-small-transcribe-3", name: "Voxtral Small Transcribe 3", note: "The larger one" },
+  ],
   custom: [
     { id: "whisper-1", name: "whisper-1" },
     { id: "Systran/faster-whisper-large-v3", name: "faster-whisper large-v3", note: "For speaches" },
@@ -43,10 +44,14 @@ const MEETINGS: Catalog = {
     { id: "openai/whisper-large-v3-turbo", name: "Whisper Large v3 Turbo", note: "Inexpensive, doesn’t tell voices apart" },
   ],
   openai: [
-    { id: "gpt-4o-transcribe-diarize", name: "GPT-4o Transcribe Diarize", note: "Tells voices apart" },
-    { id: "whisper-1", name: "Whisper", note: "Doesn’t tell voices apart" },
+    // OpenAI shuts it down on 26 February 2027 and has nothing else that tells voices apart.
+    { id: "gpt-4o-transcribe-diarize", name: "GPT-4o Transcribe Diarize", note: "Tells voices apart, until February 2027" },
+    { id: "gpt-transcribe", name: "GPT Transcribe", note: "Doesn’t tell voices apart" },
   ],
-  mistral: [{ id: "voxtral-mini-latest", name: "Voxtral Mini", note: "Tells voices apart" }],
+  mistral: [
+    { id: "voxtral-mini-transcribe-3", name: "Voxtral Mini Transcribe 3", note: "Tells voices apart" },
+    { id: "voxtral-small-transcribe-3", name: "Voxtral Small Transcribe 3", note: "Tells voices apart" },
+  ],
   groq: [{ id: "whisper-large-v3-turbo", name: "Whisper Large v3 Turbo", note: "Quick, doesn’t tell voices apart" }],
   custom: DICTATION.custom,
 };

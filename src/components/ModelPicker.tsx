@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, errorText, type ModelInfo, type ModelRef, type ProviderId } from "../lib/api";
 import { firstModel, modelName, suggestions, type Job } from "../lib/catalog";
+import { isEnter } from "../lib/keys";
 import { useChatGpt } from "../lib/live";
 import { useNav } from "../lib/nav";
 import { providerName, useStore, useUsable } from "../lib/store";
@@ -154,7 +155,7 @@ function Models({ job, provider, ready, current, pick }: { job: Job; provider: P
           placeholder="Find a model, or type its ID"
           aria-label="Find a model"
           onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && words && pick(good[0]?.id ?? others.find((m) => m.id.toLowerCase() === words)?.id ?? query.trim())}
+          onKeyDown={(e) => isEnter(e) && words && pick(good[0]?.id ?? others.find((m) => m.id.toLowerCase() === words)?.id ?? query.trim())}
         />
       </div>
       <div className="max-h-[340px] overflow-y-auto border-t border-rule p-1">

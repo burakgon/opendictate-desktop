@@ -6,18 +6,19 @@
 //! looks for what is missing. Very long meetings are read in parts first. Whatever comes back is
 //! only used as far as it can be traced to the transcript.
 
-use std::{collections::HashMap, time::Duration};
+use std::{cmp::Reverse, collections::HashMap, time::Duration};
 
 use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, Datelike, Local};
-use futures_util::future::try_join_all;
+use futures_util::future::join_all;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::transcribe::Transcript;
 use crate::{
     llm::Llm,
-    providers::{msg, ChatMessage, ChatOptions, Reasoning, Schema},
+    providers::{msg, offline, ChatMessage, ChatOptions, Reasoning, Schema},
     settings::{ModelRef, Providers},
 };
 
@@ -84,36 +85,94 @@ impl Summary {
         points.chain(self.actions.iter().map(|a| a.task.as_str())).chain(self.topics.iter().map(|t| t.title.as_str())).chain([self.overview.as_str()])
     }
 
-    /// A new version of the record: what was done before is still done.
-    pub fn keep_done(&mut self, old: &Summary) {
+    /// In how many places a word stands in it.
+    pub fn places(&mut self, word: &str) -> usize {
+        self.texts().map(|t| places(t, word).count()).sum()
+    }
+
+    /// A new version of the record: what was done before is still done, and nothing else is.
+    /// `counts` says for which of the old ones that is taken over.
+    pub fn keep_done(&mut self, old: &Summary, counts: impl Fn(usize) -> bool) {
+        let near = |a: &Action, o: &Action| a.refs == o.refs || a.owner == o.owner && a.refs.iter().any(|r| o.refs.contains(r));
+        let take = |a: &mut Action, (i, o): (usize, &Action)| {
+            if counts(i) {
+                a.done = o.done;
+            }
+        };
+        let mut left: Vec<(usize, &Action)> = old.actions.iter().enumerate().collect();
+        let mut new: Vec<&mut Action> = Vec::new();
         for a in &mut self.actions {
-            a.done |= old.actions.iter().any(|o| o.done && (o.task == a.task || (!o.refs.is_empty() && o.refs == a.refs)));
+            match left.iter().position(|(_, o)| o.task == a.task) {
+                Some(same) => take(a, left.remove(same)),
+                None => new.push(a),
+            }
+        }
+        // In other words now: only where there can be no mistake which one it is.
+        let single = |found: Vec<usize>| if let [one] = found[..] { Some(one) } else { None };
+        let pairs: Vec<Option<usize>> = new
+            .iter()
+            .map(|a| {
+                let old = single((0..left.len()).filter(|o| !a.refs.is_empty() && near(a, left[*o].1)).collect())?;
+                single((0..new.len()).filter(|n| near(new[*n], left[old].1)).collect()).map(|_| old)
+            })
+            .collect();
+        for (a, old) in new.into_iter().zip(pairs) {
+            if let Some(o) = old {
+                take(a, left[o]);
+            }
         }
     }
 
-    /// Someone goes by another name now.
-    pub fn rename(&mut self, from: &str, to: &str) {
-        if !from.is_empty() && !to.is_empty() && from != to {
-            self.texts().for_each(|t| *t = rename_in(t, from, to));
+    /// People go by other names now.
+    pub fn rename(&mut self, names: &[(String, String)]) {
+        if !names.is_empty() {
+            self.texts().for_each(|t| *t = rename_in(t, names));
         }
     }
 }
 
-/// Replaces a name where it stands as a word of its own (endings such as "Ada's" may follow).
-pub fn rename_in(text: &str, from: &str, to: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(from) {
-        let (before, after) = (&rest[..at], &rest[at + from.len()..]);
-        let whole = !before.chars().next_back().or(out.chars().next_back()).is_some_and(char::is_alphanumeric)
-            && !after.chars().next().is_some_and(char::is_alphanumeric);
-        // "Ada" is already part of "Ada Lovelace".
-        let done = to.strip_prefix(from).is_some_and(|more| after.starts_with(more));
-        out.push_str(before);
-        out.push_str(if whole && !done { to } else { from });
-        rest = after;
+/// Writing without spaces between words, or, as in Korean, with endings that follow a name
+/// without a sign.
+fn runs_on(c: char) -> bool {
+    matches!(u32::from(c), 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1100..=0x11FF | 0x1780..=0x17FF | 0x3040..=0x30FF | 0x3130..=0x318F
+        | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0x20000..=0x323AF)
+}
+
+/// Where a name or a word stands on its own (endings such as "Ada's" may follow).
+pub fn places<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let apart = |a: Option<char>, b: Option<char>| match (a, b) {
+        (Some(a), Some(b)) => !a.is_alphanumeric() || !b.is_alphanumeric() || runs_on(a) || runs_on(b),
+        _ => true,
+    };
+    let (first, last) = (word.chars().next(), word.chars().next_back());
+    text.match_indices(word).map(|(at, _)| at).filter(move |at| {
+        first.is_some() && apart(text[..*at].chars().next_back(), first) && apart(last, text[at + word.len()..].chars().next())
+    })
+}
+
+/// Replaces names, all at once: two people may also swap theirs.
+pub fn rename_in(text: &str, names: &[(String, String)]) -> String {
+    let mut found: Vec<(usize, usize, &str)> = Vec::new();
+    for (from, to) in names.iter().filter(|(from, to)| from != to && !to.is_empty()) {
+        for at in places(text, from) {
+            // "Ada" may be part of "Ada Lovelace" already.
+            let right = to.match_indices(from.as_str()).filter_map(|(inside, _)| at.checked_sub(inside));
+            let right = right.into_iter().find(|start| text.get(*start..).is_some_and(|t| t.starts_with(to.as_str())));
+            let (start, length) = right.map_or((at, from.len()), |start| (start, to.len()));
+            found.push((start, start + length, to));
+        }
     }
-    out.push_str(rest);
+    found.sort_by_key(|(start, end, _)| (*start, Reverse(*end)));
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for (start, end, to) in found {
+        if start >= done {
+            out.push_str(&text[done..start]);
+            out.push_str(to);
+            done = end;
+        }
+    }
+    out.push_str(&text[done..]);
     out
 }
 
@@ -196,6 +255,32 @@ pub enum Step {
     Checking,
 }
 
+/// What a model has written for a record that isn't finished yet, by what it was asked for. When
+/// one of the steps fails, the others don't have to be done, and paid for, again.
+#[derive(Default)]
+pub struct Notebook(Mutex<HashMap<String, Value>>);
+
+impl Notebook {
+    /// All that is needed for the longest meetings.
+    const PAGES: usize = 80;
+
+    fn page(&self, name: &str) -> Option<Value> {
+        self.0.lock().get(name).cloned()
+    }
+
+    fn write(&self, name: String, record: &Value) {
+        let mut pages = self.0.lock();
+        if pages.len() >= Self::PAGES {
+            pages.clear();
+        }
+        pages.insert(name, record.clone());
+    }
+
+    fn clear(&self) {
+        self.0.lock().clear();
+    }
+}
+
 /// Who does the writing.
 pub struct Writer<'a> {
     pub llm: &'a Llm,
@@ -205,6 +290,7 @@ pub struct Writer<'a> {
     pub check: bool,
     /// Transcripts longer than this (in characters) are read in parts first.
     pub part: usize,
+    pub notebook: &'a Notebook,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -361,8 +447,8 @@ fn about(input: &Input, everything: bool) -> String {
 }
 
 impl<'a> Writer<'a> {
-    pub fn new(llm: &'a Llm, providers: &'a Providers, model: &'a ModelRef, check: bool) -> Self {
-        Self { llm, providers, model, check, part: if model.provider == "custom" { PART_LOCAL } else { PART } }
+    pub fn new(llm: &'a Llm, providers: &'a Providers, model: &'a ModelRef, check: bool, notebook: &'a Notebook) -> Self {
+        Self { llm, providers, model, check, part: if model.provider == "custom" { PART_LOCAL } else { PART }, notebook }
     }
 
     async fn ask(&self, system: String, user: String, schema: Option<Schema>, reasoning: Reasoning) -> Result<String> {
@@ -381,6 +467,17 @@ impl<'a> Writer<'a> {
         log::warn!("the record could not be read ({problem}); asking again");
         let again = format!("{user}\n\nYour last answer could not be read as JSON ({problem}). Return one complete, valid JSON object and nothing else.");
         read_json(&self.ask(system, again, Some(schema()), reasoning).await?).map_err(|_| anyhow!("The model didn't return a record that can be read. Try another model."))
+    }
+
+    /// Asks for a record, unless it is in the notebook.
+    async fn noted(&self, system: &str, user: String, reasoning: Reasoning) -> Result<Value> {
+        let name = crate::files::digest([&self.model.provider, "\0", &self.model.model, "\0", system, "\0", &user].concat().as_bytes());
+        if let Some(v) = self.notebook.page(&name) {
+            return Ok(v);
+        }
+        let record = self.record(system.to_string(), user, reasoning).await?;
+        self.notebook.write(name, &record);
+        Ok(record)
     }
 
     /// Writes the record. `first` gets what there is before it has been checked.
@@ -407,9 +504,9 @@ impl<'a> Writer<'a> {
                     i + 1,
                     numbered(t, &labels, range)
                 );
-                self.record(rules.clone(), user, Reasoning::Low)
+                self.noted(&rules, user, Reasoning::Low)
             });
-            let records = if local {
+            let records: Vec<Value> = if local {
                 // Such servers answer one after another: what waits in line would run out of time.
                 let mut records = Vec::with_capacity(count);
                 for read in reads {
@@ -417,7 +514,8 @@ impl<'a> Writer<'a> {
                 }
                 records
             } else {
-                try_join_all(reads).await?
+                // Also when one fails, the others are waited for.
+                join_all(reads).await.into_iter().collect::<Result<_>>()?
             };
             progress(Step::Writing);
             let records: Vec<String> = records.iter().enumerate().map(|(i, r)| format!("<part number=\"{}\">\n{r}\n</part>", i + 1)).collect();
@@ -425,10 +523,10 @@ impl<'a> Writer<'a> {
             if !local {
                 user += &format!("\n\nThe transcript, for looking things up:\n{transcript}");
             }
-            self.record(rules.clone(), user, Reasoning::Medium).await?
+            self.noted(&rules, user, Reasoning::Medium).await?
         } else {
             progress(Step::Writing);
-            self.record(rules.clone(), format!("{}\n{transcript}", about(input, true)), Reasoning::Low).await?
+            self.noted(&rules, format!("{}\n{transcript}", about(input, true)), Reasoning::Low).await?
         };
 
         // A model with a short memory can't see transcript and draft at the same time.
@@ -440,9 +538,13 @@ impl<'a> Writer<'a> {
             match self.record(system, user, Reasoning::Medium).await {
                 Ok(checked) if !read(&checked, t, &labels).summary.is_empty() => draft = checked,
                 Ok(_) => log::warn!("checking the record returned nothing; keeping the draft"),
+                // It can still be checked once there is a connection again.
+                Err(e) if offline(&e) => return Err(e),
                 Err(e) => log::warn!("the record could not be checked: {e:#}"),
             }
         }
+        // Whoever has it written again wants to see something new.
+        self.notebook.clear();
         let written = read(&draft, t, &labels);
         if written.summary.is_empty() {
             bail!("The model returned an empty record. Try another model.");
@@ -549,11 +651,10 @@ fn read(v: &Value, t: &Transcript, labels: &HashMap<u32, String>) -> Written {
         title = summary.topics.iter().map(|t| t.title.as_str()).filter(|t| !t.is_empty()).take(3).collect::<Vec<_>>().join(", ");
     }
     // In case the text still says "Speaker 2" where the name is known now.
+    let known: Vec<(String, String)> = names.iter().filter_map(|(id, name)| Some((labels.get(id).filter(|l| *l != "Me")?.clone(), name.clone()))).collect();
+    summary.rename(&known);
+    title = rename_in(&title, &known);
     for (id, name) in &names {
-        if let Some(label) = labels.get(id).filter(|l| *l != "Me") {
-            summary.rename(label, name);
-            title = rename_in(&title, label, name);
-        }
         for a in &mut summary.actions {
             if a.owner.as_ref() == labels.get(id) {
                 a.owner = Some(name.clone());
@@ -635,9 +736,43 @@ mod tests {
 
     #[test]
     fn renames_whole_names() {
-        assert_eq!(rename_in("Speaker 1 asked Speaker 12 about Speaker 1's plan", "Speaker 1", "Ada"), "Ada asked Speaker 12 about Ada's plan");
-        assert_eq!(rename_in("Ada and Adam; Ada Lovelace", "Ada", "Ada Lovelace"), "Ada Lovelace and Adam; Ada Lovelace");
-        assert_eq!(rename_in("Murat'ın işi", "Murat", "Murat Kaya"), "Murat Kaya'ın işi");
+        let names = |all: &[(&str, &str)]| all.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        let one = |text: &str, from: &str, to: &str| rename_in(text, &names(&[(from, to)]));
+        assert_eq!(one("Speaker 1 asked Speaker 12 about Speaker 1's plan", "Speaker 1", "Ada"), "Ada asked Speaker 12 about Ada's plan");
+        assert_eq!(one("Ada and Adam; Ada Lovelace", "Ada", "Ada Lovelace"), "Ada Lovelace and Adam; Ada Lovelace");
+        assert_eq!(one("Lovelace; Ada Lovelace", "Lovelace", "Ada Lovelace"), "Ada Lovelace; Ada Lovelace");
+        assert_eq!(one("Murat'ın işi", "Murat", "Murat Kaya"), "Murat Kaya'ın işi");
+        // Without spaces, and with endings that aren't set apart.
+        assert_eq!(one("橋本さんが送ります", "橋本", "橋元"), "橋元さんが送ります");
+        assert_eq!(one("김철수가 보냅니다", "김철수", "김철호"), "김철호가 보냅니다");
+        assert_eq!(one("nothing", "", "x"), "nothing");
+        // Two people swap their names, and one name is a part of another.
+        assert_eq!(rename_in("Ada asks Bob.", &names(&[("Ada", "Bob"), ("Bob", "Ada")])), "Bob asks Ada.");
+        assert_eq!(rename_in("Ada and Ada Lovelace", &names(&[("Ada", "Lin"), ("Ada Lovelace", "Grace")])), "Lin and Grace");
+        assert_eq!(places("Hanson, Hansons, Hanson's", "Hanson").count(), 2);
+    }
+
+    #[test]
+    fn what_was_done_stays_done() {
+        let action = |task: &str, owner: &str, refs: &[u32], done: bool| Action { task: task.into(), owner: Some(owner.into()), refs: refs.to_vec(), done, ..Default::default() };
+        let record = |actions: Vec<Action>| Summary { actions, ..Default::default() };
+        let after = |new: Vec<Action>, old: Vec<Action>| {
+            let mut s = record(new);
+            s.keep_done(&record(old), |_| true);
+            s.actions.iter().map(|a| a.done).collect::<Vec<_>>()
+        };
+        let (contract, flight) = (|done| action("Send the contract to Lin", "Ada", &[11], done), |done| action("Book the flight", "Ada", &[11], done));
+        // Two tasks from one line are still two tasks.
+        assert_eq!(after(vec![contract(false), flight(false)], vec![contract(true), flight(false)]), [true, false]);
+        assert_eq!(after(vec![flight(false), contract(false)], vec![contract(true), flight(false)]), [false, true]);
+        // In other words, and with one more line to show it.
+        assert_eq!(after(vec![action("Send Lin the contract", "Ada", &[11, 12], false)], vec![contract(true)]), [true]);
+        // Which one? Then rather none.
+        assert_eq!(after(vec![action("Send it", "Ada", &[11, 12], false)], vec![contract(true), flight(false)]), [false]);
+        assert_eq!(after(vec![action("Send it", "Ada", &[11], false), action("Fly", "Ada", &[11], false)], vec![contract(true)]), [false, false]);
+        assert_eq!(after(vec![action("Call", "Bob", &[11, 12], false)], vec![contract(true)]), [false]);
+        // Somebody took the tick away again.
+        assert_eq!(after(vec![contract(true)], vec![contract(false)]), [false]);
     }
 
     #[test]

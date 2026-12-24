@@ -124,9 +124,12 @@ fn this_process() -> Option<AudioObjectId> {
     (status == 0 && id != 0).then_some(id)
 }
 
-/// The device sound comes out of right now; a tap is rebuilt when it changes.
-pub fn output_device() -> u32 {
-    get(SYSTEM, b"dOut").unwrap_or(0)
+/// The device sound comes out of right now, and how fast it runs. A tap is rebuilt when one of
+/// them changes: a Bluetooth headset runs slower as soon as somebody uses its microphone.
+pub fn output_device() -> String {
+    let id: AudioObjectId = get(SYSTEM, b"dOut").unwrap_or(0);
+    let rate: f64 = get(id, b"nsrt").unwrap_or_default();
+    format!("{id} at {rate} Hz")
 }
 
 type CreateTap = extern "C" fn(*const AnyObject, *mut AudioObjectId) -> OSStatus;

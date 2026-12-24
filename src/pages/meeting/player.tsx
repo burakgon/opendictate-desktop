@@ -33,20 +33,27 @@ export function PlayerProvider({ meeting, children }: { meeting: Meeting; childr
   const until = useRef<number | null>(null);
   const heard = useRef(new Set<() => void>());
   const position = useRef(0);
+  const speed = useRef(1);
   const [playing, setPlaying] = useState(false);
   const [rate, changeRate] = useState(1);
 
-  useEffect(
-    () => () => {
+  // Counts what has been opened: the page may be left, or the sound be deleted, before it is there.
+  const turn = useRef(0);
+  useEffect(() => {
+    if (!sound) return;
+    return () => {
+      turn.current++;
+      loading.current = null;
       const a = audio.current;
+      audio.current = null;
       if (!a) return;
       a.pause();
       if (a.src.startsWith("blob:")) URL.revokeObjectURL(a.src);
-    },
-    [],
-  );
+    };
+  }, [sound]);
 
   const load = useCallback(() => {
+    const mine = turn.current;
     loading.current ??= (async () => {
       const open = (src: string) =>
         new Promise<HTMLAudioElement>((done, failed) => {
@@ -60,7 +67,12 @@ export function PlayerProvider({ meeting, children }: { meeting: Meeting; childr
       // Reading the file piece by piece is quicker, where the web view can do it.
       const path = isLinux ? null : await meetings.soundPath(id);
       const a = path ? await open(convertFileSrc(path)).catch(whole) : await whole();
+      if (turn.current !== mine) {
+        if (a.src.startsWith("blob:")) URL.revokeObjectURL(a.src);
+        throw new DOMException("Nobody is waiting for it any more.", "AbortError");
+      }
       audio.current = a;
+      a.playbackRate = speed.current;
       const moved = () => {
         position.current = a.currentTime;
         heard.current.forEach((f) => f());
@@ -89,8 +101,9 @@ export function PlayerProvider({ meeting, children }: { meeting: Meeting; childr
         else if (a.ended) a.currentTime = 0;
         await a.play();
       } catch (e) {
+        if ((e as Error)?.name === "AbortError") return;
         loading.current = null;
-        if ((e as Error)?.name !== "AbortError") say(errorText(e), true);
+        say(errorText(e), true);
       }
     },
     [load, say],
@@ -110,7 +123,8 @@ export function PlayerProvider({ meeting, children }: { meeting: Meeting; childr
       rate,
       setRate: (r) => {
         changeRate(r);
-        load().then((a) => (a.playbackRate = r));
+        speed.current = r;
+        if (audio.current) audio.current.playbackRate = r;
       },
     }),
     [sound, playing, play, rate, load],

@@ -1,11 +1,11 @@
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as autostartEnabled } from "@tauri-apps/plugin-autostart";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useState } from "react";
-import { useUpdate } from "../../components/Issues";
 import { Button, Check, Heading, Link, Notice, Select, Setting, useSay } from "../../components/ui";
 import { api, errorText, type HotkeyBackend, type OverlayPosition, type Theme } from "../../lib/api";
 import { fitModels } from "../../lib/catalog";
 import { isModifier, splitAccelerator, usesFnKey } from "../../lib/keys";
+import { useUpdate } from "../../lib/live";
 import { isMac, trayName } from "../../lib/platform";
 import { useStore, useUsable } from "../../lib/store";
 

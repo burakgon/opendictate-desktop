@@ -93,9 +93,9 @@ export function CommandSettings() {
             {prompts && (
               <div className="w-full">
                 <p className="mb-1 mt-2 text-ink-2">When something is selected</p>
-                <Area minRows={6} className="font-mono text-small" value={c.prompt_selection || defaults?.selection || ""} onChange={(e) => update((s) => void (s.command.prompt_selection = e.target.value))} />
+                <Area minRows={6} aria-label="Instructions when something is selected" className="font-mono text-small" value={c.prompt_selection || defaults?.selection || ""} onChange={(e) => update((s) => void (s.command.prompt_selection = e.target.value))} />
                 <p className="mb-1 mt-3 text-ink-2">When nothing is selected</p>
-                <Area minRows={5} className="font-mono text-small" value={c.prompt_generate || defaults?.generate || ""} onChange={(e) => update((s) => void (s.command.prompt_generate = e.target.value))} />
+                <Area minRows={5} aria-label="Instructions when nothing is selected" className="font-mono text-small" value={c.prompt_generate || defaults?.generate || ""} onChange={(e) => update((s) => void (s.command.prompt_generate = e.target.value))} />
               </div>
             )}
           </Setting>

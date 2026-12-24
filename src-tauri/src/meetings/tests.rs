@@ -124,15 +124,15 @@ impl Drop for Stage {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_call_from_start_to_record() {
     let s = Stage::new("call").await;
-    let wav = |name: &str, on: std::ops::Range<f32>| {
-        let pcm: Vec<f32> = (0..samples(20.0)).map(|i| if on.contains(&secs(i)) { (i as f32 * 0.4).sin() * 0.2 } else { 0.0 }).collect();
+    let wav = |name: &str, on: std::ops::Range<f32>, pitch: f32| {
+        let pcm: Vec<f32> = (0..samples(20.0)).map(|i| if on.contains(&secs(i)) { (i as f32 * pitch).sin() * 0.2 } else { 0.0 }).collect();
         let path = s.root.join(name);
         std::fs::create_dir_all(&s.root).unwrap();
         std::fs::write(&path, crate::audio::encode_wav(&pcm, 16_000).unwrap()).unwrap();
         path
     };
-    std::env::set_var("OPENDICTATE_TEST_AUDIO", wav("mic.wav", 0.2..0.8));
-    std::env::set_var("OPENDICTATE_TEST_SYSTEM_AUDIO", wav("system.wav", 1.0..2.4));
+    std::env::set_var("OPENDICTATE_TEST_AUDIO", wav("mic.wav", 0.2..0.8, 0.4));
+    std::env::set_var("OPENDICTATE_TEST_SYSTEM_AUDIO", wav("system.wav", 1.0..2.4, 0.17));
 
     let m = &s.meetings;
     let id = m.start(Kind::Computer, false).await.unwrap();
@@ -168,7 +168,7 @@ async fn a_call_from_start_to_record() {
     assert!(m.view(&id).is_err() && m.list().is_empty());
 
     // Started by mistake: nothing said, nothing left.
-    std::env::set_var("OPENDICTATE_TEST_AUDIO", wav("silence.wav", 30.0..31.0));
+    std::env::set_var("OPENDICTATE_TEST_AUDIO", wav("silence.wav", 30.0..31.0, 0.4));
     let id = m.start(Kind::Room, false).await.unwrap();
     tokio::time::sleep(Duration::from_millis(900)).await;
     m.stop().await;
@@ -292,16 +292,258 @@ async fn goes_on_after_a_crash() {
     let v = next.written(&id).await;
     assert!(v.meeting.secs > 2.9 && v.meeting.summary.is_some());
     assert!(next.meetings.view(&empty).is_err(), "nothing was recorded, nothing to keep");
-    // It is from January 2026: its sound has been kept long enough by then.
-    next.meetings.sweep(1_767_880_800_000 + 29 * 24 * 3600 * 1000);
+    // The recording is from January 2026, but its sound is kept from when it was added.
+    let added = v.meeting.added;
+    assert!(added > v.meeting.started);
+    next.meetings.sweep(added + 29 * 24 * 3600 * 1000);
     assert!(next.meetings.view(&id).unwrap().sound);
-    next.meetings.sweep(1_767_880_800_000 + 31 * 24 * 3600 * 1000);
+    next.meetings.sweep(added + 31 * 24 * 3600 * 1000);
     assert!(!next.meetings.view(&id).unwrap().sound);
+}
+
+/// A meeting that is written down: line `i` was said by speaker `i + 1`.
+fn finished(m: &Meetings, lines: &[&str], summary: Summary) -> String {
+    let id = m.store.add(Meeting { started: now_ms(), kind: Kind::Room, secs: 600.0, ..Default::default() }).unwrap().id;
+    let line = |(i, text): (usize, &&str)| Line { start: i as f32 * 5.0, end: i as f32 * 5.0 + 4.0, speaker: Some(i as u32 + 1), text: text.to_string() };
+    m.store
+        .revise(&id, |t, m| {
+            t.lines = lines.iter().enumerate().map(line).collect();
+            t.speakers = t.lines.iter().map(|l| Speaker { id: l.speaker.unwrap(), ..Default::default() }).collect();
+            m.summary = Some(summary);
+        })
+        .unwrap();
+    id
+}
+
+fn task(task: &str, owner: &str, line: u32) -> summary::Action {
+    summary::Action { task: task.into(), owner: Some(owner.into()), refs: vec![line], ..Default::default() }
+}
+
+fn two_tasks(one: &str, two: &str) -> Summary {
+    Summary { overview: format!("{one} books the room, {two} pays."), actions: vec![task("Book the room", one, 0), task("Pay the invoice", two, 1)], ..Default::default() }
+}
+
+/// Who has to do what, and how it is told.
+fn owners(m: &Meetings, id: &str) -> (Vec<String>, String) {
+    let s = m.view(id).unwrap().meeting.summary.unwrap();
+    (s.actions.into_iter().map(|a| a.owner.unwrap()).collect(), s.overview)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn people_keep_their_tasks_when_names_change() {
+    let s = Stage::new("names").await;
+    let m = &s.meetings;
+    let said = ["I'll book the room.", "I'll pay the invoice."];
+    let is = |id: &str, one: &str, two: &str| assert_eq!(owners(m, id), (vec![one.to_string(), two.into()], format!("{one} books the room, {two} pays.")));
+
+    // The wrong voice first: the name moves on to the right one.
+    let id = finished(m, &said, two_tasks("Speaker 1", "Speaker 2"));
+    m.this_is_me(&id, 1).unwrap();
+    is(&id, "Grace", "Speaker 2");
+    m.this_is_me(&id, 2).unwrap();
+    is(&id, "Speaker 1", "Grace");
+    m.name_speaker(&id, 1, "Ada").unwrap();
+    is(&id, "Ada", "Grace");
+    // Nobody is there twice.
+    m.name_speaker(&id, 2, "Lin").unwrap();
+    m.name_speaker(&id, 1, "Grace").unwrap();
+    m.this_is_me(&id, 2).unwrap();
+    assert_eq!(m.view(&id).unwrap().speakers.len(), 1);
+
+    // Without a name in the settings.
+    s.settings.write().meetings.my_name = String::new();
+    for _ in 0..20 {
+        let id = finished(m, &said, two_tasks("Speaker 1", "Speaker 2"));
+        m.this_is_me(&id, 1).unwrap();
+        is(&id, "Me", "Speaker 2");
+        m.this_is_me(&id, 2).unwrap();
+        is(&id, "Speaker 1", "Me");
+        // Both at once, in whatever order they come.
+        m.identify(&id, |t| {
+            t.speakers.iter_mut().for_each(|s| s.me = false);
+            (t.speakers[0].name, t.speakers[1].name) = ("Speaker 2".into(), "Speaker 1".into());
+        })
+        .unwrap();
+        is(&id, "Speaker 2", "Speaker 1");
+    }
+
+    // The user knows better than the model, which was still writing.
+    let id = finished(m, &said, Summary::default());
+    let basis = m.store.transcript(&id);
+    m.name_speaker(&id, 2, "Ada").unwrap();
+    let written = |names| Written { title: "Ada books".into(), names, summary: two_tasks("Ada", "Speaker 2") };
+    m.accept(&id, written(vec![(1, "Ada".into())]), &basis, &Mutex::default(), false).unwrap();
+    is(&id, "Speaker 1", "Ada");
+    assert_eq!(m.view(&id).unwrap().meeting.title, "Speaker 1 books");
+    m.name_speaker(&id, 1, "Bob").unwrap();
+    m.accept(&id, written(vec![(1, "Ada".into())]), &basis, &Mutex::default(), false).unwrap();
+    is(&id, "Bob", "Ada");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_goes_on_working_while_a_record_is_written() {
+    let s = Stage::new("meanwhile").await;
+    let m = &s.meetings;
+    let written = |tasks: &[&str]| Written {
+        title: "Budgit".into(),
+        summary: Summary { overview: "The budgit.".into(), actions: tasks.iter().zip(0..).map(|(t, i)| task(t, "Ada", i)).collect(), ..Default::default() },
+        ..Default::default()
+    };
+    let done = |id: &str| m.view(id).unwrap().meeting.summary.unwrap().actions.iter().map(|a| a.done).collect::<Vec<_>>();
+    let id = finished(m, &["The budgit.", "Yes.", "And the budgit again."], written(&["Send it", "Book it", "Print it"]).summary);
+    m.set_done(&id, 0, true).unwrap();
+    m.set_done(&id, 1, true).unwrap();
+    let (basis, earlier) = (m.store.transcript(&id), Mutex::default());
+    // In the draft, the first is called something else, and the user takes one tick away and sets another.
+    m.accept(&id, written(&["Mail it", "Book it", "Print it"]), &basis, &earlier, true).unwrap();
+    assert_eq!(done(&id), [true, true, false]);
+    m.set_done(&id, 1, false).unwrap();
+    m.set_done(&id, 2, true).unwrap();
+    assert_eq!(m.places(&id, "budgit").unwrap(), 3);
+    assert_eq!(m.replace(&id, " budgit", "budget ").unwrap(), 3);
+    m.accept(&id, written(&["Send it", "Book it", "Print it"]), &basis, &earlier, false).unwrap();
+    assert_eq!(done(&id), [true, false, true]);
+    let v = m.view(&id).unwrap();
+    assert_eq!((v.meeting.summary.unwrap().overview.as_str(), v.lines[2].text.as_str()), ("The budget.", "And the budget again."));
+    // What comes later is corrected, too.
+    let mut text = "One more budgit".to_string();
+    m.store.transcript(&id).correct(&mut text);
+    assert_eq!(text, "One more budget");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_that_hears_nothing_loses_nothing() {
+    let s = Stage::new("deaf").await;
+    let right = s.settings.read().providers.custom.base_url.clone();
+    let answer = |v: Value| async move { format!("{}/v1", testing::serve(move |_, _| (200, "application/json", v.to_string())).await) };
+    s.settings.write().providers.custom.base_url = answer(json!({ "text": "" })).await;
+    // Even a short one is kept: somebody spoke.
+    let id = s.import(4.0);
+    let v = s.until("a failure", &id, |v| v.meeting.state == State::Failed && v.work.is_none()).await;
+    let t = v.meeting.trouble.unwrap();
+    assert!(t.is_about("models") && t.text.contains("made out no words"), "{}", t.text);
+    s.settings.write().providers.custom.base_url = right;
+    s.meetings.retry(&id).unwrap();
+    assert_eq!(s.written(&id).await.lines.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_disk_is_waited_for() {
+    let s = Stage::new("disk").await;
+    let m = &s.meetings;
+    let right = s.settings.read().providers.custom.base_url.clone();
+    s.settings.write().providers.custom.base_url = "http://127.0.0.1:9/v1".into();
+    let id = s.import(4.0);
+    s.until("a hitch", &id, |v| v.work.as_ref().is_some_and(|w| w.hitch.is_some())).await;
+    // A folder where the transcript should be can't be replaced.
+    let blocked = m.store.dir(&id).join("transcript.json");
+    std::fs::create_dir(&blocked).unwrap();
+    s.settings.write().providers.custom.base_url = right;
+    s.until("another hitch", &id, |v| v.work.as_ref().is_some_and(|w| w.hitch.as_ref().is_some_and(|h| h.text.contains("os error")))).await;
+    std::fs::remove_dir(&blocked).unwrap();
+    let v = s.written(&id).await;
+    assert!(v.lines.len() == 2 && v.meeting.summary.is_some());
+    assert_eq!(s.world.lock().clips, 1, "written down, and paid for, once");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_record_waits_for_a_connection() {
+    let s = Stage::new("offline").await;
+    let m = &s.meetings;
+    let right = s.settings.read().providers.custom.base_url.clone();
+    // The model that writes is somewhere else, and not there.
+    {
+        let mut set = s.settings.write();
+        set.providers.groq.base_url = "http://127.0.0.1:9/v1".into();
+        set.providers.groq.api_key = "k".into();
+        set.meetings.llm = ModelRef::new("groq", "pen");
+    }
+    let id = s.import(4.0);
+    let v = s.until("a hitch", &id, |v| v.work.as_ref().is_some_and(|w| w.doing == Doing::Writing && w.hitch.is_some())).await;
+    assert!(v.meeting.state == State::Summarizing && v.meeting.trouble.is_none() && !s.told(&News::Stuck(id.clone())));
+    s.settings.write().providers.groq.base_url = right;
+    assert!(s.written(&id).await.meeting.summary.is_some());
+    m.delete(&id).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_file_is_left_alone() {
+    let s = Stage::new("file").await;
+    let folder = s.root.join("vault");
+    s.settings.write().meetings.folder = folder.display().to_string();
+    let m = &s.meetings;
+    let id = s.import(4.0);
+    let file = s.written(&id).await.meeting.file.unwrap();
+    m.rename(&id, "Another title").unwrap();
+    assert!(std::fs::read_to_string(&file).unwrap().starts_with("# Another title"));
+    let mine = std::fs::read_to_string(&file).unwrap() + "\nMy own thoughts.\n";
+    std::fs::write(&file, &mine).unwrap();
+    m.rename(&id, "A third").unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), mine);
+    // A new record gets a new file.
+    m.summarize(&id, None, None).unwrap();
+    let next = s.written(&id).await.meeting.file.unwrap();
+    assert!(next != file && next.is_file() && std::fs::read_to_string(&file).unwrap() == mine);
+
+    // Where nothing can be written, it says so, and tries again when it's asked to.
+    let blocked = s.root.join("blocked");
+    std::fs::write(&blocked, "a file, not a folder").unwrap();
+    s.settings.write().meetings.folder = blocked.display().to_string();
+    let id = s.import(4.0);
+    let v = s.written(&id).await;
+    assert!(v.meeting.trouble.unwrap().is_about(FOLDER) && v.meeting.summary.is_some());
+    std::fs::remove_file(&blocked).unwrap();
+    m.retry(&id).unwrap();
+    let v = m.view(&id).unwrap();
+    assert!(v.meeting.trouble.is_none() && v.meeting.file.unwrap().starts_with(&blocked));
+}
+
+/// Five hours, read in parts: a part that fails is the only one to be read again.
+#[tokio::test(flavor = "multi_thread")]
+async fn parts_are_read_once() {
+    let s = Stage::new("parts").await;
+    let read: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (seen, busy) = (read.clone(), Arc::new(Mutex::new(true)));
+    let down = busy.clone();
+    let base = testing::serve(move |_, body| {
+        let body = String::from_utf8_lossy(body).into_owned();
+        let part = body.find("Part ").map(|at| body[at + 5..].split(". ").next().unwrap().to_string()).filter(|p| p.contains(" of "));
+        if *down.lock() && part.as_deref().is_some_and(|p| p.starts_with("2 of")) {
+            return (400, "application/json", json!({ "error": { "message": "no" } }).to_string());
+        }
+        seen.lock().extend(part);
+        (200, "application/json", json!({ "choices": [{ "message": { "content": record().to_string() } }] }).to_string())
+    })
+    .await;
+    {
+        let mut set = s.settings.write();
+        set.providers.groq.base_url = format!("{base}/v1");
+        set.providers.groq.api_key = "k".into();
+        set.meetings.llm = ModelRef::new("groq", "pen");
+    }
+    let m = &s.meetings;
+    let id = finished(m, &["Twelve words or so are said in five seconds, give or take."; 3600], Summary::default());
+    m.store.change(&id, |m| m.summary = None).unwrap();
+    m.summarize(&id, None, None).unwrap();
+    let v = s.written(&id).await;
+    assert!(v.meeting.trouble.is_some() && v.meeting.summary.is_none());
+    let first = std::mem::take(&mut *read.lock());
+    assert!(first.len() >= 3, "{first:?}");
+    *busy.lock() = false;
+    m.retry(&id).unwrap();
+    assert!(s.written(&id).await.meeting.summary.is_some());
+    assert_eq!(std::mem::take(&mut *read.lock()), [format!("2 of {}", first.len() + 1)]);
+    // Written again because the user wants another one: everything is read again.
+    m.summarize(&id, None, None).unwrap();
+    s.written(&id).await;
+    assert_eq!(read.lock().len(), first.len() + 1);
 }
 
 #[test]
 fn notices_when_everyone_has_left() {
     let book = |done: f32, end: f32| Transcript { done: samples(done) as u64, lines: vec![Line { end, ..Default::default() }], ..Default::default() };
+    let noise = |book: Transcript, voices: f32| Transcript { voices, ..book };
+    let silent = |done: f32| Transcript { done: samples(done) as u64, ..Default::default() };
     let long = samples(3000.0) as u64;
     assert_eq!(forgotten(&book(1000.0, 50.0), long, 15), Some((Why::Quiet, Some(samples(55.0) as u64))));
     // Not written down that far, talked until a moment ago, or not wanted.
@@ -309,6 +551,12 @@ fn notices_when_everyone_has_left() {
     assert_eq!(forgotten(&book(1000.0, 500.0), long, 15), None);
     assert_eq!(forgotten(&book(1000.0, 50.0), long, 0), None);
     assert_eq!(forgotten(&book(1000.0, 900.0), samples(8.1 * 3600.0) as u64, 15), Some((Why::TooLong, None)));
+    // There is something, but no words: it takes longer, and what may be speech stays.
+    assert_eq!(forgotten(&noise(book(1000.0, 50.0), 950.0), long, 15), None);
+    assert_eq!(forgotten(&noise(book(2800.0, 50.0), 2750.0), long, 15), Some((Why::Quiet, Some(samples(2755.0) as u64))));
+    // Never any words: is the model deaf? Without any sound, all of it is kept, and that isn't much.
+    assert_eq!(forgotten(&noise(silent(2990.0), 2980.0), long, 15), None);
+    assert_eq!(forgotten(&silent(1000.0), long, 15), Some((Why::Quiet, None)));
 }
 
 #[test]

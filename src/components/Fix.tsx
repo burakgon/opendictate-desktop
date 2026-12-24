@@ -39,6 +39,12 @@ export function Fix({ trouble, primary }: { trouble: Trouble; primary?: boolean 
         </Button>
       );
     }
+    case "folder":
+      return (
+        <Button primary={primary} onClick={() => go({ page: "settings", tab: "meetings" })}>
+          Choose another folder
+        </Button>
+      );
     default:
       return null;
   }

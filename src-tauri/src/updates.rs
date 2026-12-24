@@ -4,12 +4,20 @@
 //! update, verify its signature against the public key in `tauri.conf.json`, install it and
 //! restart, when the user says so. Other packages (deb, rpm, AUR) link to the release page.
 
-use std::time::Duration;
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 use anyhow::{anyhow, Result};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
+
+use crate::{engine::Engine, meetings::Meetings};
 
 const RELEASES_URL: &str = "https://github.com/burakgon/opendictate-desktop/releases";
 const LATEST_API_URL: &str = "https://api.github.com/repos/burakgon/opendictate-desktop/releases/latest";
@@ -112,21 +120,38 @@ async fn latest_release(http: &reqwest::Client) -> Result<Option<UpdateInfo>> {
 }
 
 /// Downloads, verifies and installs the latest release, then restarts OpenDictate.
-/// Emits `od://update-progress` while downloading.
+/// Emits `od://update-progress` while downloading, and `od://update-failed` with the reason.
 pub async fn install(app: AppHandle) -> Result<()> {
+    static INSTALLING: AtomicBool = AtomicBool::new(false);
     if !self_updating() {
         return Err(anyhow!("This copy of OpenDictate can't update itself; download the new version from GitHub."));
     }
-    if app.try_state::<std::sync::Arc<crate::meetings::Meetings>>().is_some_and(|m| m.recording()) {
+    // Whoever asked first may have closed the window since.
+    if INSTALLING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    let result = replace_and_restart(&app).await;
+    INSTALLING.store(false, Ordering::SeqCst);
+    result.inspect_err(|e| drop(app.emit("od://update-failed", format!("{e:#}"))))
+}
+
+/// OpenDictate has to restart for an update.
+fn may_restart(app: &AppHandle) -> Result<()> {
+    if app.try_state::<Arc<Meetings>>().is_some_and(|m| m.recording()) {
         return Err(anyhow!("A meeting is being recorded. Update when it is over: OpenDictate has to restart for it."));
     }
+    Ok(())
+}
+
+async fn replace_and_restart(app: &AppHandle) -> Result<()> {
+    may_restart(app)?;
     let update = app.updater()?.check().await?.ok_or_else(|| anyhow!("OpenDictate is already up to date."))?;
     log::info!("downloading OpenDictate {}", update.version);
     let progress = app.clone();
     let mut downloaded = 0u64;
     let mut last_percent = u64::MAX;
-    update
-        .download_and_install(
+    let new = update
+        .download(
             move |chunk, total| {
                 downloaded += chunk as u64;
                 // About a hundred events, not one per network chunk.
@@ -139,6 +164,16 @@ pub async fn install(app: AppHandle) -> Result<()> {
             || log::info!("update downloaded"),
         )
         .await?;
+    // By now somebody may be dictating, which is over in a moment, or recording a meeting.
+    let engine = app.state::<Arc<Engine>>().inner().clone();
+    for _ in 0..600 {
+        if !engine.busy() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    may_restart(app)?;
+    update.install(new)?;
     log::info!("OpenDictate {} installed; restarting", update.version);
     app.restart();
 }

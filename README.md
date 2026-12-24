@@ -93,6 +93,8 @@ Models we suggest, with prices at OpenRouter in December 2026:
 
 The times are medians of twelve short dictations over a home connection, in English and Turkish.
 
+Telling voices apart takes a model that can do it. There are several at OpenRouter and at Mistral. OpenAI has one as well, but [shuts it down](https://developers.openai.com/api/docs/deprecations) on 26 February 2027.
+
 <details>
 <summary><b>Everything on your own computer</b></summary>
 
@@ -110,7 +112,7 @@ Take the latest version from the [releases page](https://github.com/burakgon/ope
 
 | | |
 | --- | --- |
-| **macOS** 11 or later | `.dmg`, for Apple silicon and for Intel. Signed and notarized. Recording calls needs macOS 14.4. |
+| **macOS** 12.3 or later | `.dmg`, for Apple silicon and for Intel. Signed and notarized. Recording calls needs macOS 14.4. |
 | **Linux** | `.AppImage` for any distribution, `.deb` for Debian and Ubuntu, `.rpm` for Fedora and openSUSE, and a [`PKGBUILD`](packaging/arch/PKGBUILD) for Arch |
 | **Windows** 10 or later | `-setup.exe` or `.msi`. Experimental, see below. |
 
@@ -128,13 +130,15 @@ At the first start it takes a minute to connect your models, check the microphon
 
 The Windows version is built and tested automatically, but few people have used it on a real computer so far. Please [tell us](https://github.com/burakgon/opendictate-desktop/issues) what works and what doesn't. SmartScreen warns about the installer because it isn't signed (*More info*, *Run anyway*). Text can't be pasted into apps that run as administrator.
 
+A call is recorded from the speakers or headphones that are the default in the sound settings of Windows. If your call app uses other ones, the others are missing from the recording.
+
 ### Linux
 
 Wayland (KDE Plasma, GNOME, Hyprland, Sway and others) and X11. To type into other apps and to see a single key such as Right Ctrl, OpenDictate needs access to `/dev/uinput` and `/dev/input`. It offers to set that up: a small udev rule gives the person sitting at the computer access, at once and without logging out.
 
 If you would rather not, choose *Desktop portal* for the shortcuts in the settings (key combinations only, on KDE Plasma, GNOME 48 and Hyprland), or bind `opendictate toggle` in your desktop's own settings.
 
-Recording calls uses `parec` from `pulseaudio-utils` (`libpulse` on Arch), which also works with PipeWire.
+Recording calls uses `parec` from `pulseaudio-utils` (`libpulse` on Arch), which also works with PipeWire. It records what goes to the default output.
 
 <details>
 <summary><b>Setting up the access by hand</b></summary>

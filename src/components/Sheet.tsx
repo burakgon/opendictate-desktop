@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref, useEffect, useImperativeHandle } from "react";
+import { isEnter } from "../lib/keys";
 import { keys } from "../lib/platform";
 import { Close, Search } from "./icons";
 import { cx } from "./ui";
@@ -36,7 +37,21 @@ export function Sheet({ children, foot, name, ref }: { children: ReactNode; foot
 /** Sent when the user wants to find something: the page puts the cursor in its search field. */
 export const FIND = "od-find";
 
-export function SearchField({ value, onChange, placeholder, onEnter, className }: { value: string; onChange: (v: string) => void; placeholder: string; onEnter?: (back: boolean) => void; className?: string }) {
+export function SearchField({
+  value,
+  onChange,
+  placeholder,
+  onEnter,
+  autoFocus,
+  className,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  onEnter?: (back: boolean) => void;
+  autoFocus?: boolean;
+  className?: string;
+}) {
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const find = () => {
@@ -54,6 +69,7 @@ export function SearchField({ value, onChange, placeholder, onEnter, className }
       <input
         ref={ref}
         type="text"
+        autoFocus={autoFocus}
         spellCheck={false}
         autoComplete="off"
         className="control field w-full !pl-[30px] !pr-7"
@@ -67,7 +83,7 @@ export function SearchField({ value, onChange, placeholder, onEnter, className }
             e.stopPropagation();
             onChange("");
             ref.current?.blur();
-          } else if (e.key === "Enter") onEnter?.(e.shiftKey);
+          } else if (isEnter(e)) onEnter?.(e.shiftKey);
         }}
       />
       {value && (
