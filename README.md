@@ -1,124 +1,143 @@
-<div align="center">
-
-<img src="assets/logo.svg" width="96" alt="OpenDictate logo" />
+<img src="assets/logo.svg" width="72" alt="" />
 
 # OpenDictate
 
-**Your voice, typed anywhere.**
+Type by talking, in any app. And when you meet, get back what was decided, who does what, and by when.
 
-Tap a key to dictate into any app. Hold it to tell AI what to do with the text you've selected.<br/>
-Open source, private by design, and powered by the models *you* choose.
+OpenDictate is a small open-source app for macOS, Linux and Windows. It has no server and wants no account of you: it works with the ChatGPT plan you may already pay for, with an API key of your own, or with a model on your own computer.
 
-[![Release](https://img.shields.io/github/v/release/burakgon/opendictate-desktop?style=flat-square&color=8b5cf6)](https://github.com/burakgon/opendictate-desktop/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-06b6d4?style=flat-square)](LICENSE)
-[![Linux](https://img.shields.io/badge/Linux-tested-22c55e?style=flat-square&logo=linux&logoColor=white)](#install)
-[![macOS](https://img.shields.io/badge/macOS-native-22c55e?style=flat-square&logo=apple&logoColor=white)](#macos)
-[![Windows](https://img.shields.io/badge/Windows-experimental-f59e0b?style=flat-square)](#install)
-[![CI](https://img.shields.io/github/actions/workflow/status/burakgon/opendictate-desktop/ci.yml?style=flat-square&label=CI)](https://github.com/burakgon/opendictate-desktop/actions)
-[![Stars](https://img.shields.io/github/stars/burakgon/opendictate-desktop?style=flat-square&color=f59e0b)](https://github.com/burakgon/opendictate-desktop/stargazers)
+**[Download](https://github.com/burakgon/opendictate-desktop/releases/latest)** &nbsp; [Meetings](#meetings) &nbsp; [Dictation](#dictation) &nbsp; [Models](#models-and-what-they-cost) &nbsp; [Installing](#installing) &nbsp; [Privacy](#privacy) &nbsp; [Changes](CHANGELOG.md)
 
-<img src="docs/hero.png" alt="OpenDictate: the app window and the floating overlay while listening, thinking and inserting" width="100%" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/meeting-dark.png" />
+  <img src="docs/meeting.png" alt="The summary of a meeting: an overview, the decisions, and what is to do, by whom and by when. Next to each sentence is the time at which it was said." />
+</picture>
 
-[**Download**](https://github.com/burakgon/opendictate-desktop/releases/latest) · [Features](#features) · [How it works](#how-it-works) · [Providers](#providers--models) · [Linux setup](#linux-setup) · [FAQ](#faq)
+## Meetings
 
-</div>
+Choose **Record** and say what it is:
 
----
+- **A call.** Zoom, Meet, Teams, a browser tab: whatever the computer plays, next to your microphone. No bot joins the call. If the others also come out of your loudspeakers and back into the microphone, that echo is recognised and left out. If colleagues sit next to you during the call, tick a box and they are told apart too.
+- **A meeting in the room.** One microphone on the table is enough. Voices are told apart and stay the same person from the first minute to the last.
+- **A recording** you already have, sound or video.
 
-OpenDictate brings the workflow of the Android keyboard [Dictate](https://github.com/DevEmperor/DictateKeyboard) to the desktop: a single key that **types what you say** — and, when you hold it, **does what you say** to the text you've selected. *“Make this more formal.” “Translate to Spanish.” “Turn this into bullet points.”* With nothing selected, it writes something new at your cursor: *“Draft a polite reply saying I'll be ten minutes late.”*
+What is said is written down while you talk, and you can take notes next to it. After you stop, the summary follows:
 
-It works in every app — your browser, editor, terminal, chat, email — because it simply pastes at your cursor like you would. There's no account, no subscription and no telemetry: you plug in an API key from OpenRouter, OpenAI, Groq or any OpenAI-compatible server (including a local Whisper), and your words go straight from your machine to the provider you picked.
+- **What came out of it**, in two to four sentences, then the decisions, what is to do, by whom and by when, the topics, and the questions that stayed open.
+- **Where it comes from.** Next to every sentence is the time at which it was said. Click it to hear the passage. The summary is written in two passes: the second one compares the first with the transcript and corrects what is wrong, missing, or more certain than it was in the meeting.
+- **Yours to change.** Click a sentence to edit it, tick off what is done, give a voice its name once and it is right everywhere. Nothing you changed is overwritten without asking.
+- **Questions.** "What exactly did Arjun promise?", "Write a follow-up e-mail." The answers say where they come from as well.
+- **Found again.** One search goes through the summaries, transcripts and notes of all meetings.
 
-<div align="center">
-<img src="docs/demo.gif" alt="Demo: tap to dictate an email reply, select it and hold to say “make it more formal and sign it from Burak”, then ask for a git command in a terminal" width="100%" />
-<br/><sub>Animated walkthrough. Every text in it is real output from OpenDictate's default prompts (GPT-6 Luna).</sub>
-</div>
+Copy a summary, save it as Markdown, or let OpenDictate keep a folder of Markdown files up to date, for Obsidian and the like. There are templates for one-on-ones, stand-ups, client calls, interviews and talks, and you can write your own. Meetings in any language work, and the summary can be in another one.
 
-## Features
+If the connection drops, the recording goes on and the rest is caught up on later. If the computer crashes, the recording is still there when OpenDictate starts again.
 
-- 🎙️ **Dictation everywhere.** Tap your hotkey, speak, tap again — the text appears at your cursor in any application.
-- 🪄 **Voice commands on your selection.** Hold the key (or double-tap it) and say what to do: rewrite, translate, summarize, fix grammar, change tone, extract action items, explain…
-- ✍️ **Generate at the cursor.** With nothing selected, a command writes new text: emails, replies, snippets, answers.
-- ⚡ **Fast.** About a second from “stop talking” to “text appears” — connections are pre-warmed while you speak, silence is trimmed, audio is sent as compact 16 kHz WAV, and models are asked not to “think” (stepping up automatically when a model insists).
-- 🧠 **Bring your own models.** OpenRouter (hundreds of models with one key), OpenAI, Groq, Mistral, Google Gemini, Anthropic, or any OpenAI-compatible endpoint — local Whisper servers, LM Studio, Ollama, vLLM.
-- ✨ **Formatting you can say.** Optional smart formatting cleans up punctuation, “um”s and false starts, and follows spoken instructions in any language: “new paragraph”, “bullet milk, bullet eggs”, “make that bold”, “put this in a table”, “scratch that”.
-- 🗣️ **Command word.** Start a normal dictation with a word of your choice — *“Jarvis, make this formal”* — and it runs as a command.
-- 🔁 **Keep talking.** Start the next dictation while the previous one is still being processed; results are typed in the order you spoke.
-- 🖥️ **Terminal-aware.** Detects when a terminal has focus (Konsole, GNOME Terminal, kitty, Alacritty, Ghostty, WezTerm, …) and pastes with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> — perfect for dictating prompts to CLI tools. (On macOS every app, terminals included, simply gets <kbd>⌘V</kbd>.)
-- 🛟 **Never lose your words.** If a transcription fails (say, your Wi-Fi drops), the recording is kept and can be retried with one click.
-- 🎧 **Quiet please.** Optionally pause music and videos while you speak (any MPRIS player on Linux), and get told when your microphone is muted.
-- ⚙️ **Quick actions.** One-click prompts like *Fix grammar*, *Make formal* or *Translate to English* for the selected text — from the tray, the app, or the CLI.
-- 🫧 **A gorgeous, unobtrusive overlay.** A floating pill with a live waveform that never steals focus. On Wayland it's a true layer-shell surface.
-- 🔒 **Private by design.** Keys, settings and history stay on your computer. No telemetry. Temporary clipboard contents are marked so clipboard managers don't record them, and your clipboard is restored after pasting.
-- 🐧 **First-class Linux.** Wayland (KDE Plasma, GNOME, Hyprland, Sway, …) and X11. Use *any* key — even a lone **Right Ctrl**, a mouse side button, or the new **Copilot key**.
-- 🍎 **A real Mac app.** A menu bar app with a native HUD that floats over full-screen apps and never steals focus, single-key shortcuts like **Right ⌘** or **fn**, your keyboard layout respected, the clipboard restored with images and rich text intact, and the selected text read without touching the clipboard. About 20 MB of memory while it waits.
-- 📝 **History & stats.** Search everything you've dictated; see words dictated and time saved.
-- 🧩 **Scriptable.** `opendictate toggle`, `opendictate command`, `opendictate action fix` — bind them anywhere.
-- 🔄 **Updates itself.** One click installs a new version (macOS, Windows and the Linux AppImage), verified against OpenDictate's signing key.
+> [!IMPORTANT]
+> Tell the others that you are recording. In many places you need their consent.
 
-<div align="center">
-<img src="docs/overlay-states.png" alt="Overlay states: dictating, voice command, working on the selection, inserted" width="100%" />
-</div>
+## Dictation
 
-## How it works
+There is one key: <kbd>Right ⌘</kbd> on a Mac, <kbd>Right Ctrl</kbd> on Linux. (On Windows there are two shortcuts, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> and the same with <kbd>Shift</kbd>.) You can choose others.
 
-| Gesture | What happens |
+| | |
 | --- | --- |
-| **Tap** the key | Start dictating. Tap again to stop — the text is typed at your cursor. |
-| **Hold** the key | Speak a command, release to run it on the selected text (or to write something new). |
-| **Double-tap** the key | Same as hold — handy for keys that can't be held, like the Copilot key. |
-| <kbd>Esc</kbd> | Cancel the current recording or request. |
-
-On Linux the default is a single key, <kbd>Right Ctrl</kbd>, for both; on macOS it is <kbd>Right ⌘</kbd>. On Windows <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>. You can pick any keys — one shared key, or separate keys for dictation and commands, each in *toggle*, *hold* or *tap-or-hold* mode.
-
-**Examples of voice commands**
+| **Tap** it | and speak. Tap again, and your words are typed where the cursor is. |
+| **Hold** it | and say what should happen to the text you have selected. If nothing is selected, something new is written. |
+| **Tap it twice** | instead of holding, for keys that can't be held, like the Copilot key. |
+| <kbd>Esc</kbd> | cancels. |
 
 | With text selected | With nothing selected |
 | --- | --- |
-| “Make this sound friendlier” | “Write a short thank-you note to the team” |
-| “Translate to German” | “What's the capital of Australia?” |
-| “Fix the grammar but keep my tone” | “Give me a regex that matches an email address” |
-| “Summarize in three bullet points” | “Draft a polite reply saying I'll be ten minutes late” |
+| "Make this sound friendlier" | "Write a short thank-you note to the team" |
+| "Translate it into German" | "A polite reply that I'll be ten minutes late" |
+| "Correct the grammar but keep my tone" | "A regex that matches an e-mail address" |
 
-## Install
+<img src="docs/strip.png" alt="The strip at the edge of the screen while dictating, during a command, when the text was typed, when a meeting is recorded and when its summary is ready" />
 
-Grab the latest build from the [**Releases page**](https://github.com/burakgon/opendictate-desktop/releases/latest).
+- **Every app**, because the text is simply pasted. Terminals get their own shortcut, and what was on your clipboard comes back afterwards.
+- **Cleaned up, if you like.** Punctuation, "um"s and false starts, and spoken instructions such as "new paragraph", "as a list" or "scratch that".
+- **A second or so** from the end of your sentence to the text. You can already speak the next one while the last is being written.
+- **Nothing is lost.** If a transcription fails, the recording is kept and can be tried again.
+- **Quick actions** for the selected text, such as correcting the spelling, from the menu bar or the command line.
+- **Names and terms** you use a lot are spelled the way you wrote them down.
 
-| Platform | Package |
+## Models, and what they cost
+
+Two kinds of work are done by models: turning **speech into text**, and working with the **text** (cleaning up, commands, summaries).
+
+**The text part can run on your ChatGPT plan.** With Plus or Pro, choose *Continue with ChatGPT*: OpenDictate then uses the plan instead of an API key, through the way OpenAI provides for open-source apps. You can see and limit its share in ChatGPT's settings. Turning speech into text isn't part of the plan, so you need one of the others for that.
+
+| | Speech | Text | |
+| --- | :---: | :---: | --- |
+| **ChatGPT** Plus or Pro | | ● | sign in, no key |
+| **OpenRouter** | ● | ● | one key for nearly all models: [get one](https://openrouter.ai/keys) |
+| **OpenAI** | ● | ● | [key](https://platform.openai.com/api-keys) |
+| **Mistral** | ● | ● | [key](https://console.mistral.ai/api-keys) |
+| **Groq** | ● | ● | [key](https://console.groq.com/keys) |
+| **Google Gemini** | | ● | [key](https://aistudio.google.com/apikey) |
+| **Anthropic** | | ● | [key](https://console.anthropic.com/settings/keys) |
+| **Your own server** | ● | ● | anything that speaks the OpenAI API |
+
+Models we suggest, with prices at OpenRouter in December 2026:
+
+| For | Model | |
+| --- | --- | --- |
+| Dictation | `openai/gpt-transcribe` | about $0.30 per hour of speech, 1.0 s for a sentence or two |
+| | `microsoft/mai-transcribe-2.5` | $0.10 per hour, 1.1 s |
+| | `mistralai/voxtral-mini-transcribe-3-1` | $0.20 per hour, 0.9 s |
+| | `openai/whisper-large-v3-turbo` | $0.02 per hour, 1.4 s |
+| Meetings | `microsoft/mai-transcribe-2.5` | $0.10 per hour, tells voices apart |
+| Cleaning up, commands | ChatGPT plan, or `anthropic/claude-haiku-5.5` | part of the plan, or a fraction of a cent each |
+| Summaries | ChatGPT plan, or `anthropic/claude-sonnet-5.6` | part of the plan, or some 15 cents for an hour-long meeting |
+
+The times are medians of twelve short dictations over a home connection, in English and Turkish.
+
+<details>
+<summary><b>Everything on your own computer</b></summary>
+
+Choose *Custom* and enter the address of any server that implements the OpenAI API:
+
+- for speech, anything with `POST /v1/audio/transcriptions`, such as [speaches](https://github.com/speaches-ai/speaches) (faster-whisper), LocalAI or a whisper.cpp server;
+- for text, anything with `POST /v1/chat/completions`, such as Ollama (`http://localhost:11434/v1`), LM Studio (`http://localhost:1234/v1`), llama.cpp or vLLM.
+
+Long meetings are read in smaller parts then, so that they fit into the memory of such models. Whisper doesn't tell voices apart: in a call you still see what you said and what the others said.
+</details>
+
+## Installing
+
+Take the latest version from the [releases page](https://github.com/burakgon/opendictate-desktop/releases/latest).
+
+| | |
 | --- | --- |
-| **Linux** | `.AppImage` (any distro) · `.deb` (Ubuntu, Debian, Mint, Pop!_OS) · `.rpm` (Fedora, openSUSE) · Arch: [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD) (`makepkg -si`) |
-| **macOS** 11+ | `.dmg` (Apple Silicon and Intel) — see [macOS](#macos) |
-| **Windows** ⚠️ experimental | `-setup.exe` or `.msi` |
+| **macOS** 11 or later | `.dmg`, for Apple silicon and for Intel. Signed and notarized. Recording calls needs macOS 14.4. |
+| **Linux** | `.AppImage` for any distribution, `.deb` for Debian and Ubuntu, `.rpm` for Fedora and openSUSE, and a [`PKGBUILD`](packaging/arch/PKGBUILD) for Arch |
+| **Windows** 10 or later | `-setup.exe` or `.msi`. Experimental, see below. |
 
-On first launch a short setup guides you through adding an API key, checking your microphone and trying your shortcut. OpenDictate then lives in your system tray (the menu bar on macOS). The icon is optional: turn it off under *Settings → Interface*, and start OpenDictate again whenever you want its window back.
-
-> [!WARNING]
-> **Windows is experimental and untested.** The Windows build compiles and passes the unit tests in CI, but nobody has run it on a real machine yet. Media pausing is Linux-only. If you try it, please [open an issue](https://github.com/burakgon/opendictate-desktop/issues) with what worked and what didn't.
->
-> **Windows:** SmartScreen will warn about the unsigned installer (*More info* → *Run anyway*). Text can't be pasted into apps running as administrator.
+At the first start it takes a minute to connect your models, check the microphone and try the shortcut. After that OpenDictate lives in the menu bar or the system tray. On macOS and Windows, and as an AppImage, it updates itself when you say so.
 
 ### macOS
 
-OpenDictate is a menu bar app: it has no Dock icon until you open its window, and quits from the menu bar or with <kbd>⌘Q</kbd> while its window is open.
+- **Microphone:** macOS asks the first time you dictate or record.
+- **System audio:** macOS asks the first time you record a call. OpenDictate listens to the computer's sound only while it records one.
+- **Accessibility** (System Settings, Privacy & Security): lets it paste into other apps, read the text you select, and watch single keys such as Right ⌘. Without it, texts are put on the clipboard.
+- **fn as the shortcut:** set *System Settings, Keyboard, Press 🌐 key to* to *Do Nothing*.
+- **Reminder:** if you like, OpenDictate asks whether to record when a call begins. It looks at which app uses the microphone, not at what is said.
 
-- **Permissions.** macOS asks for the **microphone** the first time you dictate, and the setup asks you to allow OpenDictate under **System Settings → Privacy & Security → Accessibility**. That one permission lets it paste into other apps, read the text you select, and watch single-key shortcuts such as Right ⌘. Without it, results are copied to the clipboard instead.
-- **Shortcuts.** <kbd>Right ⌘</kbd> by default: tap to dictate, hold (or double-tap) for a voice command. Any key works — a combination like <kbd>⌥ Space</kbd>, Right ⌥, **fn** (set *System Settings → Keyboard → “Press 🌐 key to”* to *Do Nothing*), or a mouse side button. <kbd>Esc</kbd> cancels.
-- **Automation.** Every CLI command is also a URL, for Shortcuts, Raycast, Alfred or scripts: `open opendictate://toggle`, `opendictate://command`, `opendictate://action/fix`, `opendictate://show/settings`.
-- **Signed and notarized.** OpenDictate is signed with a Developer ID and notarized by Apple, so it opens like any other app and macOS keeps its permissions when it updates. Versions up to 0.2.1 were not signed: after updating from one of them, allow OpenDictate under Accessibility once more (if it is still listed, remove it with **–** first).
+### Windows
 
-### Linux setup
+The Windows version is built and tested automatically, but few people have used it on a real computer so far. Please [tell us](https://github.com/burakgon/opendictate-desktop/issues) what works and what doesn't. SmartScreen warns about the installer because it isn't signed (*More info*, *Run anyway*). Text can't be pasted into apps that run as administrator.
 
-OpenDictate needs two things that Linux protects for good reasons, and the app offers a **one-click fix** for both (*Settings → Linux permissions*, or the first-run setup). It installs a small udev rule that gives **the user sitting at the computer** (via systemd-logind's `uaccess`) access to:
+### Linux
 
-1. **`/dev/uinput`**, a virtual keyboard to paste into other apps. Many desktops already allow this.
-2. **`/dev/input`**, to see your shortcut key. This is what makes single-key shortcuts (a lone Right Ctrl, a mouse side button) and true hold-to-talk possible.
+Wayland (KDE Plasma, GNOME, Hyprland, Sway and others) and X11. To type into other apps and to see a single key such as Right Ctrl, OpenDictate needs access to `/dev/uinput` and `/dev/input`. It offers to set that up: a small udev rule gives the person sitting at the computer access, at once and without logging out.
 
-It takes effect immediately, no log-out needed.
+If you would rather not, choose *Desktop portal* for the shortcuts in the settings (key combinations only, on KDE Plasma, GNOME 48 and Hyprland), or bind `opendictate toggle` in your desktop's own settings.
 
-Prefer not to grant keyboard access? Choose **Desktop portal** as the shortcut engine: shortcuts are registered with KDE Plasma / GNOME 48+ / Hyprland through the XDG GlobalShortcuts portal (key combinations only). Or bind `opendictate toggle` in your desktop's own shortcut settings.
+Recording calls uses `parec` from `pulseaudio-utils` (`libpulse` on Arch), which also works with PipeWire.
 
 <details>
-<summary>Manual setup commands</summary>
+<summary><b>Setting up the access by hand</b></summary>
 
 ```sh
 printf '%s\n' \
@@ -131,154 +150,76 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=input --subsystem-match=misc --action=change
 ```
 
-The file name must sort before `73-seat-late.rules`. Alternatively, add yourself to the `input` group and log in again.
+The name of the file has to sort before `73-seat-late.rules`. Or add yourself to the `input` group and log in again.
 
-The floating overlay uses [`gtk-layer-shell`](https://github.com/wmww/gtk-layer-shell) when it's installed (`gtk-layer-shell` on Arch/Fedora, `libgtk-layer-shell0` on Debian/Ubuntu).
+The strip at the edge of the screen uses [gtk-layer-shell](https://github.com/wmww/gtk-layer-shell) on Wayland (`gtk-layer-shell` on Arch and Fedora, `libgtk-layer-shell0` on Debian and Ubuntu).
 </details>
 
-## Providers & models
+## From the command line
 
-You only need **one** key. [OpenRouter](https://openrouter.ai/keys) is the easiest start: one key gives you fast Whisper-class transcription *and* every major LLM.
-
-| Provider | Speech-to-text | Commands & polish | Get a key |
-| --- | :---: | :---: | --- |
-| **OpenRouter** | ✅ | ✅ | [openrouter.ai/keys](https://openrouter.ai/keys) |
-| OpenAI | ✅ | ✅ | [platform.openai.com](https://platform.openai.com/api-keys) |
-| Groq | ✅ | ✅ | [console.groq.com](https://console.groq.com/keys) |
-| Mistral | ✅ | ✅ | [console.mistral.ai](https://console.mistral.ai/api-keys) |
-| Google Gemini | — | ✅ | [aistudio.google.com](https://aistudio.google.com/apikey) |
-| Anthropic | — | ✅ | [console.anthropic.com](https://console.anthropic.com/settings/keys) |
-| Custom (OpenAI-compatible) | ✅ | ✅ | your server |
-
-**Good defaults** (what we measured on a regular home connection):
-
-| Job | Model | Typical latency | Cost |
-| --- | --- | --- | --- |
-| Dictation (default) | `openai/gpt-transcribe` | ~1 s | ≈ $0.30 per hour of speech |
-| Cheapest dictation | `openai/whisper-large-v3-turbo` | ~1–1.5 s | ≈ $0.01 per hour of speech |
-| Fastest dictation (English & European languages) | `nvidia/parakeet-tdt-0.6b-v3` | ~0.6 s | very low |
-| Commands & formatting (default) | `anthropic/claude-haiku-5.5`, thinking off | ~1 s | fractions of a cent |
-| Alternatives | `openai/gpt-6-luna` · `google/gemini-3.5-flash-lite` | ~1 s | fractions of a cent |
-
-All IDs are OpenRouter's; with a direct OpenAI key use `gpt-transcribe` and `gpt-6-luna`, with an Anthropic key `claude-haiku-5-5`. Multilingual tip: `gpt-transcribe`, `gpt-4o-mini-transcribe`, Voxtral and MAI-Transcribe 2 handle languages like Turkish perfectly, while Parakeet is best kept for English and major European languages.
-
-The model pickers list everything your provider offers, with recommended picks on top — or type any model ID.
-
-<details>
-<summary><b>Fully local / offline setup</b></summary>
-
-Point the **Custom** provider at any server that implements the OpenAI API:
-
-- Speech-to-text: anything exposing `POST /v1/audio/transcriptions` — e.g. [speaches](https://github.com/speaches-ai/speaches) (faster-whisper), LocalAI, or a whisper.cpp server.
-- Commands: anything exposing `POST /v1/chat/completions` — e.g. Ollama (`http://localhost:11434/v1`), LM Studio (`http://localhost:1234/v1`), llama.cpp server or vLLM.
-
-Then pick *Custom* in the Dictation and Commands pages and type your model names.
-</details>
-
-## Screenshots
-
-<table>
-  <tr>
-    <td><img src="docs/screenshots/commands.png" alt="Voice commands page" /></td>
-    <td><img src="docs/screenshots/dictation.png" alt="Dictation settings" /></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/history.png" alt="History" /></td>
-    <td><img src="docs/screenshots/settings.png" alt="Settings" /></td>
-  </tr>
-</table>
-
-## Command line
-
-Everything can be scripted or bound to your desktop's shortcuts. Commands are sent to the running instance (which is started if needed). On macOS use the URLs (`open opendictate://toggle`) or `/Applications/OpenDictate.app/Contents/MacOS/opendictate toggle`:
+Commands go to the running app, which is started if need be. On a Mac every command is also a URL, for Shortcuts, Raycast and the like: `open opendictate://toggle`, `open opendictate://meeting/call`.
 
 ```text
-opendictate toggle            Start or stop dictation
-opendictate command           Start or stop a voice command
-opendictate stop              Stop recording and process it
-opendictate cancel            Cancel recording / processing
-opendictate retry             Retry the last recording whose transcription failed
-opendictate action <id>       Apply a quick action to the selection (fix, formal, shorter, english, bullets, explain, …)
-opendictate show [page]       Open the window (home, dictation, commands, providers, history, settings)
-opendictate update            Install the latest version and restart (macOS, Windows, AppImage)
-opendictate --hidden          Start in the background, without opening the window
+opendictate toggle            start dictating, or stop
+opendictate command           start a spoken command, or stop
+opendictate stop | cancel     stop and write it down, or throw it away
+opendictate retry             try the last failed transcription again
+opendictate action <id>       a quick action for the selected text: fix, formal, shorter, english, bullets, explain
+opendictate meeting [what]    record a meeting, or end it: call, room, stop, pause, resume, mute, unmute
+opendictate show [page]       open the window: meetings, dictations, dictation, commands, meeting-settings, models, settings
+opendictate update            install the latest version and restart (macOS, Windows, AppImage)
+opendictate --hidden          start in the background
 ```
 
 ## Privacy
 
-- Audio and text are sent **only** to the provider you configure, only when you use a shortcut.
-- API keys, settings and history are stored locally (`~/.config/io.github.burakgon.OpenDictate/` and `~/.local/share/io.github.burakgon.OpenDictate/` on Linux) with owner-only permissions. History can be turned off.
-- Your clipboard is restored after pasting, and temporary clipboard contents are flagged so clipboard managers (Klipper, Windows clipboard history, macOS clipboard tools) don't keep them.
-- No analytics, no telemetry, no account. The only other request is an optional once-a-day look at OpenDictate's latest GitHub release (Settings → Interface). An update is downloaded only when you click *Update*, and installed only if its signature matches OpenDictate's signing key.
+- Sound and text go to the providers you chose, and to nobody else. There is no telemetry.
+- Meetings, dictations, settings and keys are files on your computer that only you can read. The sound of a meeting is deleted after 30 days, or whenever you say.
+- What passes through the clipboard is marked so that clipboard managers don't keep it.
+- Once a day OpenDictate looks on GitHub whether there is a new version. You can turn that off. Updates are only installed when you ask for it, and only if they carry the right signature.
 
-## FAQ
+## Questions
 
 <details>
-<summary><b>Text isn't inserted, but I hear the sounds</b></summary>
+<summary><b>I hear the sounds, but no text appears</b></summary>
 
-OpenDictate pastes with <kbd>Ctrl</kbd>+<kbd>V</kbd>, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> when it detects a terminal (KDE Plasma, Hyprland, Sway and X11; GNOME on Wayland doesn't tell apps which window is focused). If an app needs something else, pick a fixed *paste shortcut* in Settings → Output — <kbd>Shift</kbd>+<kbd>Insert</kbd> works almost everywhere on Linux. On Linux also check *Settings → Linux permissions*. The text is always left on your clipboard if pasting isn't possible.
+OpenDictate pastes with <kbd>Ctrl</kbd>+<kbd>V</kbd>, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> where it sees a terminal (on KDE Plasma, Hyprland, Sway and X11; GNOME on Wayland doesn't tell which window is in front). If an app needs something else, choose a fixed shortcut under *Settings, Dictation*: <kbd>Shift</kbd>+<kbd>Insert</kbd> works nearly everywhere on Linux. If pasting isn't possible at all, the text is on your clipboard.
 </details>
 
 <details>
-<summary><b>How does it read my selection?</b></summary>
+<summary><b>How does it read what I selected?</b></summary>
 
-When you run a command, OpenDictate briefly presses the copy shortcut and reads the result, then restores your clipboard. On Linux you can switch to the *primary selection* instead (no key presses). If nothing is selected, the command writes new text at your cursor.
+Where an app offers it, through the accessibility interface of macOS. Otherwise it presses the shortcut for copying, reads the result and puts your clipboard back. On Linux it can use the primary selection instead.
 </details>
 
 <details>
-<summary><b>My key only “taps”, I can't hold it (Copilot key)</b></summary>
+<summary><b>Whisper writes "Thank you." although I said nothing</b></summary>
 
-Some keys — like the Copilot key on recent laptops — send a press and release instantly no matter how long you hold them. Use **double-tap** for commands: double-tap, speak, tap once more.
+Whisper does that with silence. OpenDictate skips silent recordings and filters the most common of these phrases. Other models don't do it.
 </details>
 
 <details>
-<summary><b>Whisper sometimes writes “Thank you.” when I said nothing</b></summary>
+<summary><b>The strip is hidden behind other windows on Linux</b></summary>
 
-That's a known Whisper quirk on silence. OpenDictate detects silent recordings and skips them, and filters the most common phantom phrases.
+Install `gtk-layer-shell`. GNOME doesn't support it: there the strip is an ordinary window. You can also turn it off.
 </details>
 
-<details>
-<summary><b>The overlay doesn't appear above other windows (Linux)</b></summary>
+## Building it
 
-Install `gtk-layer-shell` (see [Linux setup](#linux-setup)). Without it the overlay is a regular always-on-top window. On GNOME, which doesn't support layer-shell, the overlay is shown as a normal window. You can also turn the overlay off.
-</details>
-
-## Building from source
-
-Requirements: [Rust](https://rustup.rs) (stable), [Node.js](https://nodejs.org) 20+, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. On Linux you also need the ALSA headers (`libasound2-dev` / `alsa-lib`).
+You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 20 or later, and what [Tauri needs](https://v2.tauri.app/start/prerequisites/) on your system; on Linux also the ALSA headers (`libasound2-dev` or `alsa-lib`).
 
 ```sh
 git clone https://github.com/burakgon/opendictate-desktop.git
 cd opendictate-desktop
 npm install
-npm run tauri dev       # run in development
-npm run tauri build     # build installers into src-tauri/target/release/bundle
+npm run tauri dev       # the app, while you work on it
+npm run tauri build     # installers in src-tauri/target/release/bundle
 ```
 
-Run the Rust tests with `cargo test --manifest-path src-tauri/Cargo.toml`.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to test it, how the code is laid out and how a release is made. Help is welcome, most of all from people on Windows, GNOME and Hyprland.
 
-### Project layout
+## Thanks
 
-```text
-src/                 React + TypeScript UI (main window and overlay)
-src-tauri/src/
-  engine.rs          state machine: hotkeys → record → transcribe → think → insert
-  audio.rs           capture, resampling, silence detection, WAV, UI sounds
-  providers.rs       speech-to-text and chat clients for OpenAI-compatible APIs
-  hotkeys/           evdev, XDG portal, native global-shortcut and macOS event-tap backends
-  output.rs          clipboard, selection capture and key injection (uinput / enigo / CoreGraphics)
-  overlay.rs         the floating pill (wlr-layer-shell on Wayland, a native HUD on macOS)
-  macos/             AppKit HUD, pasteboard, key events, permissions and sounds for macOS
-```
-
-## Contributing
-
-Issues and pull requests are welcome! Especially valuable: testing on Windows, GNOME and Hyprland, new provider presets, translations of the UI, and offline speech recognition. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Acknowledgements
-
-Inspired by [Dictate](https://github.com/DevEmperor/DictateKeyboard) by DevEmperor, the Android keyboard that pioneered “dictate, or speak a command”. Built with [Tauri](https://tauri.app), [React](https://react.dev), [cpal](https://github.com/RustAudio/cpal), [evdev](https://github.com/emberian/evdev), [ashpd](https://github.com/bilelmoussaoui/ashpd) and [arboard](https://github.com/1Password/arboard).
-
-## License
+To [Dictate](https://github.com/DevEmperor/DictateKeyboard) by DevEmperor, the Android keyboard that this began with, and to the people behind [Tauri](https://tauri.app), [React](https://react.dev), [cpal](https://github.com/RustAudio/cpal), [Symphonia](https://github.com/pdeljanov/Symphonia), [evdev](https://github.com/emberian/evdev), [ashpd](https://github.com/bilelmoussaoui/ashpd) and [arboard](https://github.com/1Password/arboard).
 
 [MIT](LICENSE) © Burak Gon

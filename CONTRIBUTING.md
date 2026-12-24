@@ -14,8 +14,32 @@ Useful commands:
 ```sh
 npm run typecheck                                   # TypeScript
 cargo test --manifest-path src-tauri/Cargo.toml     # Rust unit tests
-cargo clippy --manifest-path src-tauri/Cargo.toml   # lints
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings   # lints, as CI runs them
 ```
+
+### The window without the app
+
+`npm run dev` and a browser at <http://localhost:1420> are enough to work on the window: it then talks to a stand-in
+for the backend with made-up meetings (`src/dev/mock.ts`), which is left out of real builds. The part after `#` is the
+page, and a few options show what is hard to get to otherwise:
+
+| Address | Shows |
+| --- | --- |
+| `/#meeting/demo`, `/#models`, `/#meeting-settings` | a page directly |
+| `/?scene=empty`, `/?scene=welcome`, `/?scene=trouble` | no meetings yet, the first start, everything that can go wrong |
+| `/?record`, `/?record=room&from=1200` | a recording that is running |
+| `/?os=linux` | the window as on Linux and Windows |
+| `/overlay.html` | the strip at the edge of the screen in all its states |
+
+The strip on macOS is a native one. `OD_STRIPS=/some/folder cargo run --manifest-path src-tauri/Cargo.toml` draws all its
+states into pictures there.
+
+### Meetings without a meeting
+
+`OPENDICTATE_TEST_AUDIO` and `OPENDICTATE_TEST_SYSTEM_AUDIO` (below) stand in for the microphone and for the computer's
+sound, so a call can be played through the whole app. `src-tauri/src/meetings/rehearsal.rs` does the same without the app:
+it takes WAV files and prints the transcript and the summary that real models make of them. Use it when you change
+something about cutting, matching voices or the prompts.
 
 Set `RUST_LOG=opendictate_lib=debug` to see what the engine is doing (hotkey events, timings, …).
 
@@ -29,7 +53,36 @@ inherits the terminal's Accessibility and microphone permissions, whereas the ap
 | --- | --- |
 | `RUST_LOG=opendictate_lib=debug` | Verbose logs |
 | `OPENDICTATE_TEST_AUDIO=/path/to.wav` | Use this WAV instead of the microphone (it is never opened) - for testing the pipeline |
+| `OPENDICTATE_TEST_SYSTEM_AUDIO=/path/to.wav` | The same for what the computer plays during a call |
 | `OPENDICTATE_NO_LAYER_SHELL=1` | Show the overlay as a regular window instead of a Wayland layer surface |
+
+### Where things are
+
+```text
+src/                   the window (React, TypeScript): pages/, components/, lib/
+  overlay.tsx          the strip at the edge of the screen on Linux and Windows
+  dev/                 the stand-in for the backend
+src-tauri/src/
+  engine.rs            dictation: shortcut, record, transcribe, clean up or carry out, insert
+  providers.rs         speech-to-text and chat clients for OpenAI-compatible APIs
+  chatgpt.rs           signing in with ChatGPT and using its plan
+  llm.rs               one way to ask any language model
+  audio.rs             the microphone, resampling, silence, WAV
+  output.rs            the clipboard, reading the selection, pressing keys
+  hotkeys/             evdev, XDG portal, native shortcuts, macOS event tap
+  macos/               strip, pasteboard, keys, permissions, the computer's sound
+  meetings/
+    mod.rs             the life of a meeting, from recording to summary
+    capture.rs         microphone and computer sound, side by side and in step
+    echo.rs            takes the others out of the microphone
+    speech.rs          finds pauses, to cut the sound where nobody speaks
+    transcribe.rs      pieces to text, and the same voice to the same person
+    stt.rs             what each speech model can do
+    summary.rs         draft, check, long meetings in parts, answers to questions
+    store.rs           the files, and searching them
+    export.rs          Markdown and rich text
+assets/icons/          the drawings behind src-tauri/icons (Assets.car is made of OpenDictate.icon with actool)
+```
 
 ## Releasing
 
@@ -89,8 +142,11 @@ the keychain and replaces the certificate secrets. Notarization secrets stay as 
 
 - Keep the app fast: nothing should block the hotkey → record → insert path.
 - Keep it private: never send data anywhere except the provider the user configured.
+- Keep it quiet: the window has one grid (who and when in the margin, the rest beside it), the system's font, and two
+  colours that mean something: red is recording, amber needs the user. No icons for decoration, no animation for its own sake.
+- Say it plainly: texts are short, name what happened, and say what to do about it.
 - Match the existing code style; run the checks above before opening a PR.
-- For UI changes, please include a screenshot.
+- For UI changes, please include a screenshot, in light and dark.
 
 ## Reporting bugs
 
