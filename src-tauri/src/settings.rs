@@ -68,7 +68,7 @@ impl Default for ModelRef {
 }
 
 impl ModelRef {
-    fn new(provider: &str, model: &str) -> Self {
+    pub fn new(provider: &str, model: &str) -> Self {
         Self { provider: provider.into(), model: model.into() }
     }
 }

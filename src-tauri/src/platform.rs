@@ -272,3 +272,65 @@ pub fn open_shortcut_settings() -> anyhow::Result<()> {
         Ok(())
     }
 }
+
+/// Keeps the computer from going to sleep by itself until it is dropped.
+#[must_use]
+pub struct Awake {
+    #[cfg(target_os = "linux")]
+    _session: Option<zbus::blocking::Connection>,
+}
+
+/// Call and drop it on the same thread.
+pub fn keep_awake(reason: &'static str) -> Awake {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::system::keep_awake(Some(reason));
+        Awake {}
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = reason;
+        sleep_state(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+        Awake {}
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // The desktop drops the request when the connection closes.
+        let ask = || -> zbus::Result<zbus::blocking::Connection> {
+            let session = zbus::blocking::Connection::session()?;
+            session.call_method(
+                Some("org.freedesktop.ScreenSaver"),
+                "/org/freedesktop/ScreenSaver",
+                Some("org.freedesktop.ScreenSaver"),
+                "Inhibit",
+                &("OpenDictate", reason),
+            )?;
+            Ok(session)
+        };
+        Awake { _session: ask().map_err(|e| log::info!("the desktop can't be kept awake: {e}")).ok() }
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        crate::macos::system::keep_awake(None);
+        #[cfg(target_os = "windows")]
+        sleep_state(ES_CONTINUOUS);
+    }
+}
+
+#[cfg(target_os = "windows")]
+const ES_CONTINUOUS: u32 = 0x8000_0000;
+#[cfg(target_os = "windows")]
+const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+
+#[cfg(target_os = "windows")]
+fn sleep_state(flags: u32) {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetThreadExecutionState(flags: u32) -> u32;
+    }
+    // SAFETY: takes flags only; applies to the calling thread.
+    unsafe { SetThreadExecutionState(flags) };
+}

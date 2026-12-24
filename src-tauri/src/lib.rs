@@ -2,13 +2,17 @@
 
 mod active_app;
 mod audio;
+mod chatgpt;
 mod commands;
 mod engine;
+mod files;
 mod history;
 mod hotkeys;
+mod llm;
 #[cfg(target_os = "macos")]
 mod macos;
 mod media;
+mod meetings;
 mod notify;
 mod output;
 mod overlay;
@@ -25,10 +29,12 @@ use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 
 use crate::{
     audio::Recorder,
+    chatgpt::ChatGpt,
     commands::AppState,
     engine::{Engine, Input, Trigger},
     history::History,
     hotkeys::{manager::HotkeyManager, HotkeyEvent},
+    llm::Llm,
     settings::Settings,
 };
 
@@ -153,7 +159,10 @@ pub fn run() {
 
         let settings = Arc::new(RwLock::new(settings));
         let history = Arc::new(History::load(data_dir.join("history.json")));
-        let (engine, rx) = Engine::new(handle.clone(), settings.clone(), history);
+        let http = providers::client();
+        let chatgpt = Arc::new(ChatGpt::load(config_dir.join("chatgpt.json"), http.clone()));
+        let llm = Llm { http, chatgpt };
+        let (engine, rx) = Engine::new(handle.clone(), settings.clone(), history, llm);
         app.manage(engine.clone());
         tauri::async_runtime::spawn(engine.clone().run(rx));
 
