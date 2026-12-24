@@ -88,7 +88,7 @@ pub struct Meeting {
     /// The record was changed by hand.
     pub edited: bool,
     pub asked: Vec<Asked>,
-    /// What the people who spoke are called, in the order they were heard.
+    /// What the people who spoke are called, in the order they were heard; "Me" is the user.
     pub people: Vec<String>,
     /// The Markdown file kept for it, see `MeetingSettings::folder`.
     pub file: Option<PathBuf>,
@@ -206,7 +206,7 @@ impl Store {
         let result = f(Arc::make_mut(&mut t));
         if t != before {
             // A meeting that was deleted meanwhile must not come back.
-            self.change(id, |m| m.people = t.people().iter().map(|p| p.label()).collect())?;
+            self.change(id, |m| m.people = t.people().iter().map(|p| if p.me { "Me".into() } else { p.label() }).collect())?;
             files::write_json(&self.dir(id).join(TRANSCRIPT), &*t)?;
             open[0].1 = t;
         }

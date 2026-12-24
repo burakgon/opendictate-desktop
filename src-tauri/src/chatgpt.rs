@@ -598,18 +598,12 @@ fn error_param(body: &str) -> String {
 }
 
 fn failure(status: u16, body: &str) -> anyhow::Error {
-    let v: Value = serde_json::from_str(body).unwrap_or_default();
-    let message = ["/error/message", "/response/error/message", "/message", "/detail"]
-        .iter()
-        .find_map(|p| v.pointer(p).and_then(Value::as_str))
-        .map(str::to_string)
-        .unwrap_or_else(|| body.chars().take(200).collect());
     match error_code(body).as_str() {
         "subscription_sharing_usage_limit_exceeded" => Problem::UsageLimit.into(),
         "subscription_sharing_user_not_eligible" => Problem::NotEligible.into(),
         "chatpass_v2_scope_not_authorized" | "chatpass_v2_invalid_authorization_context" => Problem::PlanOff.into(),
         _ if status == 401 => Problem::SignedOut.into(),
-        _ => anyhow!("ChatGPT request failed ({status}): {message}"),
+        _ => crate::providers::refused("ChatGPT", status, body).into(),
     }
 }
 
