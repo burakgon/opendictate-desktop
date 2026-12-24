@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn add_and_limit() {
-        let dir = std::env::temp_dir().join(format!("od-hist-{}", now_ms()));
+        let dir = std::env::temp_dir().join(format!("od-hist-{}", std::process::id()));
         let h = History::load(dir.join("history.json"));
         for i in 0..5 {
             h.add(Entry { text: format!("entry {i}"), ..Default::default() }, true, 3);
