@@ -323,7 +323,10 @@ fn subtract(y: &[Complex32], echo: &[Complex32], count: usize) -> Option<Vec<Com
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::meetings::speech::tests::{hiss, voice};
+    use crate::meetings::speech::{
+        self,
+        tests::{hiss, voice},
+    };
 
     /// Plays `audio` in a small room: a cheap speaker, a delay, and walls.
     pub fn room(audio: &[f32], level: f32, delay: f32) -> Vec<f32> {
@@ -404,6 +407,20 @@ pub mod tests {
         assert!(kept.abs() < 1.0, "user only: {kept} dB");
         let both = db(part(&clean, 8.5, 11.5), part(&user, 8.5, 11.5));
         assert!(both.abs() < 3.0, "both: {both} dB");
+    }
+
+    #[test]
+    fn leftovers_are_not_speech() {
+        let far = [voice(6.0, 0.3, 210.0), silence(4.0), voice(6.0, 0.3, 190.0)].concat();
+        let far: Vec<f32> = far.iter().zip(hiss(16.0, 0.05)).map(|(v, n)| v + n * v.abs().min(0.2) * 3.0).collect();
+        // The user speaks once in between, and says a word while the others speak.
+        let user = [silence(7.0), voice(2.0, 0.2, 110.0), silence(4.0), voice(0.8, 0.2, 110.0), silence(2.2)].concat();
+        let mic = mix(&[&user, &room(&far, 0.6, 0.06), &hiss(16.0, 0.0008)]);
+        let clean = cancel(&mic, &far).unwrap();
+        let found: Vec<(f32, f32)> = speech::find_in_rest(&clean, &mic).iter().map(|r| (speech::secs(r.start), speech::secs(r.end))).collect();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].0 > 6.5 && found[0].1 < 9.7, "{found:?}");
+        assert!(found[1].0 > 12.4 && found[1].1 < 14.6, "{found:?}");
     }
 
     #[test]

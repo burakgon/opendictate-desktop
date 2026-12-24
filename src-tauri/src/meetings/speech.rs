@@ -47,13 +47,26 @@ fn percentile(values: impl Iterator<Item = f32>, p: f32) -> f32 {
 /// The stretches with speech in them. Rather one too many than a quiet voice lost: this only has
 /// to spare the model long silences, which cost time and make some of them invent words.
 pub fn find(samples: &[f32]) -> Vec<Range<usize>> {
+    find_where(samples, |_, _| true)
+}
+
+/// The same in a recording that an echo was taken out of. Where next to nothing remained of what
+/// the microphone heard, that is a leftover and not somebody speaking.
+pub fn find_in_rest(rest: &[f32], heard: &[f32]) -> Vec<Range<usize>> {
+    let before = loudness(heard);
+    let mut found = find_where(rest, |i, loud| before.get(i).is_none_or(|b| loud > b * 0.25));
+    found.retain(|r| heard.get(r.clone()).is_none_or(|h| rms(&rest[r.clone()]) > rms(h) * 0.15));
+    found
+}
+
+fn find_where(samples: &[f32], counts: impl Fn(usize, f32) -> bool) -> Vec<Range<usize>> {
     let loud = loudness(samples);
     // Stretches of pure zeros (nothing playing, a muted microphone) say nothing about the room.
     let floor = percentile(loud.iter().copied().filter(|v| *v > 1e-5), 0.10);
     let threshold = (floor * 2.5).clamp(0.0012, 0.02);
     let (merge, before, after) = (50, 13, 18); // frames: 1 s, 260 ms, 360 ms
     let mut found: Vec<(usize, usize, usize)> = Vec::new(); // first frame, last frame, loud frames
-    for (i, _) in loud.iter().enumerate().filter(|(_, v)| **v > threshold) {
+    for (i, _) in loud.iter().enumerate().filter(|(i, v)| **v > threshold && counts(*i, **v)) {
         match found.last_mut() {
             Some((_, last, count)) if i - *last <= merge => (*last, *count) = (i, *count + 1),
             _ => found.push((i, i, 1)),

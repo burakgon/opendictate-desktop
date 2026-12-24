@@ -267,16 +267,15 @@ impl Scribe {
         let done = book.done;
         let prepared = tokio::task::spawn_blocking(move || -> Result<_> {
             let Some(range) = this.next(done, available, ended) else { return Ok(None) };
-            let mut mic = Track::Mic.read(&this.dir, range.clone())?;
-            let mut system = vec![];
-            let mut speakers = false;
-            if this.computer {
-                system = Track::System.read(&this.dir, range.clone())?;
-                if let Some(clean) = echo::cancel(&mic, &system) {
-                    mic = clean;
-                    speakers = true;
-                }
-            }
+            let heard = Track::Mic.read(&this.dir, range.clone())?;
+            let system = if this.computer { Track::System.read(&this.dir, range.clone())? } else { vec![] };
+            let clean = echo::cancel(&heard, &system);
+            let speakers = clean.is_some();
+            let mic = match clean {
+                Some(clean) => (speech::find_in_rest(&clean, &heard), clean),
+                None => (speech::find(&heard), heard),
+            };
+            let system = (speech::find(&system), system);
             Ok(Some((range, mic, system, speakers)))
         })
         .await??;
@@ -308,11 +307,10 @@ impl Scribe {
         Ok(Some(piece))
     }
 
-    async fn listen(&self, book: &Transcript, track: Track, audio: Vec<f32>, from: u64) -> Result<Answer> {
+    /// Has the stretches with speech written down that were found in `audio`, which begins at
+    /// sample `from` of the recording.
+    async fn listen(&self, book: &Transcript, track: Track, (found, audio): (Vec<Range<usize>>, Vec<f32>), from: u64) -> Result<Answer> {
         let from = from as usize;
-        let audio = Arc::new(audio);
-        let searched = audio.clone();
-        let found = tokio::task::spawn_blocking(move || speech::find(&searched)).await?;
         if found.is_empty() {
             return Ok(Answer::default());
         }
