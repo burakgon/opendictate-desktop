@@ -2,6 +2,33 @@
 
 All notable changes to OpenDictate are documented here.
 
+## [0.3.0] - 2026-12-24
+
+### Meetings
+- OpenDictate records meetings and writes down what came out of them: an overview, the decisions, what is to do, by whom and by when, the topics and the open questions.
+- **Calls** are recorded from the computer's sound and your microphone, whatever app they take place in; no bot joins. What comes out of the loudspeakers and back into the microphone is recognised and left out. **Meetings in the room** need one microphone. **Recordings** you already have, sound or video, can be opened too.
+- Voices are told apart and stay the same person throughout. Names are taken from the conversation where someone introduces themselves; name a voice yourself and it is right everywhere.
+- Every sentence of a summary shows when it was said, and plays the passage when you click it. A second pass compares the draft with the transcript and corrects it.
+- Everything can be edited. Ask questions about a meeting, have a follow-up e-mail written, search all meetings at once, copy, save as Markdown, or keep a folder of Markdown files up to date.
+- Templates for team meetings, one-on-ones, stand-ups, client calls, interviews, talks and brainstorming, and your own.
+- A recording survives a crash, a lost connection and a change of headset. It ends by itself after 15 minutes without a word.
+- On macOS, OpenDictate can ask whether to record when a call begins (off at first). Recording calls needs macOS 14.4 or later; on Linux it needs `parec`, from `pulseaudio-utils`.
+- `opendictate meeting [call|room|stop|pause|resume|mute|unmute]`, the same as `opendictate://` URLs, a shortcut of your choice, and entries in the tray and app menus.
+
+### ChatGPT
+- Sign in with ChatGPT and let your Plus or Pro plan clean up dictations, carry out commands and write summaries, without an API key. Turning speech into text isn't part of the plan and still needs a provider.
+
+### Design
+- A new window, a new strip at the edge of the screen, a new icon. Light and dark, following the system.
+- What is dictated, meetings and settings are one step away, and the settings explain themselves in plain words. The setup at the first start is shorter.
+- When something goes wrong, OpenDictate says what happened and what to do about it instead of quoting status codes.
+
+### Changed
+- New suggestions for models, by what we measured. The models you chose are kept.
+
+### Fixed
+- Your list of names and terms had no effect on speech recognition through OpenRouter. It is now passed on to every model that takes one.
+
 ## [0.2.5] - 2026-12-01
 
 ### Fixed

@@ -12,11 +12,10 @@ type Catalog = Partial<Record<ProviderId, Suggestion[]>>;
 /** Shown above the full list of a provider. The first one is what a new user gets. */
 const DICTATION: Catalog = {
   openrouter: [
-    { id: "microsoft/mai-transcribe-2.5", name: "MAI-Transcribe 2.5", note: "Accurate in many languages" },
     { id: "openai/gpt-transcribe", name: "GPT Transcribe", note: "Accurate and quick" },
+    { id: "microsoft/mai-transcribe-2.5", name: "MAI-Transcribe 2.5", note: "Just as good, a third of the price" },
+    { id: "mistralai/voxtral-mini-transcribe-3-1", name: "Voxtral Mini Transcribe 3.1", note: "The quickest" },
     { id: "elevenlabs/scribe-v3", name: "ElevenLabs Scribe v3", note: "Accurate" },
-    { id: "mistralai/voxtral-mini-transcribe-3-1", name: "Voxtral Mini Transcribe 3.1", note: "Quick" },
-    { id: "cohere/transcribe-2", name: "Cohere Transcribe 2", note: "Quick and inexpensive" },
     { id: "openai/whisper-large-v3-turbo", name: "Whisper Large v3 Turbo", note: "The least expensive" },
   ],
   openai: [
