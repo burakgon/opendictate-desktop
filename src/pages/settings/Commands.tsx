@@ -16,6 +16,9 @@ export function CommandSettings() {
   const { command: c, hotkeys: h } = settings;
   const os = system?.environment.os;
   const shared = sameAccelerator(h.dictate, h.command);
+  // What the models of the others make of these, nobody but them decides.
+  const thinks = [c.llm, settings.dictation.polish_model].some((m) => ["chatgpt", "openrouter", "openai"].includes(m.provider));
+  const varies = !["chatgpt", "anthropic"].includes(c.llm.provider);
   const action = (i: number, f: (a: QuickAction) => void) => update((s) => f(s.command.quick_actions[i]));
 
   return (
@@ -65,22 +68,26 @@ export function CommandSettings() {
           <Setting name="Model">
             <ModelLine job="command" value={c.llm} />
           </Setting>
-          <Setting name="Thinking" hint={c.reasoning === "off" ? undefined : "Better with tricky requests, but slower."}>
-            <Select<Reasoning>
-              label="Thinking"
-              className="w-72"
-              value={c.reasoning}
-              onChange={(v) => update((s) => void (s.command.reasoning = v))}
-              options={[
-                { value: "off", label: "Answer at once" },
-                { value: "low", label: "Think a little" },
-                { value: "default", label: "Whatever the model does by itself" },
-              ]}
-            />
-          </Setting>
-          <Setting name="Creativity">
-            <Slider label="Creativity" value={c.temperature} min={0} max={1.2} step={0.1} shown={c.temperature.toFixed(1)} onChange={(v) => update((s) => void (s.command.temperature = v))} />
-          </Setting>
+          {thinks && (
+            <Setting name="Thinking" hint={c.reasoning === "off" ? undefined : "Better with tricky requests, but slower."}>
+              <Select<Reasoning>
+                label="Thinking"
+                className="w-72"
+                value={c.reasoning}
+                onChange={(v) => update((s) => void (s.command.reasoning = v))}
+                options={[
+                  { value: "off", label: "Answer at once" },
+                  { value: "low", label: "Think a little" },
+                  { value: "default", label: "Whatever the model does by itself" },
+                ]}
+              />
+            </Setting>
+          )}
+          {varies && (
+            <Setting name="Creativity">
+              <Slider label="Creativity" value={c.temperature} min={0} max={1.2} step={0.1} shown={c.temperature.toFixed(1)} onChange={(v) => update((s) => void (s.command.temperature = v))} />
+            </Setting>
+          )}
           <Setting hint={(c.prompt_selection || c.prompt_generate) && prompts ? <Link onClick={() => update((s) => void ((s.command.prompt_selection = ""), (s.command.prompt_generate = "")))}>Back to the original</Link> : undefined}>
             <Link onClick={() => setPrompts(!prompts)}>{prompts ? "Hide the instructions" : "Change the instructions for the model"}</Link>
             {prompts && (

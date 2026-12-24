@@ -13,7 +13,7 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
     },
     time::{Duration, Instant},
@@ -28,6 +28,7 @@ use tokio::sync::mpsc;
 use crate::{
     active_app,
     audio::{self, Captured, Recorder, Sound},
+    chatgpt,
     history::{self, Entry, History},
     hotkeys::{HotkeyEvent, Slot},
     llm::Llm,
@@ -183,7 +184,7 @@ pub enum Act {
     /// Only macOS tells when a call begins.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     RecordCall,
-    /// Shows a meeting.
+    /// Opens a page of the window.
     Show(String),
 }
 
@@ -231,17 +232,19 @@ pub struct Engine {
     pub modifier_only: RwLock<HashMap<Slot, bool>>,
     last_status: Mutex<Option<Status>>,
     /// Set while the settings UI records a new shortcut.
-    pub paused: std::sync::atomic::AtomicBool,
+    pub paused: AtomicBool,
     /// Processing tasks in flight, by session.
     inflight: Mutex<HashMap<u64, tokio::task::AbortHandle>>,
     turns: Arc<Turnstile>,
     /// Serialises everything that touches the clipboard or presses keys.
     io_lock: tokio::sync::Mutex<()>,
     failed: Mutex<Option<FailedJob>>,
+    /// Cleaning up didn't work the last time, and the user knows.
+    unpolished: AtomicBool,
     pub update: Mutex<Option<crate::updates::UpdateInfo>>,
     /// Escape is registered as a global shortcut while busy (macOS / Windows).
     #[cfg(not(target_os = "linux"))]
-    escape_grabbed: std::sync::atomic::AtomicBool,
+    escape_grabbed: AtomicBool,
 }
 
 const FEEDBACK_DELAY_MS: u64 = 130;
@@ -269,14 +272,15 @@ impl Engine {
             held: Mutex::new(HashSet::new()),
             modifier_only: RwLock::new(HashMap::new()),
             last_status: Mutex::new(None),
-            paused: std::sync::atomic::AtomicBool::new(false),
+            paused: AtomicBool::new(false),
             inflight: Mutex::new(HashMap::new()),
             turns: Arc::new(Turnstile::default()),
             io_lock: tokio::sync::Mutex::new(()),
             failed: Mutex::new(None),
+            unpolished: AtomicBool::new(false),
             update: Mutex::new(None),
             #[cfg(not(target_os = "linux"))]
-            escape_grabbed: std::sync::atomic::AtomicBool::new(false),
+            escape_grabbed: AtomicBool::new(false),
         });
         (engine, rx)
     }
@@ -853,7 +857,7 @@ impl Engine {
         self.set_busy_ui(self.busy());
         let recording = self.recording_id().is_some();
         match result {
-            Ok(Outcome::Done { preview, copied_only }) => {
+            Ok(Outcome::Done { preview, copied_only, problem }) => {
                 if !recording {
                     self.sound(Sound::Done);
                 }
@@ -862,6 +866,15 @@ impl Engine {
                 st.message = Some(if copied_only { "Copied to clipboard".into() } else { "Inserted".into() });
                 self.emit_status(st);
                 self.hide_later(id, Duration::from_millis(1400));
+                if let Some(problem) = problem {
+                    self.notify(Notice {
+                        text: "Typed without cleaning it up".into(),
+                        detail: Some(problem),
+                        error: true,
+                        act: Some(Act::Show("models".into())),
+                        ..Default::default()
+                    });
+                }
             }
             Ok(Outcome::Nothing(reason)) => {
                 let mut st = self.status("cancelled", mode, id);
@@ -886,10 +899,10 @@ impl Engine {
         st.selection_chars = selection_chars;
         st.message = Some(
             match step {
-                "transcribing" => "Transcribing",
+                "transcribing" => "Writing it down",
                 "thinking" => "Thinking",
-                "polishing" => "Polishing",
-                _ => "Inserting",
+                "polishing" => "Cleaning up",
+                _ => "Typing",
             }
             .into(),
         );
@@ -1043,7 +1056,10 @@ impl Engine {
         let d = &settings.dictation;
         let mut text = raw.clone();
         let mut llm_model = None;
-        if d.polish && !text.trim().is_empty() {
+        let mut problem = None;
+        if d.polish && d.polish_model.provider == chatgpt::PROVIDER && self.llm.chatgpt.used_up() {
+            log::info!("the ChatGPT plan is used up for now, inserting the raw transcript");
+        } else if d.polish && !text.trim().is_empty() {
             self.step(id, mode, "polishing", None);
             // Formatting is a refinement: if it's slow or fails, insert the raw transcript.
             let budget = Duration::from_secs(6 + history::count_words(&text) as u64 / 40);
@@ -1052,12 +1068,21 @@ impl Engine {
                 Ok(Ok(t)) if !t.trim().is_empty() => {
                     text = t;
                     llm_model = Some(d.polish_model.model.clone());
+                    self.unpolished.store(false, Ordering::Relaxed);
                 }
                 Ok(Ok(_)) => {}
-                Ok(Err(e)) => log::warn!("formatting failed, inserting the raw transcript: {e:#}"),
-                Err(_) => log::warn!("formatting took longer than {}s, inserting the raw transcript", budget.as_secs()),
+                Ok(Err(e)) => {
+                    log::warn!("formatting failed, inserting the raw transcript: {e:#}");
+                    problem = Some(format!("{e:#}"));
+                }
+                Err(_) => {
+                    log::warn!("formatting took longer than {}s, inserting the raw transcript", budget.as_secs());
+                    problem = Some(format!("{} took too long this time.", d.polish_model.model));
+                }
             }
         }
+        // Said once, not after every sentence.
+        let problem = problem.filter(|_| !self.unpolished.swap(true, Ordering::Relaxed));
         let mut text = apply_replacements(text.trim(), &d.replacements);
         if text.is_empty() || is_hallucination(&text, secs) {
             return Ok(Outcome::Nothing("No speech detected".into()));
@@ -1079,7 +1104,7 @@ impl Engine {
             app,
             ..Default::default()
         });
-        Ok(Outcome::Done { preview: preview(&text), copied_only })
+        Ok(Outcome::Done { preview: preview(&text), copied_only, problem })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1108,7 +1133,7 @@ impl Engine {
         };
         let result = self.ask(settings, &c.llm, &system, user, c.temperature).await?;
         if result.trim().is_empty() {
-            return Err(anyhow!("The model returned an empty answer"));
+            return Err(anyhow!("The model returned an empty answer."));
         }
         self.step(id, mode, "inserting", None);
         let (copied_only, app) = self.insert(&result, settings, turn).await?;
@@ -1125,7 +1150,7 @@ impl Engine {
             app,
             ..Default::default()
         });
-        Ok(Outcome::Done { preview: preview(&result), copied_only })
+        Ok(Outcome::Done { preview: preview(&result), copied_only, problem: None })
     }
 
     fn record(&self, entry: Entry) {
@@ -1177,6 +1202,9 @@ impl Engine {
             let c = &settings.command;
             let user = format!("<instruction>\n{}\n</instruction>\n\n<selected_text>\n{selection}\n</selected_text>", action.prompt);
             let result = engine.ask(&settings, &c.llm, settings.selection_prompt(), user, c.temperature).await?;
+            if result.trim().is_empty() {
+                return Err(anyhow!("The model returned an empty answer."));
+            }
             let (copied_only, app) = engine.insert(&result, &settings, &turn).await?;
             engine.record(Entry {
                 kind: "action".into(),
@@ -1189,7 +1217,7 @@ impl Engine {
                 app,
                 ..Default::default()
             });
-            Ok(Outcome::Done { preview: preview(&result), copied_only })
+            Ok(Outcome::Done { preview: preview(&result), copied_only, problem: None })
         });
     }
 }
@@ -1202,7 +1230,8 @@ enum PressAction {
 }
 
 pub enum Outcome {
-    Done { preview: String, copied_only: bool },
+    /// `problem`: what went wrong on the way, though the text was inserted.
+    Done { preview: String, copied_only: bool, problem: Option<String> },
     Nothing(String),
 }
 

@@ -7,8 +7,11 @@
 
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicUsize, Ordering},
-    time::Duration,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, OnceLock,
+    },
+    time::{Duration, Instant},
 };
 
 use anyhow::{anyhow, bail, Result};
@@ -44,6 +47,8 @@ const CALLBACK: &str = "/auth/callback";
 const PORT: u16 = 1455;
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const ATTEMPTS: u32 = 3;
+/// How long to leave the plan alone, where nobody asked for it, after its limit was reached.
+const PAUSE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -60,12 +65,25 @@ struct Account {
     expires_at: u64,
 }
 
+impl Account {
+    fn may_use_plan(&self) -> bool {
+        !self.refresh_token.is_empty() && self.scopes.iter().any(|s| s == PLAN_SCOPE)
+    }
+
+    /// What is kept without a session: enough to come back to the same registration.
+    fn signed_out(self) -> Self {
+        Self { client_id: self.client_id, subject: self.subject, email: self.email, ..Default::default() }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Store {
     /// Tells this installation apart from others. Random, not derived from the user or machine.
     host_id: String,
     account: Option<Account>,
+    /// Used before, and signed out. Each keeps its registration.
+    others: Vec<Account>,
     /// The "you're using your ChatGPT plan" note is shown once.
     welcomed: bool,
 }
@@ -79,18 +97,36 @@ pub enum Access {
     PlanOff,
 }
 
+/// Which account to sign in to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Which {
+    /// The one used last, or a first one.
+    Last,
+    /// One of [`Status::others`], by its ID.
+    Other(String),
+    New,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Known {
+    pub id: String,
+    pub email: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
     pub access: Access,
     pub email: Option<String>,
     /// There is a registration to sign in to again.
     pub known: bool,
+    /// Accounts used before this one.
+    pub others: Vec<Known>,
     pub signing_in: bool,
     pub welcomed: bool,
 }
 
 /// Errors people can do something about, told apart so the UI can offer the right button.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Problem {
     SignedOut,
     PlanOff,
@@ -133,6 +169,9 @@ pub struct ChatGpt {
     signing_in: AtomicUsize,
     cancel: Notify,
     models: Mutex<Vec<Model>>,
+    /// Why, and when, the plan was refused; empty again once it works.
+    refused: Mutex<Option<(Problem, Instant)>>,
+    on_change: OnceLock<Box<dyn Fn(Status) + Send + Sync>>,
 }
 
 fn random<const N: usize>() -> [u8; N] {
@@ -190,30 +229,50 @@ impl ChatGpt {
             signing_in: AtomicUsize::new(0),
             cancel: Notify::new(),
             models: Mutex::new(vec![]),
+            refused: Mutex::new(None),
+            on_change: OnceLock::new(),
         }
     }
 
     pub fn status(&self) -> Status {
+        let refused = self.refused.lock().map(|(problem, _)| problem);
         let store = self.store.lock();
         let account = store.account.as_ref();
-        let signed_in = account.is_some_and(|a| !a.refresh_token.is_empty());
         Status {
-            access: match account {
-                Some(a) if signed_in && a.scopes.iter().any(|s| s == PLAN_SCOPE) => Access::Ready,
-                Some(_) if signed_in => Access::PlanOff,
-                _ => Access::SignedOut,
+            access: match account.filter(|a| !a.id_token.is_empty()) {
+                None => Access::SignedOut,
+                Some(a) if !a.may_use_plan() => Access::PlanOff,
+                // The tokens look fine, but the server doesn't think so.
+                Some(_) if refused == Some(Problem::SignedOut) => Access::SignedOut,
+                Some(_) if refused == Some(Problem::PlanOff) => Access::PlanOff,
+                Some(_) => Access::Ready,
             },
             email: account.map(|a| a.email.clone()).filter(|e| !e.is_empty()),
             known: account.is_some_and(|a| !a.client_id.is_empty()),
+            others: store.others.iter().map(|a| Known { id: a.client_id.clone(), email: a.email.clone() }).collect(),
             signing_in: self.signing_in.load(Ordering::Relaxed) > 0,
             welcomed: store.welcomed,
         }
     }
 
+    /// `f` is called with the new status whenever something about it changes.
+    pub fn on_change(&self, f: impl Fn(Status) + Send + Sync + 'static) {
+        let _ = self.on_change.set(Box::new(f));
+    }
+
+    fn changed(&self) {
+        if let Some(f) = self.on_change.get() {
+            f(self.status());
+        }
+    }
+
     pub fn welcomed(&self) {
-        let mut store = self.store.lock();
-        store.welcomed = true;
-        self.save(&store);
+        {
+            let mut store = self.store.lock();
+            store.welcomed = true;
+            self.save(&store);
+        }
+        self.changed();
     }
 
     fn save(&self, store: &Store) {
@@ -231,13 +290,14 @@ impl ChatGpt {
     }
 
     /// Runs the whole sign-in: opens the browser with `open` and waits for it to come back.
-    /// `another` registers a different account instead of returning to the known one.
-    pub async fn sign_in(&self, another: bool, open: impl FnOnce(&str) -> Result<()>) -> Result<Status> {
+    pub async fn sign_in(self: &Arc<Self>, which: Which, open: impl FnOnce(&str) -> Result<()>) -> Result<Status> {
         // A second click starts over: the first browser tab may be gone.
         self.cancel.notify_waiters();
         self.signing_in.fetch_add(1, Ordering::Relaxed);
-        let result = self.authorize(another, open).await;
+        self.changed();
+        let result = self.authorize(which, open).await;
         self.signing_in.fetch_sub(1, Ordering::Relaxed);
+        self.changed();
         result?;
         // So that the model list is there when the user looks at it.
         if let Err(e) = self.models().await {
@@ -246,14 +306,21 @@ impl ChatGpt {
         Ok(self.status())
     }
 
-    async fn authorize(&self, another: bool, open: impl FnOnce(&str) -> Result<()>) -> Result<()> {
+    async fn authorize(self: &Arc<Self>, which: Which, open: impl FnOnce(&str) -> Result<()>) -> Result<()> {
+        // They said no to plan use before and now ask for it.
+        let ask_again = which == Which::Last && self.status().access == Access::PlanOff;
         let (host_id, known) = {
             let mut store = self.store.lock();
             if store.host_id.is_empty() {
                 store.host_id = new_host_id();
                 self.save(&store);
             }
-            (store.host_id.clone(), store.account.clone().filter(|a| !another && !a.client_id.is_empty()))
+            let known = match &which {
+                Which::Last => store.account.clone(),
+                Which::Other(id) => store.others.iter().find(|a| a.client_id == *id).cloned(),
+                Which::New => None,
+            };
+            (store.host_id.clone(), known.filter(|a| !a.client_id.is_empty()))
         };
         let listener = match TcpListener::bind(("127.0.0.1", PORT)).await {
             Ok(l) => l,
@@ -284,8 +351,7 @@ impl ChatGpt {
                 if !a.email.is_empty() {
                     query.push(("login_hint", &a.email));
                 }
-                if !a.refresh_token.is_empty() && !a.scopes.iter().any(|s| s == PLAN_SCOPE) {
-                    // They said no to plan use before and now asked for it.
+                if ask_again {
                     query.push(("prompt", "consent"));
                 }
             }
@@ -321,7 +387,7 @@ impl ChatGpt {
         let claims = self.verify_id_token(&id_token, &client_id, &nonce).await?;
         let subject = claims["sub"].as_str().unwrap_or_default().to_string();
         if known.as_ref().is_some_and(|a| !a.subject.is_empty() && a.subject != subject) {
-            bail!("That is a different ChatGPT account. Choose “Use another account” to switch.");
+            bail!("That is a different ChatGPT account. Choose “Another account” to switch.");
         }
         let account = Account {
             client_id,
@@ -333,43 +399,68 @@ impl ChatGpt {
             scopes: tokens.scope.unwrap_or_default().split_whitespace().map(str::to_string).collect(),
             expires_at: files::now_secs() + tokens.expires_in.unwrap_or(3600),
         };
-        let mut store = self.store.lock();
-        store.account = Some(account);
-        self.save(&store);
+        let before = {
+            let mut store = self.store.lock();
+            let id = account.client_id.clone();
+            store.others.retain(|a| a.client_id != id);
+            let before = store.account.replace(account).filter(|a| a.client_id != id);
+            if let Some(b) = &before {
+                store.others.insert(0, b.clone().signed_out());
+            }
+            self.save(&store);
+            before
+        };
         self.models.lock().clear();
+        *self.refused.lock() = None;
         log::info!("signed in with ChatGPT");
+        if let Some(b) = before {
+            // One session at a time is enough.
+            let this = self.clone();
+            tokio::spawn(async move { this.revoke(&b).await });
+        }
         Ok(())
     }
 
     /// Ends the session at OpenAI and forgets the tokens; the registration stays for next time.
     /// Returns whether OpenAI confirmed it.
     pub async fn sign_out(&self) -> bool {
+        // Not while the token to end the session with is being replaced.
+        let _one = self.refreshing.lock().await;
         let Some(account) = self.store.lock().account.clone() else { return true };
-        let form = [("token", account.refresh_token.as_str()), ("token_type_hint", "refresh_token"), ("client_id", &account.client_id)];
-        let mut confirmed = account.refresh_token.is_empty();
-        for attempt in 1..=ATTEMPTS {
-            if confirmed {
-                break;
-            }
-            let sent = self.http.post(format!("{}/api/accounts/oauth/revoke", self.issuer)).form(&form).timeout(Duration::from_secs(10)).send().await;
-            match sent {
-                Ok(r) if r.status().is_success() => confirmed = true,
-                Ok(r) if r.status().is_client_error() => break,
-                _ => tokio::time::sleep(Duration::from_millis(400 * u64::from(attempt))).await,
-            }
-        }
-        self.forget_tokens();
+        let confirmed = self.revoke(&account).await;
+        self.forget(&account.refresh_token);
         log::info!("signed out of ChatGPT (confirmed: {confirmed})");
         confirmed
     }
 
-    fn forget_tokens(&self) {
-        let mut store = self.store.lock();
-        if let Some(a) = &mut store.account {
-            *a = Account { client_id: std::mem::take(&mut a.client_id), subject: std::mem::take(&mut a.subject), email: std::mem::take(&mut a.email), ..Default::default() };
+    async fn revoke(&self, account: &Account) -> bool {
+        if account.refresh_token.is_empty() {
+            return true;
         }
-        self.save(&store);
+        let form = [("token", account.refresh_token.as_str()), ("token_type_hint", "refresh_token"), ("client_id", &account.client_id)];
+        for attempt in 1..=ATTEMPTS {
+            let sent = self.http.post(format!("{}/api/accounts/oauth/revoke", self.issuer)).form(&form).timeout(Duration::from_secs(10)).send().await;
+            match sent {
+                Ok(r) if r.status().is_success() => return true,
+                Ok(r) if r.status().is_client_error() => return false,
+                _ => tokio::time::sleep(Duration::from_millis(400 * u64::from(attempt))).await,
+            }
+        }
+        false
+    }
+
+    /// Forgets the session `refresh_token` belongs to. `false` when there is another one by now.
+    fn forget(&self, refresh_token: &str) -> bool {
+        {
+            let mut store = self.store.lock();
+            let Some(account) = store.account.take_if(|a| a.refresh_token == refresh_token) else { return false };
+            store.account = Some(account.signed_out());
+            self.save(&store);
+        }
         self.models.lock().clear();
+        *self.refused.lock() = None;
+        self.changed();
+        true
     }
 
     /// Posts to the token endpoint. The inner error is OAuth's machine-readable code.
@@ -411,19 +502,30 @@ impl ChatGpt {
 
     fn valid_token(&self) -> Result<Option<String>> {
         let store = self.store.lock();
-        let account = store.account.as_ref().filter(|a| !a.refresh_token.is_empty()).ok_or(Problem::SignedOut)?;
-        if !account.scopes.iter().any(|s| s == PLAN_SCOPE) {
+        let account = store.account.as_ref().filter(|a| !a.id_token.is_empty()).ok_or(Problem::SignedOut)?;
+        if !account.may_use_plan() {
             return Err(Problem::PlanOff.into());
         }
         Ok((account.expires_at > files::now_secs() + 120).then(|| account.access_token.clone()))
     }
 
+    fn current_token(&self) -> Result<String> {
+        self.valid_token()?.ok_or_else(|| Problem::SignedOut.into())
+    }
+
     /// An access token that is good for the next request. `rejected` is one the server refused.
-    async fn access_token(&self, rejected: Option<&str>) -> Result<String> {
-        let usable = |t: Option<String>| t.filter(|t| Some(t.as_str()) != rejected);
-        if let Some(t) = usable(self.valid_token()?) {
+    async fn access_token(self: &Arc<Self>, rejected: Option<&str>) -> Result<String> {
+        if let Some(t) = self.valid_token()?.filter(|t| Some(t.as_str()) != rejected) {
             return Ok(t);
         }
+        // Whoever asked may stop waiting: Esc was pressed, or time is up. The answer has to be
+        // kept all the same, because from now on only the refresh token in it is good.
+        let (this, rejected) = (self.clone(), rejected.map(str::to_string));
+        tokio::spawn(async move { this.renew(rejected.as_deref()).await }).await?
+    }
+
+    async fn renew(&self, rejected: Option<&str>) -> Result<String> {
+        let usable = |t: Option<String>| t.filter(|t| Some(t.as_str()) != rejected);
         let _one = self.refreshing.lock().await;
         if let Some(t) = usable(self.valid_token()?) {
             return Ok(t);
@@ -450,15 +552,17 @@ impl ChatGpt {
                 ];
                 log::warn!("ChatGPT sign-in could not be renewed: {code}");
                 if DEAD.contains(&code.as_str()) {
-                    self.forget_tokens();
-                    return Err(Problem::SignedOut.into());
+                    return if self.forget(&account.refresh_token) { Err(Problem::SignedOut.into()) } else { self.current_token() };
                 }
                 bail!("ChatGPT didn't renew the sign-in ({code}). Try again later.");
             }
         };
         let mut store = self.store.lock();
-        // Signed out (or into another account) meanwhile: these tokens are no longer wanted.
-        let current = store.account.as_mut().filter(|a| a.refresh_token == account.refresh_token).ok_or(Problem::SignedOut)?;
+        let Some(current) = store.account.as_mut().filter(|a| a.refresh_token == account.refresh_token) else {
+            // Signed out, or signed in anew, meanwhile: these tokens are no longer wanted.
+            drop(store);
+            return self.current_token();
+        };
         current.access_token = tokens.access_token.clone();
         current.expires_at = files::now_secs() + tokens.expires_in.unwrap_or(3600);
         if let Some(t) = tokens.refresh_token {
@@ -478,8 +582,21 @@ impl ChatGpt {
     // Using the plan
     // -----------------------------------------------------------------------------------------
 
+    /// Whether asking is pointless for a while, because the plan or OpenDictate's share of it is
+    /// used up.
+    pub fn used_up(&self) -> bool {
+        matches!(*self.refused.lock(), Some((Problem::UsageLimit, when)) if when.elapsed() < PAUSE)
+    }
+
+    fn remember(&self, problem: Option<Problem>) {
+        let before = std::mem::replace(&mut *self.refused.lock(), problem.map(|p| (p, Instant::now())));
+        if before.map(|(p, _)| p) != problem {
+            self.changed();
+        }
+    }
+
     /// The models this account may use, in OpenAI's order.
-    pub async fn models(&self) -> Result<Vec<ModelInfo>> {
+    pub async fn models(self: &Arc<Self>) -> Result<Vec<ModelInfo>> {
         let mut resp = None;
         let mut rejected = None;
         for _ in 0..2 {
@@ -503,7 +620,7 @@ impl ChatGpt {
     }
 
     /// The effort to ask for: never less than a model accepts, nothing when that is unknown.
-    async fn effort(&self, model: &str, want: Reasoning) -> Option<String> {
+    async fn effort(self: &Arc<Self>, model: &str, want: Reasoning) -> Option<String> {
         if want == Reasoning::Default {
             return None;
         }
@@ -522,7 +639,20 @@ impl ChatGpt {
         }
     }
 
-    pub async fn chat(&self, model: &str, messages: &[ChatMessage], options: &ChatOptions) -> Result<String> {
+    pub async fn chat(self: &Arc<Self>, model: &str, messages: &[ChatMessage], options: &ChatOptions) -> Result<String> {
+        let result = self.respond(model, messages, options).await;
+        match &result {
+            Ok(_) => self.remember(None),
+            Err(e) => {
+                if let Some(problem) = e.downcast_ref::<Problem>() {
+                    self.remember(Some(*problem));
+                }
+            }
+        }
+        result
+    }
+
+    async fn respond(self: &Arc<Self>, model: &str, messages: &[ChatMessage], options: &ChatOptions) -> Result<String> {
         if model.trim().is_empty() {
             bail!("No language model selected");
         }

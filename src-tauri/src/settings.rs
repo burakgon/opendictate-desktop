@@ -74,10 +74,15 @@ impl ModelRef {
         Self { provider: provider.into(), model: model.into() }
     }
 
-    /// The first of `choices` whose provider has a key.
-    fn first_usable(providers: &Providers, choices: &[(&str, &str)]) -> Option<Self> {
+    /// A model for a new job, at the provider that does a similar one already. Another one of
+    /// `choices` only if that one can't, and never instead of the user's own server.
+    fn similar(&self, providers: &Providers, choices: &[(&str, &str)]) -> Option<Self> {
+        if self.provider == "custom" && !providers.custom.base_url.trim().is_empty() {
+            return Some(self.clone());
+        }
         let usable = |id: &str| providers.get(id).is_some_and(|p| !p.api_key.trim().is_empty());
-        choices.iter().find(|(id, _)| usable(id)).map(|(id, model)| Self::new(id, model))
+        let same = choices.iter().find(|(id, _)| *id == self.provider && usable(id));
+        same.or_else(|| choices.iter().find(|(id, _)| usable(id))).map(|(id, model)| Self::new(id, model))
     }
 }
 
@@ -479,16 +484,14 @@ impl Settings {
             }
         }
         if self.version < 3 {
-            // Meetings are new: begin with models the user has a key for, and with the theme
-            // following the system (there was only a dark one, whatever was stored).
-            let custom = !self.providers.custom.base_url.trim().is_empty();
-            let own = |m: &ModelRef| (custom && m.provider == "custom").then(|| m.clone());
-            if let Some(m) = ModelRef::first_usable(&self.providers, MEETING_STT).or_else(|| own(&self.dictation.stt)) {
+            // Meetings are new: begin where dictations and commands go already.
+            if let Some(m) = self.dictation.stt.similar(&self.providers, MEETING_STT) {
                 self.meetings.stt = m;
             }
-            if let Some(m) = ModelRef::first_usable(&self.providers, MEETING_LLM).or_else(|| own(&self.command.llm)) {
+            if let Some(m) = self.command.llm.similar(&self.providers, MEETING_LLM) {
                 self.meetings.llm = m;
             }
+            // There was only a dark theme, whatever was stored.
             self.general.theme = "system".into();
         }
         self.version = SETTINGS_VERSION;
@@ -588,6 +591,20 @@ mod tests {
         assert_eq!((m.stt.provider.as_str(), m.llm.provider.as_str()), ("groq", "gemini"));
         let m = load(r#"{"version": 2, "providers": {"custom": {"base_url": "http://localhost:1/v1"}}, "dictation": {"stt": {"provider": "custom", "model": "w"}}}"#);
         assert_eq!((m.stt.model.as_str(), m.llm.provider.as_str()), ("w", "openrouter"));
+        // Whoever keeps what they say on their own computer has meetings kept there too, whatever
+        // else there is a key for.
+        let m = load(
+            r#"{"version": 2, "providers": {"custom": {"base_url": "http://localhost:1/v1"}, "openrouter": {"api_key": "k"}},
+                "dictation": {"stt": {"provider": "custom", "model": "w"}}, "command": {"llm": {"provider": "custom", "model": "l"}}}"#,
+        );
+        assert_eq!((m.stt.provider.as_str(), m.stt.model.as_str()), ("custom", "w"));
+        assert_eq!((m.llm.provider.as_str(), m.llm.model.as_str()), ("custom", "l"));
+        // Where dictations go already, rather than anywhere there is a key for.
+        let m = load(
+            r#"{"version": 2, "providers": {"mistral": {"api_key": "k"}, "openrouter": {"api_key": "k"}},
+                "dictation": {"stt": {"provider": "mistral", "model": "v"}}}"#,
+        );
+        assert_eq!((m.stt.provider.as_str(), m.llm.provider.as_str()), ("mistral", "openrouter"));
         // Chosen later: kept.
         let m = load(r#"{"version": 3, "providers": {"groq": {"api_key": "k"}}, "meetings": {"keep_audio_days": null}}"#);
         assert_eq!((m.stt.provider.as_str(), m.keep_audio_days), ("openrouter", None));

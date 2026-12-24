@@ -2,6 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+use futures_util::FutureExt;
 use ring::signature::{KeyPair, RsaKeyPair, RSA_PKCS1_SHA256};
 
 use super::*;
@@ -40,6 +41,8 @@ struct World {
     nonce: String,
     challenge: String,
     scope: String,
+    /// Give no refresh token, as without `offline_access`.
+    brief: bool,
     refreshes: usize,
     revoked: usize,
     asked: Vec<Value>,
@@ -72,7 +75,9 @@ fn route(world: &Shared, head: &str, body: &str) -> (u16, &'static str, String) 
                 assert_eq!(form["code"], "the-code");
                 assert_eq!(challenge(&form["code_verifier"]), w.challenge);
                 let claims = json!({ "iss": w.issuer, "aud": form["client_id"], "sub": "user-1", "email": "me@example.com", "nonce": w.nonce, "exp": files::now_secs() + 600 });
-                json(json!({ "access_token": "access-0", "refresh_token": "refresh-0", "id_token": id_token(&claims), "expires_in": 3600, "scope": w.scope }))
+                w.refreshes = 0;
+                let refresh = (!w.brief).then_some("refresh-0");
+                json(json!({ "access_token": "access-0", "refresh_token": refresh, "id_token": id_token(&claims), "expires_in": 3600, "scope": w.scope }))
             }
             _ => {
                 if let Some(code) = w.refresh_error {
@@ -151,7 +156,7 @@ async fn signs_in_asks_and_signs_out() {
     let (chatgpt, path) = account(&base);
     assert_eq!(chatgpt.status().access, Access::SignedOut);
 
-    let status = chatgpt.sign_in(false, browser(&world, YES)).await.unwrap();
+    let status = chatgpt.sign_in(Which::Last, browser(&world, YES)).await.unwrap();
     assert_eq!(status.access, Access::Ready);
     assert_eq!(status.email.as_deref(), Some("me@example.com"));
     assert!(!status.signing_in);
@@ -189,7 +194,7 @@ async fn signs_in_asks_and_signs_out() {
 async fn returns_to_the_registered_client() {
     let (base, world) = serve().await;
     let (chatgpt, path) = account(&base);
-    chatgpt.sign_in(false, browser(&world, YES)).await.unwrap();
+    chatgpt.sign_in(Which::Last, browser(&world, YES)).await.unwrap();
     chatgpt.sign_out().await;
     let look = |known: bool| {
         let next = browser(&world, YES);
@@ -201,10 +206,9 @@ async fn returns_to_the_registered_client() {
             next(url)
         }
     };
-    assert_eq!(chatgpt.sign_in(false, look(true)).await.unwrap().access, Access::Ready);
-    assert_eq!(chatgpt.sign_in(true, look(false)).await.unwrap().access, Access::Ready);
+    assert_eq!(chatgpt.sign_in(Which::Last, look(true)).await.unwrap().access, Access::Ready);
     // An answer for another registration is refused.
-    let error = chatgpt.sign_in(false, browser(&world, "code=the-code&client_id=oaiapp_2")).await.unwrap_err();
+    let error = chatgpt.sign_in(Which::Last, browser(&world, "code=the-code&client_id=oaiapp_2")).await.unwrap_err();
     assert!(error.to_string().contains("different registration"));
     assert_eq!(chatgpt.status().access, Access::Ready, "the working sign-in is kept");
     let _ = std::fs::remove_file(path);
@@ -214,14 +218,52 @@ async fn returns_to_the_registered_client() {
 async fn refusing_leaves_things_as_they_were() {
     let (base, world) = serve().await;
     let (chatgpt, path) = account(&base);
-    let error = chatgpt.sign_in(false, browser(&world, "error=access_denied")).await.unwrap_err();
+    let error = chatgpt.sign_in(Which::Last, browser(&world, "error=access_denied")).await.unwrap_err();
     assert!(error.to_string().contains("wasn't given access"));
     assert_eq!(chatgpt.status().access, Access::SignedOut);
     // Signed in, but without leave to use the plan.
     world.lock().scope = "openid email".into();
-    assert_eq!(chatgpt.sign_in(false, browser(&world, YES)).await.unwrap().access, Access::PlanOff);
+    world.lock().brief = true;
+    assert_eq!(chatgpt.sign_in(Which::Last, browser(&world, YES)).await.unwrap().access, Access::PlanOff);
     let error = chatgpt.chat("m", &[msg("user", "Hi")], &options(Reasoning::Default)).await.unwrap_err();
     assert!(matches!(error.downcast_ref(), Some(Problem::PlanOff)));
+    // Asking for it again has to bring up the question, or nothing would ever change.
+    world.lock().scope = SCOPES.into();
+    world.lock().brief = false;
+    let next = browser(&world, YES);
+    let look = move |url: &str| {
+        assert!(url.contains("prompt=consent"));
+        next(url)
+    };
+    assert_eq!(chatgpt.sign_in(Which::Last, look).await.unwrap().access, Access::Ready);
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn keeps_the_registration_of_every_account() {
+    let (base, world) = serve().await;
+    let (chatgpt, path) = account(&base);
+    chatgpt.sign_in(Which::Last, browser(&world, YES)).await.unwrap();
+    let status = chatgpt.sign_in(Which::New, browser(&world, "code=the-code&client_id=oaiapp_2")).await.unwrap();
+    let first = Known { id: "oaiapp_1".into(), email: "me@example.com".into() };
+    assert_eq!((status.access, &status.others), (Access::Ready, &vec![first]));
+    let ids = || {
+        let store = chatgpt.store.lock();
+        (store.account.as_ref().unwrap().client_id.clone(), store.others.iter().map(|a| a.client_id.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(ids(), ("oaiapp_2".into(), vec!["oaiapp_1".into()]));
+    assert!(chatgpt.store.lock().others[0].refresh_token.is_empty(), "one session at a time");
+    // Back to the first one, without registering again.
+    let next = browser(&world, YES);
+    let look = move |url: &str| {
+        assert!(url.contains("client_id=oaiapp_1") && !url.contains(NEW_CLIENT) && !url.contains("prompt="));
+        next(url)
+    };
+    chatgpt.sign_in(Which::Other("oaiapp_1".into()), look).await.unwrap();
+    assert_eq!(ids(), ("oaiapp_1".into(), vec!["oaiapp_2".into()]));
+    while world.lock().revoked < 2 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     let _ = std::fs::remove_file(path);
 }
 
@@ -231,13 +273,13 @@ async fn a_new_sign_in_replaces_the_one_before() {
     let (chatgpt, path) = account(&base);
     let first = tokio::spawn({
         let chatgpt = chatgpt.clone();
-        async move { chatgpt.sign_in(false, |_| Ok(())).await }
+        async move { chatgpt.sign_in(Which::Last, |_| Ok(())).await }
     });
     while !chatgpt.status().signing_in {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     tokio::time::sleep(Duration::from_millis(50)).await;
-    chatgpt.sign_in(false, browser(&world, YES)).await.unwrap();
+    chatgpt.sign_in(Which::Last, browser(&world, YES)).await.unwrap();
     assert!(first.await.unwrap().unwrap_err().to_string().contains("cancelled"));
     assert!(!chatgpt.status().signing_in);
     let _ = std::fs::remove_file(path);
@@ -247,7 +289,7 @@ async fn a_new_sign_in_replaces_the_one_before() {
 async fn renews_tokens_once() {
     let (base, world) = serve().await;
     let (chatgpt, path) = account(&base);
-    chatgpt.sign_in(false, browser(&world, YES)).await.unwrap();
+    chatgpt.sign_in(Which::Last, browser(&world, YES)).await.unwrap();
     chatgpt.store.lock().account.as_mut().unwrap().expires_at = 0;
     let ask = || chatgpt.access_token(None);
     let (a, b, c) = tokio::join!(ask(), ask(), ask());
@@ -266,10 +308,61 @@ async fn renews_tokens_once() {
 }
 
 #[tokio::test]
+async fn keeps_new_tokens_nobody_waits_for() {
+    let (base, world) = serve().await;
+    let (chatgpt, path) = account(&base);
+    chatgpt.sign_in(Which::Last, browser(&world, YES)).await.unwrap();
+    chatgpt.store.lock().account.as_mut().unwrap().expires_at = 0;
+    // The user presses Esc as soon as the request is under way.
+    assert!(chatgpt.access_token(None).now_or_never().is_none());
+    let kept = async {
+        while chatgpt.store.lock().account.as_ref().unwrap().refresh_token != "refresh-1" {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), kept).await.unwrap();
+    assert_eq!(chatgpt.access_token(None).await.unwrap(), "access-1");
+    // The end of an old session is not the end of a new one.
+    assert!(!chatgpt.forget("refresh-0"));
+    assert_eq!(chatgpt.status().access, Access::Ready);
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn says_when_the_plan_stops_working() {
+    let (base, world) = serve().await;
+    let (chatgpt, path) = account(&base);
+    let told: Arc<Mutex<Vec<Access>>> = Arc::default();
+    let heard = told.clone();
+    chatgpt.on_change(move |s| heard.lock().push(s.access));
+    chatgpt.sign_in(Which::Last, browser(&world, YES)).await.unwrap();
+    assert_eq!(told.lock().last(), Some(&Access::Ready));
+    let ask = |answers: Vec<(u16, &str)>| {
+        world.lock().answers = answers.into_iter().map(|(status, code)| (status, json!({ "error": { "code": code } }).to_string())).collect();
+        let chatgpt = chatgpt.clone();
+        async move { chatgpt.chat("gpt-6.2-sol", &[msg("user", "Hi")], &options(Reasoning::Default)).await }
+    };
+    // Refused with a new token as well.
+    ask(vec![(401, "x"), (401, "x")]).await.unwrap_err();
+    assert_eq!((chatgpt.status().access, told.lock().last().copied()), (Access::SignedOut, Some(Access::SignedOut)));
+    // It was only for a moment.
+    ask(vec![]).await.unwrap();
+    assert_eq!(told.lock().last(), Some(&Access::Ready));
+    ask(vec![(403, "chatpass_v2_scope_not_authorized")]).await.unwrap_err();
+    assert_eq!(told.lock().last(), Some(&Access::PlanOff));
+    assert!(!chatgpt.used_up());
+    ask(vec![(429, "subscription_sharing_usage_limit_exceeded")]).await.unwrap_err();
+    assert!(chatgpt.used_up());
+    ask(vec![]).await.unwrap();
+    assert!(!chatgpt.used_up());
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
 async fn explains_what_went_wrong() {
     let (base, world) = serve().await;
     let (chatgpt, path) = account(&base);
-    chatgpt.sign_in(false, browser(&world, YES)).await.unwrap();
+    chatgpt.sign_in(Which::Last, browser(&world, YES)).await.unwrap();
     let ask = |answers: Vec<(u16, String)>, options: ChatOptions| {
         world.lock().answers = answers;
         world.lock().asked.clear();
