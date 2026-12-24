@@ -27,7 +27,7 @@ mod updates;
 use std::sync::{atomic::AtomicBool, Arc};
 
 use parking_lot::RwLock;
-use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 
 use crate::{
     audio::Recorder,
@@ -172,6 +172,10 @@ pub fn run() {
         let history = Arc::new(History::load(data_dir.join("history.json")));
         let http = providers::client();
         let chatgpt = Arc::new(ChatGpt::load(config_dir.join("chatgpt.json"), http.clone()));
+        let window = handle.clone();
+        chatgpt.on_change(move |status| {
+            let _ = window.emit("od://chatgpt", status);
+        });
         let llm = Llm { http, chatgpt };
         let (engine, rx) = Engine::new(handle.clone(), settings.clone(), history, llm.clone());
         app.manage(engine.clone());

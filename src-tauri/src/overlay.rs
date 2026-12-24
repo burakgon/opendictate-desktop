@@ -30,7 +30,7 @@ pub fn create(app: &AppHandle, position: OverlayPosition) -> tauri::Result<()> {
     let app = app.clone();
     crate::macos::overlay::create(position, move |act| match act {
         Act::RecordCall => meetings::commands::toggle(&app, Some(meetings::store::Kind::Computer)),
-        Act::Show(id) => tray::show_main(&app, Some(&format!("meeting/{id}"))),
+        Act::Show(page) => tray::show_main(&app, Some(&page)),
     });
     Ok(())
 }

@@ -1,6 +1,6 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useState } from "react";
-import { ContinueWithChatGpt, USAGE_URL, letChatGpt } from "../../components/ChatGpt";
+import { AnotherAccount, ContinueWithChatGpt, InBrowser, USAGE_URL, letChatGpt } from "../../components/ChatGpt";
 import { ModelPicker } from "../../components/ModelPicker";
 import { Button, Heading, Link, Secret, Setting, Text, cx, useSay } from "../../components/ui";
 import { api, errorText, type ProviderId, type ProviderInfo } from "../../lib/api";
@@ -29,14 +29,21 @@ function ChatGptAccount() {
         <span>Signed in{status.email && <> as {status.email}</>}</span>
         <Button onClick={() => openUrl(USAGE_URL)}>Manage usage</Button>
         {inUse < 3 && <Button onClick={() => update(letChatGpt())}>Use it for all texts</Button>}
-        <Link
-          onClick={async () => {
-            const confirmed = await api.chatgptSignOut();
-            say(confirmed ? "Signed out" : "Signed out here. OpenAI could not be reached to confirm it.");
-          }}
-        >
-          Sign out
-        </Link>
+        {status.signing_in ? (
+          <InBrowser />
+        ) : (
+          <>
+            <AnotherAccount />
+            <Link
+              onClick={async () => {
+                const confirmed = await api.chatgptSignOut();
+                say(confirmed ? "Signed out" : "Signed out here. OpenAI could not be reached to confirm it.");
+              }}
+            >
+              Sign out
+            </Link>
+          </>
+        )}
       </Setting>
     );
   }
@@ -50,14 +57,9 @@ function ChatGptAccount() {
       }
     >
       <ContinueWithChatGpt />
-      {status.known && !status.signing_in && <ContinueLink />}
+      <AnotherAccount />
     </Setting>
   );
-}
-
-function ContinueLink() {
-  const say = useSay();
-  return <Link onClick={() => api.chatgptSignIn(true).catch((e) => !/cancel/i.test(errorText(e)) && say(errorText(e), true))}>With another account</Link>;
 }
 
 function Account({ info }: { info: ProviderInfo }) {

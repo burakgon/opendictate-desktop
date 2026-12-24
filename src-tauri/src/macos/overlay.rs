@@ -616,13 +616,20 @@ pub fn draw_every_state(dir: &std::path::Path) {
     let states = [
         ("listening", state("recording", "", &|_| {})),
         ("command", state("recording", "", &|s| s.mode = Mode::Command)),
-        ("writing", state("processing", "Transcribing", &|_| {})),
+        ("writing", state("processing", "Writing it down", &|_| {})),
         ("thinking", state("processing", "Thinking", &|s| s.selection_chars = Some(1240))),
         ("done", state("done", "Inserted", &|s| s.preview = Some("Hi Ines, thanks for coming by on Friday. The format for the import is attached; a file from the old system would do.".into()))),
         ("copied", state("done", "Copied to clipboard", &|s| s.preview = Some("Running ten minutes late, please start without me.".into()))),
         ("cancelled", state("cancelled", "Cancelled", &|_| {})),
         ("error", state("error", "OpenRouter didn’t answer in time.", &|s| s.retryable = true)),
         ("long-error", state("error", "The model “gpt-9” doesn’t exist, or your key may not use it. Choose another one in the settings, under Models, and try again.", &|_| {})),
+        (
+            "unpolished",
+            state("notice", "Typed without cleaning it up", &|s| {
+                s.about = "error";
+                s.detail = Some(crate::chatgpt::Problem::UsageLimit.to_string());
+            }),
+        ),
         ("recording", state("notice", "Recording the meeting", &|s| s.about = "recording")),
         ("call", state("notice", "Are you in a call?", &|s| s.detail = Some("Click here to record it.".into()))),
     ];

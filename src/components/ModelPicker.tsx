@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, errorText, type ModelInfo, type ModelRef, type ProviderId } from "../lib/api";
 import { firstModel, modelName, suggestions, type Job } from "../lib/catalog";
+import { useChatGpt } from "../lib/live";
 import { useNav } from "../lib/nav";
 import { providerName, useStore, useUsable } from "../lib/store";
 import { UsingPlan, useSignIn } from "./ChatGpt";
@@ -14,7 +15,7 @@ export function ModelPicker({ job, value, onChange }: { job: Job; value: ModelRe
   const { providers } = useStore();
   const { route, go } = useNav();
   const usable = useUsable();
-  const { signIn } = useSignIn();
+  const { signIn, status } = useSignIn();
   const speech = job === "dictation" || job === "meeting_speech";
   const able = providers.filter((p) => (speech ? p.stt !== "none" : p.llm));
   const ready = usable(value.provider);
@@ -60,7 +61,7 @@ export function ModelPicker({ job, value, onChange }: { job: Job; value: ModelRe
             <UsingPlan />
           ) : (
             <span className="text-amber">
-              You are not signed in. <Link onClick={() => signIn()}>Continue with ChatGPT</Link>
+              {status?.access === "plan_off" ? "OpenDictate may not use your plan yet." : "You are not signed in."} <Link onClick={() => signIn()}>Continue with ChatGPT</Link>
             </span>
           )}
         </div>
@@ -101,7 +102,10 @@ export function ModelLine({ job, value }: { job: Job; value: ModelRef }) {
 
 function Models({ job, provider, ready, current, pick }: { job: Job; provider: ProviderId; ready: boolean; current: string; pick: (id: string) => void }) {
   const speech = job === "dictation" || job === "meeting_speech";
-  const key = `${provider}:${speech}`;
+  const { settings } = useStore();
+  const chatgpt = useChatGpt();
+  // Another key, server or account has other models.
+  const key = JSON.stringify([provider, speech, provider === "chatgpt" ? chatgpt?.email : settings.providers[provider]]);
   const [query, setQuery] = useState("");
   const [models, setModels] = useState<ModelInfo[] | null>(seen.get(key) ?? null);
   const [problem, setProblem] = useState<string | null>(null);

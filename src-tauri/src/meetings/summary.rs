@@ -366,7 +366,8 @@ impl<'a> Writer<'a> {
     }
 
     async fn ask(&self, system: String, user: String, schema: Option<Schema>, reasoning: Reasoning) -> Result<String> {
-        let options = ChatOptions { temperature: None, reasoning, schema, timeout: Duration::from_secs(8 * 60) };
+        let minutes = if self.model.provider == "custom" { 20 } else { 8 };
+        let options = ChatOptions { temperature: None, reasoning, schema, timeout: Duration::from_secs(minutes * 60) };
         self.llm.ask(self.providers, self.model, &[msg("system", system), msg("user", user)], &options).await
     }
 
@@ -408,7 +409,16 @@ impl<'a> Writer<'a> {
                 );
                 self.record(rules.clone(), user, Reasoning::Low)
             });
-            let records = try_join_all(reads).await?;
+            let records = if local {
+                // Such servers answer one after another: what waits in line would run out of time.
+                let mut records = Vec::with_capacity(count);
+                for read in reads {
+                    records.push(read.await?);
+                }
+                records
+            } else {
+                try_join_all(reads).await?
+            };
             progress(Step::Writing);
             let records: Vec<String> = records.iter().enumerate().map(|(i, r)| format!("<part number=\"{}\">\n{r}\n</part>", i + 1)).collect();
             let mut user = format!("{}\n{MERGE}\n\n{}", about(input, true), records.join("\n"));

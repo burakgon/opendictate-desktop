@@ -25,9 +25,12 @@ All notable changes to OpenDictate are documented here.
 
 ### Changed
 - New suggestions for models, by what we measured. The models you chose are kept.
+- When a dictation could not be cleaned up, it is typed as you said it, as before, and the strip now says why.
 
 ### Fixed
 - Your list of names and terms had no effect on speech recognition through OpenRouter. It is now passed on to every model that takes one.
+- When a model stopped half-way, the selected text was replaced by half an answer. Now it stays as it is, and you are told.
+- With a key from Anthropic, every request to a current Claude model was sent twice.
 
 ## [0.2.5] - 2026-12-01
 

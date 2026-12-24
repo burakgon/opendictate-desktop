@@ -4,7 +4,7 @@ import { api, errorText, type Settings } from "../lib/api";
 import { useChatGpt } from "../lib/live";
 import { useStore } from "../lib/store";
 import { OpenAi } from "./icons";
-import { Button, Check, Dialog, Link, cx, useSay } from "./ui";
+import { Button, Check, Dialog, Link, MenuItem, MenuLine, Popover, cx, useSay } from "./ui";
 
 export const USAGE_URL = "https://chatgpt.com/settings/usage";
 
@@ -16,9 +16,9 @@ const GOOD = "gpt-6.2-sol";
 export function useSignIn() {
   const status = useChatGpt();
   const say = useSay();
-  const signIn = async (another = false) => {
+  const signIn = async (account?: string) => {
     try {
-      await api.chatgptSignIn(another);
+      await api.chatgptSignIn(account);
       return true;
     } catch (e) {
       const text = errorText(e);
@@ -29,27 +29,60 @@ export function useSignIn() {
   return { signIn, busy: !!status?.signing_in, status };
 }
 
+/** What the user does next is in the browser. */
+export function InBrowser() {
+  return (
+    <>
+      <span className="text-ink-2">Go on in your browser.</span>
+      <Link onClick={() => api.chatgptCancel()}>Cancel</Link>
+    </>
+  );
+}
+
 /** The button OpenAI asks apps to use. */
-export function ContinueWithChatGpt({ className, another }: { className?: string; another?: boolean }) {
+export function ContinueWithChatGpt({ className }: { className?: string }) {
   const { signIn, busy } = useSignIn();
   return (
     <span className={cx("inline-flex items-center gap-3", className)}>
       <button
         type="button"
         disabled={busy}
-        onClick={() => signIn(another)}
+        onClick={() => signIn()}
         className="inline-flex h-9 items-center gap-2.5 rounded-md bg-ink px-4 font-medium text-paper active:opacity-85 disabled:opacity-55"
       >
         <OpenAi size={17} />
         Continue with ChatGPT
       </button>
-      {busy && (
-        <>
-          <span className="text-ink-2">Go on in your browser.</span>
-          <Link onClick={() => api.chatgptCancel()}>Cancel</Link>
-        </>
-      )}
+      {busy && <InBrowser />}
     </span>
+  );
+}
+
+/** Changes to an account that was used before, or to a new one. */
+export function AnotherAccount() {
+  const { signIn, busy, status } = useSignIn();
+  if (busy || !status?.known) return null;
+  if (!status.others.length) return <Link onClick={() => signIn("new")}>Another account</Link>;
+  return (
+    <Popover button={(props) => <Link {...props}>Another account</Link>}>
+      {(close) => {
+        const choose = (account: string) => {
+          close();
+          signIn(account);
+        };
+        return (
+          <div className="min-w-48 p-1">
+            {status.others.map((o) => (
+              <MenuItem key={o.id} onClick={() => choose(o.id)}>
+                {o.email || "Without an address"}
+              </MenuItem>
+            ))}
+            <MenuLine />
+            <MenuItem onClick={() => choose("new")}>A new one</MenuItem>
+          </div>
+        );
+      }}
+    </Popover>
   );
 }
 
@@ -93,7 +126,7 @@ export function Welcome() {
   return (
     <Dialog
       title="You’re using your ChatGPT plan"
-      onClose={() => api.chatgptWelcomed()}
+      onClose={done}
       actions={
         <Button primary onClick={done}>
           Got it
