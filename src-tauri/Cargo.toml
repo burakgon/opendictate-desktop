@@ -23,8 +23,8 @@ tauri-plugin-opener = "2"
 tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
-reqwest = { version = "0.13", features = ["json", "multipart"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
+reqwest = { version = "0.13", features = ["json", "multipart", "form"] }
 cpal = "0.15"
 hound = "3.5"
 base64 = "0.22"
@@ -32,14 +32,17 @@ anyhow = "1"
 log = "0.4"
 env_logger = "0.11"
 parking_lot = "0.12"
+ring = "0.17"
+realfft = "3"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.13"
 ashpd = { version = "0.13", default-features = false, features = ["tokio", "global_shortcuts"] }
 gtk = "0.18"
 libloading = "0.8"
-futures-util = "0.3"
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+zbus = { version = "5", default-features = false, features = ["tokio", "blocking-api"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tauri-plugin-global-shortcut = "2"
@@ -59,7 +62,7 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std", "block2", "objc2-core-foundation", "NSArray", "NSData", "NSDate", "NSDictionary",
     "NSDistributedNotificationCenter", "NSGeometry", "NSNotification", "NSObject", "NSOperation",
-    "NSProcessInfo", "NSString", "NSURL", "NSValue",
+    "NSProcessInfo", "NSString", "NSURL", "NSUUID", "NSValue",
 ] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "std", "objc2-core-foundation", "objc2-core-graphics", "CAAnimation", "CALayer", "CAMediaTiming",
@@ -73,6 +76,12 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSRunningApplication", "NSScreen", "NSSound", "NSText", "NSTextField", "NSView", "NSVisualEffectView",
     "NSWindow", "NSWorkspace",
 ] }
+
+[dev-dependencies]
+claxon = "0.4"
+
+[profile.dev.package.rustfft]
+opt-level = 3
 
 [profile.release]
 codegen-units = 1

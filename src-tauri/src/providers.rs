@@ -93,6 +93,16 @@ pub const PROVIDERS: &[ProviderInfo] = &[
         needs_key: true,
     },
     ProviderInfo {
+        id: crate::chatgpt::PROVIDER,
+        name: "ChatGPT",
+        base_url: "",
+        stt: SttStyle::None,
+        llm: true,
+        key_url: "",
+        key_hint: "",
+        needs_key: false,
+    },
+    ProviderInfo {
         id: "custom",
         name: "Custom (OpenAI-compatible)",
         base_url: "http://localhost:8000/v1",
@@ -122,16 +132,16 @@ impl Endpoint {
         let base_url = if cfg.base_url.trim().is_empty() { info.base_url.to_string() } else { normalize_base_url(&cfg.base_url) };
         let api_key = cfg.api_key.trim().to_string();
         if info.needs_key && api_key.is_empty() {
-            bail!("No API key set for {}. Add one in Settings → Providers.", info.name);
+            bail!("No API key set for {}. Add one under Models.", info.name);
         }
         Ok(Self { info, base_url: base_url.trim_end_matches('/').to_string(), api_key })
     }
 
-    fn url(&self, path: &str) -> String {
+    pub fn url(&self, path: &str) -> String {
         format!("{}/{}", self.base_url, path.trim_start_matches('/'))
     }
 
-    fn auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    pub fn auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         let mut req = req;
         if !self.api_key.is_empty() {
             req = req.bearer_auth(&self.api_key);
@@ -173,7 +183,7 @@ pub async fn warm_up(http: &reqwest::Client, ep: &Endpoint) {
     let _ = http.head(&ep.base_url).timeout(Duration::from_secs(5)).send().await;
 }
 
-async fn error_from(resp: reqwest::Response, what: &str) -> anyhow::Error {
+pub async fn error_from(resp: reqwest::Response, what: &str) -> anyhow::Error {
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     let detail = serde_json::from_str::<Value>(&body)
@@ -207,12 +217,12 @@ pub struct SttRequest<'a> {
 }
 
 /// Statuses worth retrying: rate limits and transient upstream failures.
-fn retryable(status: reqwest::StatusCode) -> bool {
+pub fn retryable(status: reqwest::StatusCode) -> bool {
     matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504 | 529)
 }
 
 /// How long to wait before attempt `attempt` (1-based), honouring a provider's hint.
-async fn backoff(resp: reqwest::Response, attempt: u32) -> Duration {
+pub async fn backoff(resp: reqwest::Response, attempt: u32) -> Duration {
     let header = resp
         .headers()
         .get("retry-after")
@@ -228,7 +238,7 @@ async fn backoff(resp: reqwest::Response, attempt: u32) -> Duration {
     Duration::from_secs_f64(hinted.unwrap_or(default).clamp(0.3, 4.0))
 }
 
-const ATTEMPTS: u32 = 3;
+pub const ATTEMPTS: u32 = 3;
 
 pub async fn transcribe(http: &reqwest::Client, ep: &Endpoint, req: SttRequest<'_>) -> Result<String> {
     if req.model.trim().is_empty() {
@@ -314,8 +324,26 @@ pub enum Reasoning {
     /// Ask the model not to think (fastest). Steps up automatically if a model insists.
     Off,
     Low,
+    Medium,
+    High,
     /// Don't send any reasoning parameter.
     Default,
+}
+
+/// A JSON schema the answer has to follow, for models that support it.
+#[derive(Debug, Clone)]
+pub struct Schema {
+    pub name: &'static str,
+    pub schema: Value,
+}
+
+/// How to ask a language model.
+#[derive(Debug, Clone)]
+pub struct ChatOptions {
+    pub temperature: Option<f32>,
+    pub reasoning: Reasoning,
+    pub schema: Option<Schema>,
+    pub timeout: Duration,
 }
 
 /// Candidate request variants for a reasoning preference, tried in order.
@@ -328,12 +356,16 @@ fn reasoning_variants(provider: &str, pref: Reasoning) -> Vec<Option<(&'static s
             None,
         ],
         ("openrouter", Reasoning::Low) => vec![Some(("reasoning", json!({ "effort": "low" }))), None],
+        ("openrouter", Reasoning::Medium) => vec![Some(("reasoning", json!({ "effort": "medium" }))), None],
+        ("openrouter", Reasoning::High) => vec![Some(("reasoning", json!({ "effort": "high" }))), None],
         ("openai", Reasoning::Off) => vec![
             Some(("reasoning_effort", json!("none"))),
             Some(("reasoning_effort", json!("minimal"))),
             None,
         ],
         ("openai", Reasoning::Low) => vec![Some(("reasoning_effort", json!("low"))), None],
+        ("openai", Reasoning::Medium) => vec![Some(("reasoning_effort", json!("medium"))), None],
+        ("openai", Reasoning::High) => vec![Some(("reasoning_effort", json!("high"))), None],
         _ => vec![None],
     }
 }
@@ -344,21 +376,16 @@ fn reasoning_cache() -> &'static parking_lot::Mutex<std::collections::HashMap<St
     CACHE.get_or_init(Default::default)
 }
 
-pub async fn chat(
-    http: &reqwest::Client,
-    ep: &Endpoint,
-    model: &str,
-    messages: &[ChatMessage],
-    temperature: Option<f32>,
-    reasoning: Reasoning,
-) -> Result<String> {
+pub async fn chat(http: &reqwest::Client, ep: &Endpoint, model: &str, messages: &[ChatMessage], options: &ChatOptions) -> Result<String> {
     if model.trim().is_empty() {
         bail!("No language model selected");
     }
+    let reasoning = options.reasoning;
     let variants = reasoning_variants(ep.info.id, reasoning);
     let cache_key = format!("{}:{model}:{reasoning:?}", ep.info.id);
     let start = reasoning_cache().lock().get(&cache_key).copied().unwrap_or(0).min(variants.len() - 1);
-    let mut temperature = temperature;
+    let mut temperature = options.temperature;
+    let mut schema = options.schema.as_ref();
 
     let mut idx = start;
     let mut attempt = 1;
@@ -370,10 +397,17 @@ pub async fn chat(
         if let Some((key, value)) = &variants[idx] {
             body[*key] = value.clone();
         }
+        if let Some(s) = schema {
+            body["response_format"] = json!({ "type": "json_schema", "json_schema": { "name": s.name, "strict": true, "schema": s.schema } });
+        }
+        if ep.info.id == "anthropic" && options.schema.is_some() {
+            // The default is too short for long structured answers.
+            body["max_tokens"] = json!(16_000);
+        }
         let resp = ep
             .auth(ep.http_post(http, "chat/completions"))
             .json(&body)
-            .timeout(Duration::from_secs(90))
+            .timeout(options.timeout)
             .send()
             .await?;
         if retryable(resp.status()) && attempt < ATTEMPTS {
@@ -396,6 +430,12 @@ pub async fn chat(
             if lower.contains("temperature") && temperature.is_some() {
                 // Some reasoning models only accept the default temperature.
                 temperature = None;
+                continue;
+            }
+            if schema.is_some() && ["response_format", "json_schema", "schema", "structured", "grammar"].iter().any(|w| lower.contains(w)) {
+                // The prompt describes the format as well.
+                log::info!("'{model}' doesn't support JSON schemas; asking without one");
+                schema = None;
                 continue;
             }
             let detail = serde_json::from_str::<Value>(&text)
@@ -426,6 +466,9 @@ pub async fn chat(
                 bail!("The model returned an empty response")
             }
         };
+        if options.schema.is_some() && v.pointer("/choices/0/finish_reason").and_then(Value::as_str) == Some("length") {
+            bail!("The model stopped before it was done: the answer was too long for it.");
+        }
         return Ok(clean_llm_output(&text));
     }
 }

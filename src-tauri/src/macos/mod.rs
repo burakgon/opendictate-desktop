@@ -13,6 +13,7 @@ pub mod pasteboard;
 pub mod permissions;
 pub mod sound;
 pub mod system;
+pub mod system_audio;
 
 use std::ffi::c_void;
 
