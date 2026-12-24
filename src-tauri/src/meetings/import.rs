@@ -68,7 +68,9 @@ fn decode_apart(path: &Path, out: Out) -> Result<()> {
     if cfg!(test) {
         return decode(path, out);
     }
-    let mut command = Command::new(std::env::current_exe()?);
+    // Also when an update has replaced the file since this program was started.
+    let this = if cfg!(target_os = "linux") { "/proc/self/exe".into() } else { std::env::current_exe()? };
+    let mut command = Command::new(this);
     command.arg(DECODE).arg(path);
     pipe(command, out)
 }

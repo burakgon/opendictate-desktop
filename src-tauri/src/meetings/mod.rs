@@ -45,13 +45,13 @@ use self::{
     speech::{samples, secs},
     store::{Asked, Kind, Meeting, State, Store, Trouble},
     summary::{Input, Notebook, Step, Summary, Template, Writer, Written},
-    transcribe::{Line, Piece, Scribe, Speaker, Transcript, ME},
+    transcribe::{Line, Memory, Piece, Scribe, Speaker, Transcript, ME},
 };
 use crate::{
     chatgpt, files,
     history::now_ms,
     llm::Llm,
-    providers::{offline, Endpoint, Refused},
+    providers::{offline, passing, Endpoint, Refused},
     settings::Settings,
 };
 
@@ -269,7 +269,7 @@ impl Meetings {
                 let Some(this) = this.upgrade() else { return };
                 tauri::async_runtime::spawn(async move {
                     if let Some(id) = this.end(Why::Broken, None).await {
-                        let trouble = Trouble { text: format!("{e:#}"), fix: None };
+                        let trouble = Trouble { text: in_words(&e), fix: None };
                         let _ = this.store.change(&id, |m| m.trouble = Some(trouble));
                     }
                 });
@@ -440,6 +440,7 @@ impl Meetings {
             dir: self.store.dir(id),
             computer: meeting.kind == Kind::Computer,
             company: meeting.company,
+            memory: Arc::default(),
         })
     }
 
@@ -449,14 +450,20 @@ impl Meetings {
         let (mut rounds, mut failures) = (0u32, 0u32);
         // What has been written down, and paid for, but could not be saved.
         let mut unsaved: Option<Piece> = None;
+        let memory = Arc::new(Memory::default());
+        let mut ended = false;
         loop {
             let end = *over.borrow_and_update();
+            if end.is_some() && !ended {
+                // Whatever went wrong in the meantime: now it gets all the patience there is.
+                (ended, rounds, failures) = (true, 0, 0);
+            }
             let available = end.or_else(|| live.as_ref().map(|l| l.written.load(Ordering::Relaxed))).unwrap_or(0);
             let book = self.store.transcript(id);
             // Everything that can be changed in the settings may be the solution to a problem.
             let step = match (unsaved.take(), self.scribe(id)) {
                 (Some(piece), _) => Ok(Some(piece)),
-                (None, Ok(scribe)) => scribe.step(&book, available, end.is_some()).await,
+                (None, Ok(scribe)) => Scribe { memory: memory.clone(), ..scribe }.step(&book, available, end.is_some()).await,
                 (None, Err(e)) => Err(e),
             };
             let step = step.and_then(|piece| {
@@ -487,14 +494,15 @@ impl Meetings {
                     // Without a connection, or with a full disk, it waits for as long as it takes.
                     if !offline(&e) && unsaved.is_none() {
                         failures += 1;
-                        let refused = e.downcast_ref::<Refused>();
-                        let patience = if refused.is_some_and(Refused::may_pass) { 12 } else { 4 };
-                        if end.is_some() && (refused.is_some_and(Refused::needs_settings) || failures >= patience) {
+                        let hopeless = e.downcast_ref::<Refused>().is_some_and(Refused::needs_settings);
+                        if end.is_some() && (hopeless || failures >= if passing(&e) { 12 } else { 4 }) {
                             return Err(e);
                         }
                     }
                     self.progress(id, |p| p.hitch = Some(trouble(&e)));
-                    Some((4.0 * f64::from(rounds)).min(45.0))
+                    // Every try may cost something.
+                    let longest = if failures > 8 && end.is_none() { 240.0 } else { 45.0 };
+                    Some((PAUSE * f64::from(rounds)).min(longest))
                 }
             };
             if end.is_none() {
@@ -639,6 +647,10 @@ impl Meetings {
     fn accept(&self, id: &str, written: Written, basis: &Transcript, earlier: &Mutex<Earlier>, draft: bool) -> Result<()> {
         let Written { mut title, mut summary, names } = written;
         let mut earlier = earlier.lock();
+        if draft && earlier.draft.is_some() {
+            // The user has one already, and may have ticked something off in it.
+            return Ok(());
+        }
         self.store.revise(id, |t, m| {
             let mut called: Vec<(String, String)> = Vec::new();
             for (who, label) in basis.labels() {
@@ -962,9 +974,6 @@ impl Meetings {
         if matches!(m.state, State::Recording | State::Transcribing) {
             bail!("The meeting isn't written down yet.");
         }
-        if m.state == State::Failed {
-            return self.retry(id);
-        }
         self.store.change(id, |m| {
             if let Some(t) = template {
                 m.template = t;
@@ -972,8 +981,11 @@ impl Meetings {
             if let Some(w) = wishes {
                 m.wishes = w;
             }
-            (m.state, m.trouble) = (State::Summarizing, None);
         })?;
+        if m.state == State::Failed {
+            return self.retry(id);
+        }
+        self.store.change(id, |m| (m.state, m.trouble) = (State::Summarizing, None))?;
         let (this, key) = (self.clone(), id.to_string());
         self.employ(id, Doing::Writing, async move {
             if let Err(e) = this.sum_up(&key).await {
@@ -1124,7 +1136,7 @@ impl Meetings {
         };
         let trouble = write().err().map(|e| {
             log::error!("meeting {id}: the Markdown file could not be written: {e:#}");
-            Trouble { text: format!("The Markdown file could not be written: {e:#}"), fix: Some(FOLDER.into()) }
+            Trouble { text: format!("The Markdown file could not be written: {}.", in_words(&e).trim_end_matches('.')), fix: Some(FOLDER.into()) }
         });
         let _ = self.store.change(id, |m| {
             // Whatever else is wrong matters more.
@@ -1135,6 +1147,8 @@ impl Meetings {
     }
 }
 
+/// Seconds until something that went wrong is tried again, longer every time.
+const PAUSE: f64 = if cfg!(test) { 0.3 } else { 4.0 };
 /// See [`Trouble::fix`].
 const FOLDER: &str = "folder";
 
@@ -1192,5 +1206,14 @@ pub fn trouble(e: &anyhow::Error) -> Trouble {
     } else {
         None
     };
-    Trouble { text: format!("{e:#}"), fix: fix.map(Into::into) }
+    Trouble { text: in_words(e), fix: fix.map(Into::into) }
+}
+
+/// What an error says, without the number that the system adds to its own.
+fn in_words(e: &anyhow::Error) -> String {
+    let text = format!("{e:#}");
+    match text.split_once(" (os error ") {
+        Some((before, after)) => format!("{before}{}", after.split_once(')').map_or("", |(_, rest)| rest)),
+        None => text,
+    }
 }

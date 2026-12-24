@@ -94,15 +94,20 @@ fn remember(ep: &Endpoint, model: &str, abilities: Abilities) {
     KNOWN.lock().get_or_insert_with(HashMap::new).insert(format!("{}:{model}", ep.info.id), (abilities, Instant::now()));
 }
 
+fn remembered(ep: &Endpoint, model: &str) -> Option<(Abilities, Instant)> {
+    KNOWN.lock().as_ref()?.get(&format!("{}:{model}", ep.info.id)).copied()
+}
+
 /// What has been found out about a model so far.
 pub fn known(ep: &Endpoint, model: &str) -> Option<Abilities> {
-    KNOWN.lock().as_ref()?.get(&format!("{}:{model}", ep.info.id)).filter(|(_, when)| when.elapsed() < TRUSTED).map(|(a, _)| *a)
+    remembered(ep, model).map(|(a, _)| a)
 }
 
 /// What a model can do. OpenRouter publishes it; for the rest it follows from the model's name.
 pub async fn abilities(http: &reqwest::Client, ep: &Endpoint, model: &str) -> Abilities {
     let model = in_service(ep, model);
-    if let Some(a) = known(ep, model) {
+    let before = remembered(ep, model);
+    if let Some((a, _)) = before.filter(|(_, when)| when.elapsed() < TRUSTED) {
         return a;
     }
     let name = model.to_lowercase();
@@ -123,7 +128,10 @@ pub async fn abilities(http: &reqwest::Client, ep: &Endpoint, model: &str) -> Ab
         Ok(r) if r.status().is_success() => r.json().await.ok(),
         _ => None,
     };
-    let Some(parameters) = answer.as_ref().and_then(|v| v.pointer("/output_modalities/0/supported_parameters")) else { return guess };
+    let Some(parameters) = answer.as_ref().and_then(|v| v.pointer("/output_modalities/0/supported_parameters")) else {
+        // What was known before is better than a guess.
+        return before.map_or(guess, |(a, _)| a);
+    };
     let verbose = parameters.pointer("/response_format/values").and_then(Value::as_array).is_some_and(|v| v.iter().any(|x| x == "verbose_json"));
     let abilities = can(verbose && parameters.get("diarize").is_some(), verbose, parameters.get("keyterms").is_some());
     remember(ep, model, abilities);
@@ -149,8 +157,8 @@ pub async fn transcribe(http: &reqwest::Client, ep: &Endpoint, req: &Request<'_>
         let sent = build(http, ep, &Request { model, language, ..req.clone() }, detail, can.terms)?.timeout(timeout).send().await;
         let resp = match sent {
             Ok(r) => r,
-            // Something that takes too long isn't quicker the next time, and may have to be paid.
-            Err(e) if attempt < ATTEMPTS && (!e.is_timeout() || e.is_connect()) => {
+            // Only if nothing was sent: everything else may have to be paid.
+            Err(e) if attempt < ATTEMPTS && e.is_connect() => {
                 log::warn!("transcription attempt {attempt} got no answer ({e}); retrying");
                 tokio::time::sleep(Duration::from_secs(u64::from(attempt) * 2)).await;
                 attempt += 1;
@@ -414,5 +422,27 @@ mod tests {
         assert_eq!([can(true, true).best(true), can(true, true).best(false)], [Detail::Speakers, Detail::Times]);
         assert_eq!([can(true, false).best(false), can(false, true).best(true)], [Detail::Speakers, Detail::Times]);
         assert_eq!(can(true, true).without(Detail::Speakers).without(Detail::Times).best(true), Detail::Text);
+    }
+
+    #[tokio::test]
+    async fn remembers_what_a_model_can_do() {
+        let up = std::sync::Arc::new(Mutex::new(true));
+        let state = up.clone();
+        let base = crate::testing::serve(move |_, _| {
+            let parameters = json!({ "diarize": {}, "keyterms": {}, "response_format": { "values": ["json", "verbose_json"] } });
+            let good = json!({ "output_modalities": [{ "supported_parameters": parameters }] });
+            if *state.lock() { (200, "application/json", good.to_string()) } else { (429, "application/json", "{}".into()) }
+        })
+        .await;
+        let ep = Endpoint { info: crate::providers::info("openrouter").unwrap(), base_url: base, api_key: "k".into() };
+        let http = crate::providers::client();
+        assert!(abilities(&http, &ep, "microsoft/remembered").await.speakers);
+        // Half an hour later nobody answers the question.
+        *up.lock() = false;
+        if let Some((_, when)) = KNOWN.lock().as_mut().and_then(|k| k.get_mut("openrouter:microsoft/remembered")) {
+            *when = when.checked_sub(TRUSTED).unwrap();
+        }
+        assert!(abilities(&http, &ep, "microsoft/remembered").await.speakers);
+        assert!(!abilities(&http, &ep, "microsoft/new").await.speakers);
     }
 }

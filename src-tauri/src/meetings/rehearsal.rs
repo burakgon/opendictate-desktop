@@ -77,6 +77,7 @@ async fn rehearsal() {
             dir: dir.clone(),
             computer,
             company: false,
+            memory: Arc::default(),
         };
         let begun = Instant::now();
         let total = mic.len() as u64;

@@ -5,7 +5,7 @@ use tokio::{
     net::TcpListener,
 };
 
-/// Status, content type and body.
+/// Status, content type and body. With status 0 it hangs up without a word.
 pub type Answer = (u16, &'static str, String);
 
 /// A small HTTP server on this computer. `route` gets the head and the body of every request.
@@ -37,6 +37,9 @@ pub async fn serve(route: impl Fn(&str, &[u8]) -> Answer + Send + Sync + 'static
                     }
                 };
                 let (status, kind, answer) = route(&head, &body);
+                if status == 0 {
+                    return;
+                }
                 let response = format!("HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
                 let _ = stream.write_all(response.as_bytes()).await;
             });

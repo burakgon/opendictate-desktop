@@ -261,8 +261,12 @@ pub async fn mic_test(app: AppHandle, engine: State<'_, Arc<Engine>>, state: Sta
     let rec = state.mic_test.clone();
     let turns = state.mic_test_turn.clone();
     let turn = turns.fetch_add(1, Ordering::Relaxed) + 1;
-    if !start {
+    // Whatever comes next: the test before it is over.
+    {
+        let rec = rec.clone();
         tauri::async_runtime::spawn_blocking(move || rec.cancel()).await.map_err(err)?;
+    }
+    if !start {
         return Ok(());
     }
     if engine.recorder().is_recording() {
@@ -283,13 +287,7 @@ pub async fn mic_test(app: AppHandle, engine: State<'_, Arc<Engine>>, state: Sta
     let device = device.unwrap_or_else(|| engine.settings.read().audio.input_device.clone());
     {
         let rec = rec.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            rec.cancel();
-            rec.start(&device)
-        })
-        .await
-        .map_err(err)?
-        .map_err(|e| format!("{e:#}"))?;
+        tauri::async_runtime::spawn_blocking(move || rec.start(&device)).await.map_err(err)?.map_err(|e| format!("{e:#}"))?;
     }
     tauri::async_runtime::spawn(async move {
         for _ in 0..30 * 60 {

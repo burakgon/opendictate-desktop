@@ -9,6 +9,7 @@ use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc};
 
 use anyhow::Result;
 use futures_util::future::join_all;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -231,6 +232,22 @@ impl Piece {
     }
 }
 
+/// What a model has already heard of the piece that is being written down. It takes several
+/// requests, and when one of them fails, the others have been paid for.
+#[derive(Default)]
+pub struct Memory {
+    /// Stays the same until it is done.
+    piece: Mutex<Option<Range<u64>>>,
+    heard: Mutex<HashMap<String, Heard>>,
+}
+
+impl Memory {
+    fn clear(&self) {
+        *self.piece.lock() = None;
+        self.heard.lock().clear();
+    }
+}
+
 /// Everything needed to write down one meeting.
 #[derive(Clone)]
 pub struct Scribe {
@@ -246,6 +263,7 @@ pub struct Scribe {
     pub computer: bool,
     /// Others sit next to the user in a call.
     pub company: bool,
+    pub memory: Arc<Memory>,
 }
 
 /// Seconds a voice must have been heard to count as a person.
@@ -267,6 +285,13 @@ impl Scribe {
     /// The next piece to write down, once there is enough of it. `available` samples have been
     /// recorded; `ended` when there won't be more.
     fn next(&self, done: u64, first: bool, available: u64, ended: bool) -> Option<Range<u64>> {
+        let mut begun = self.memory.piece.lock();
+        let going_on = begun.take().filter(|p| p.start == done && p.end <= available);
+        *begun = going_on.or_else(|| self.cut(done, first, available, ended));
+        begun.clone()
+    }
+
+    fn cut(&self, done: u64, first: bool, available: u64, ended: bool) -> Option<Range<u64>> {
         let left = secs(available.saturating_sub(done) as usize);
         let (_, window) = if left > LONG_PIECE.0 * 1.5 {
             LONG_PIECE
@@ -336,6 +361,7 @@ impl Scribe {
             cost: mic.cost + system.cost,
         };
         piece.said.sort_by(|a, b| a.start.total_cmp(&b.start));
+        self.memory.clear();
         Ok(Some(piece))
     }
 
@@ -376,6 +402,10 @@ impl Scribe {
 
     async fn transcribe(&self, clip: &Clip, speakers: bool) -> Result<Heard> {
         let wav = Arc::new(audio::encode_wav(&clip.samples, RATE as u32)?);
+        let name = format!("{} {} {:?} {:?} {speakers} {}", self.endpoint.info.id, self.model, self.language, self.terms, crate::files::digest(&wav));
+        if let Some(heard) = self.memory.heard.lock().get(&name) {
+            return Ok(heard.clone());
+        }
         let request = stt::Request {
             model: &self.model,
             wav,
@@ -384,7 +414,9 @@ impl Scribe {
             terms: &self.terms,
             speakers,
         };
-        stt::transcribe(&self.http, &self.endpoint, &request).await
+        let heard = stt::transcribe(&self.http, &self.endpoint, &request).await?;
+        self.memory.heard.lock().insert(name, heard.clone());
+        Ok(heard)
     }
 
     /// For models that return nothing but text: short clips, so that we know when it was said.
@@ -515,7 +547,11 @@ fn understand(heard: Heard, clip: &Clip, known: &[u32], track: Track, only: Opti
             None => {}
         }
     }
-    let mut pairs: Vec<((usize, String), f32)> = overlap.into_iter().collect();
+    // The numbers begin and end only roughly where they should. A moment of somebody's sample
+    // doesn't make them the one who has that number.
+    let mut whole = vec![0f32; known.len()];
+    overlap.iter().for_each(|((part, _), secs)| whole[*part] += secs);
+    let mut pairs: Vec<((usize, String), f32)> = overlap.into_iter().filter(|((part, _), secs)| *secs >= whole[*part] / 3.0).collect();
     pairs.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let mut names: HashMap<String, Who> = HashMap::new();
     let mut settled = vec![false; known.len()];
@@ -526,6 +562,7 @@ fn understand(heard: Heard, clip: &Clip, known: &[u32], track: Track, only: Opti
             names.insert(voice.clone(), Who::Known(known[*part]));
         }
     }
+    let certain = names.clone();
     // ... and then a second one, if nobody else has a claim to it.
     for ((part, voice), _) in pairs {
         names.entry(voice).or_insert(Who::Known(known[part]));
@@ -558,7 +595,7 @@ fn understand(heard: Heard, clip: &Clip, known: &[u32], track: Track, only: Opti
         });
         l.who = who;
     }
-    piece.better = names.iter().filter_map(|(voice, who)| if let Who::Known(id) = who { Some((*id, best.get(voice)?.clone())) } else { None }).collect();
+    piece.better = certain.iter().filter_map(|(voice, who)| if let Who::Known(id) = who { Some((*id, best.get(voice)?.clone())) } else { None }).collect();
     piece.said = lines.into_iter().map(|(l, _)| l).collect();
     piece
 }
@@ -743,8 +780,8 @@ mod tests {
         let pcm: Vec<u8> = (0..samples(400.0)).flat_map(|i| (if secs(i) % 10.0 < 9.0 { (i as f32 * 0.4).sin() * 6000.0 } else { 0.0 } as i16).to_le_bytes()).collect();
         std::fs::write(Track::Mic.path(&dir), pcm).unwrap();
         let endpoint = Arc::new(Endpoint { info: crate::providers::info("custom").unwrap(), base_url: String::new(), api_key: String::new() });
-        let scribe = Scribe { http: crate::providers::client(), endpoint, model: String::new(), language: None, terms: Arc::default(), dir: dir.clone(), computer: false, company: false };
-        let next = |first: bool, available: f32, ended: bool| scribe.next(0, first, samples(available) as u64, ended).map(|r| secs(r.end as usize));
+        let scribe = Scribe { http: crate::providers::client(), endpoint, model: String::new(), language: None, terms: Arc::default(), dir: dir.clone(), computer: false, company: false, memory: Arc::default() };
+        let next = |first: bool, available: f32, ended: bool| scribe.cut(0, first, samples(available) as u64, ended).map(|r| secs(r.end as usize));
         assert!(next(true, 57.0, false).is_none() && next(false, 165.0, false).is_none());
         let end = next(true, 59.0, false).unwrap();
         assert!((30.0..58.0).contains(&end) && end % 10.0 > 8.9, "{end}");
@@ -753,7 +790,38 @@ mod tests {
         // A lot to catch up with, and what is left at the end.
         assert!((195.0..260.0).contains(&next(true, 400.0, false).unwrap()));
         assert_eq!(next(true, 100.0, true), Some(100.0));
+        // What has been begun stays as it is, unless the recording turns out to be shorter.
+        let same = |available: f32, ended: bool| scribe.next(0, true, samples(available) as u64, ended).map(|r| r.end);
+        let begun = same(59.0, false);
+        assert!(begun.is_some() && same(400.0, false) == begun && same(400.0, true) == begun);
+        assert_eq!(same(20.0, true), Some(samples(20.0) as u64));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A model that is given somebody's sample, and then a minute of the meeting.
+    fn told(sample: f32, spoken: &[(f32, f32, &str)], book: &mut Transcript) -> Vec<Option<u32>> {
+        let mut clip = Clip::default();
+        clip.add(&vec![0.1; samples(sample)], samples(10.0));
+        clip.add(&vec![0.1; samples(60.0)], samples(100.0));
+        let spoken = spoken.iter().map(|(start, end, voice)| Spoken { start: *start, end: *end, ..word("Well.", *start, voice) }).collect();
+        understand(Heard { text: "x".into(), spoken, ..Default::default() }, &clip, &[1], Track::System, None).add_to(book);
+        book.lines.iter().map(|l| l.speaker).collect()
+    }
+
+    #[test]
+    fn a_moment_of_a_sample_proves_nothing() {
+        let ada = |secs: f32| Speaker { id: 1, name: "Ada".into(), named: true, sample: Some(Sample { track: Track::System, start: 10.0, end: 10.0 + secs }), ..Default::default() };
+        // Half a second of Ada's sample got the number of somebody new.
+        let mut book = Transcript { speakers: vec![ada(5.4)], ..Default::default() };
+        assert_eq!(told(5.4, &[(0.0, 4.9, "0"), (4.9, 5.4, "1"), (6.4, 14.0, "0"), (15.0, 60.0, "1")], &mut book), [Some(1), Some(2)]);
+        // Nor does it if Ada says nothing in this piece, and her sample stays hers.
+        let mut book = Transcript { speakers: vec![ada(3.0)], ..Default::default() };
+        assert_eq!(told(3.0, &[(0.0, 2.6, "0"), (2.6, 3.0, "1"), (4.0, 30.0, "1")], &mut book), [Some(2)]);
+        assert_eq!(book.speakers[0].sample.as_ref().unwrap().start, 10.0);
+        // Half of it: the model took her for two people. A better sample only comes from the first.
+        let mut book = Transcript { speakers: vec![ada(3.0)], ..Default::default() };
+        assert_eq!(told(3.0, &[(0.0, 1.7, "0"), (1.7, 3.0, "1"), (4.0, 30.0, "1")], &mut book), [Some(1)]);
+        assert_eq!(book.speakers[0].sample.as_ref().unwrap().start, 10.0);
     }
 
     #[test]
