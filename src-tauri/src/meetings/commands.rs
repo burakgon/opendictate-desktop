@@ -14,7 +14,7 @@ use super::{
     trouble, Brief, Meetings, News, Now, View, Why,
 };
 use crate::{
-    engine::{Engine, Notice},
+    engine::{Act, Engine, Notice},
     tray,
 };
 
@@ -61,10 +61,15 @@ pub fn on_news(app: &AppHandle, news: &News) {
         }
         News::Stopped(_, Why::TooLong) => Notice { text: "Meeting recorded".into(), detail: Some("It ran for eight hours.".into()), ..Default::default() },
         News::Stopped(_, Why::Broken) => Notice { text: "The recording had to end".into(), detail: Some("Is the disk full?".into()), error: true, ..Default::default() },
-        News::Written(_) => Notice { text: "The summary is ready".into(), detail: meeting.map(|m| m.title).filter(|t| !t.is_empty()), ..Default::default() },
+        News::Written(id) => Notice {
+            text: "The summary is ready".into(),
+            detail: meeting.map(|m| m.title).filter(|t| !t.is_empty()),
+            act: Some(Act::Show(id.clone())),
+            ..Default::default()
+        },
         News::Stuck(_) => {
             let Some(t) = meeting.and_then(|m| m.trouble) else { return };
-            Notice { text: "The meeting needs you".into(), detail: Some(t.text), error: true, ..Default::default() }
+            Notice { text: "The meeting needs you".into(), detail: Some(t.text), error: true, act: Some(Act::Show(id.clone())), ..Default::default() }
         }
         _ => return,
     };

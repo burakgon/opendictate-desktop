@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, errorText, useEvent, type ProviderInfo, type Settings, type SystemStatus } from "./api";
+import { api, errorText, useEvent, type ProviderId, type ProviderInfo, type Settings, type SystemStatus } from "./api";
+import { useChatGpt } from "./live";
 
 interface Store {
   settings: Settings;
@@ -85,9 +86,14 @@ export function providerName(providers: ProviderInfo[], id: string) {
   return providers.find((p) => p.id === id)?.name ?? id;
 }
 
-export function hasKey(settings: Settings, providers: ProviderInfo[], id: string): boolean {
-  const info = providers.find((p) => p.id === id);
-  if (!info) return false;
-  if (!info.needs_key) return true;
-  return (settings.providers[info.id]?.api_key ?? "").trim().length > 0;
+/** Whether there is a key, a sign-in or a server to use this provider with. */
+export function useUsable(): (id: ProviderId) => boolean {
+  const { settings, providers } = useStore();
+  const chatgpt = useChatGpt();
+  return (id) => {
+    if (id === "chatgpt") return chatgpt?.access === "ready";
+    const own = settings.providers[id];
+    if (id === "custom") return own.base_url.trim().length > 0;
+    return !providers.find((p) => p.id === id)?.needs_key || own.api_key.trim().length > 0;
+  };
 }
