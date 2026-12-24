@@ -6,6 +6,18 @@
  * the system; red means recording, amber means that something needs the user.
  */
 
+/* As the system has it, unless the user chose one of the two. */
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"])) {
+      @slot;
+    }
+  }
+  &:where(:root[data-theme="dark"]) {
+    @slot;
+  }
+}
+
 @theme {
   --color-*: initial;
   --color-paper: var(--paper);
@@ -70,10 +82,8 @@
   --amber: #9a5700;
   --accent: #0a66d8;
   --on-accent: #ffffff;
-}
 
-@media (prefers-color-scheme: dark) {
-  :root {
+  @variant dark {
     --paper: #1e1e20;
     --raised: #2a2a2d;
     --well: #2b2b2e;
@@ -88,6 +98,14 @@
   }
 }
 
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
 /* The colour the user chose for their system, where the web view knows it. What stands on it is
    white, or black on the light ones. */
 @supports (color: oklch(from AccentColor l c h)) {
@@ -99,10 +117,8 @@
 
 :root {
   --link: color-mix(in oklab, var(--accent) 88%, black);
-}
 
-@media (prefers-color-scheme: dark) {
-  :root {
+  @variant dark {
     --link: color-mix(in oklab, var(--accent) 72%, white);
   }
 }

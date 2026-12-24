@@ -10,7 +10,7 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::TrayIconBuilder,
-    AppHandle, Manager, Theme, Wry,
+    AppHandle, Manager, Wry,
 };
 
 use crate::{
@@ -255,19 +255,25 @@ fn open_url(app: &AppHandle, url: &str) {
     let _ = app.opener().open_url(url, None::<&str>);
 }
 
-/// The theme the user chose for the window, or none to follow the system.
-fn theme(settings: &Settings) -> Option<Theme> {
+/// The theme the user chose for the window, or none to follow the system. Elsewhere the page
+/// does this alone: there the web view doesn't follow the window (Windows), or the way back to
+/// the system's theme is lost (Linux).
+#[cfg(target_os = "macos")]
+fn theme(settings: &Settings) -> Option<tauri::Theme> {
     match settings.general.theme.as_str() {
-        "light" => Some(Theme::Light),
-        "dark" => Some(Theme::Dark),
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
         _ => None,
     }
 }
 
 pub fn sync_theme(app: &AppHandle, settings: &Settings) {
+    #[cfg(target_os = "macos")]
     if let Some(w) = app.get_webview_window(MAIN_WINDOW) {
         let _ = w.set_theme(theme(settings));
     }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, settings);
 }
 
 /// Shows the main window, creating it on first use: when OpenDictate starts hidden in the tray
@@ -291,10 +297,8 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
         Some(r) => format!("index.html#{r}"),
         None => "index.html".to_string(),
     };
-    let theme = app.try_state::<std::sync::Arc<crate::engine::Engine>>().and_then(|e| theme(&e.settings.read()));
     let builder = tauri::WebviewWindowBuilder::new(app, MAIN_WINDOW, tauri::WebviewUrl::App(url.into()))
         .title("OpenDictate")
-        .theme(theme)
         .inner_size(1080.0, 740.0)
         .min_inner_size(820.0, 560.0)
         .center()
@@ -304,6 +308,7 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
     // native corners and shadow; opaque, so no private API is needed.
     #[cfg(target_os = "macos")]
     let builder = builder
+        .theme(app.try_state::<std::sync::Arc<crate::engine::Engine>>().and_then(|e| theme(&e.settings.read())))
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
         .traffic_light_position(tauri::LogicalPosition::new(18.0, 20.0));
