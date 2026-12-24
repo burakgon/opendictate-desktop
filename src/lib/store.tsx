@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api, errorText, useEvent, type ProviderId, type ProviderInfo, type Settings, type SystemStatus } from "./api";
 import { useChatGpt } from "./live";
 
@@ -71,6 +71,11 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
     },
     [refreshSystem],
   );
+
+  const theme = settings?.general.theme;
+  useLayoutEffect(() => {
+    if (theme) document.documentElement.dataset.theme = theme;
+  }, [theme]);
 
   if (!settings) return <>{fallback}</>;
   return <Ctx.Provider value={{ settings, update, system, refreshSystem, providers, saveError }}>{children}</Ctx.Provider>;
