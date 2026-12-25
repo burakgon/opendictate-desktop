@@ -10,7 +10,7 @@ OpenDictate is a small open-source app for macOS, Linux and Windows. It has no s
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/meeting-dark.png" />
-  <img src="docs/meeting.png" alt="The summary of a meeting: an overview, the decisions, and what is to do, by whom and by when. Next to each sentence is the time at which it was said." />
+  <img src="docs/meeting.png" alt="A meeting in OpenDictate: an overview and the decisions, and beside them what is to do, by whom and by when. Every voice has a colour, and every point shows who said it, and when." />
 </picture>
 
 ## Meetings
@@ -24,7 +24,8 @@ Choose **Record** and say what it is:
 What is said is written down while you talk, and you can take notes next to it. After you stop, the summary follows:
 
 - **What came out of it**, in two to four sentences, then the decisions, what is to do, by whom and by when, the topics, and the questions that stayed open.
-- **Where it comes from.** Next to every point is the time at which it was said. Click it to hear the passage. The summary is written in two passes: the second one compares the first with the transcript and corrects what is wrong, missing, or more certain than it was in the meeting. A point that comes from your notes says so, and so does one for which the model can't name a passage.
+- **Where it comes from.** Next to every point is who said it, and when. Click it to read the passage, and to hear it. The summary is written in two passes: the second one compares the first with the transcript and corrects what is wrong, missing, or more certain than it was in the meeting. A point that comes from your notes says so, and so does one for which the model can't name a passage.
+- **Who spoke when, at a glance.** Every voice has a colour, in the transcript, in the recording and in the list of your meetings.
 - **Yours to change.** Click a sentence to edit it, tick off what is done, give a voice its name once and it is right everywhere. Nothing you changed is overwritten without asking.
 - **Questions.** "What exactly did Arjun promise?", "Write a follow-up e-mail." The answers say where they come from as well.
 - **Found again.** One search goes through the summaries, transcripts and notes of all meetings.
@@ -53,7 +54,10 @@ There is one key: <kbd>Right ⌘</kbd> on a Mac, <kbd>Right Ctrl</kbd> on Linux.
 | "Translate it into German" | "A polite reply that I'll be ten minutes late" |
 | "Correct the grammar but keep my tone" | "A regex that matches an e-mail address" |
 
-<img src="docs/strip.png" alt="The strip at the edge of the screen while dictating, during a command, when the text was typed, when a meeting is recorded and when its summary is ready" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/strip-dark.png" />
+  <img src="docs/strip.png" alt="The strip at the edge of the screen: while you dictate, during a command, while the text is written, when it is there, when a meeting is recorded, and when its summary is ready" />
+</picture>
 
 - **Every app**, because the text is simply pasted. Terminals get their own shortcut, and what was on your clipboard comes back afterwards.
 - **Cleaned up, if you like.** Punctuation, "um"s and false starts, and spoken instructions such as "new paragraph", "as a list" or "scratch that".
@@ -66,7 +70,7 @@ There is one key: <kbd>Right ⌘</kbd> on a Mac, <kbd>Right Ctrl</kbd> on Linux.
 
 Two kinds of work are done by models: turning **speech into text**, and working with the **text** (cleaning up, commands, summaries).
 
-**Speech can stay on your computer.** Choose a model under *On this computer*: it is downloaded once, tried out, and from then on dictations and meetings are written down without an account, a key or the internet. [More about these models](#speech-models-on-your-computer).
+**Speech can stay on your computer.** Choose a model under *Settings, Models, On this computer*: it is downloaded once, tried out, and from then on dictations and meetings are written down without an account, a key or the internet. [More about these models](#speech-models-on-your-computer).
 
 **The text part can run on your ChatGPT plan.** With Plus or Pro, choose *Continue with ChatGPT*: OpenDictate then uses the plan instead of an API key, through the way OpenAI provides for open-source apps. You can see and limit its share in ChatGPT's settings. Turning speech into text isn't part of the plan.
 
@@ -117,7 +121,7 @@ The models use the graphics chip through Metal on Macs with Apple silicon, and t
 <details>
 <summary><b>The text on your own computer, too</b></summary>
 
-Choose *Custom* and enter the address of any server that implements the OpenAI API:
+Under *Settings, Models*, choose *Connect another, Own server*, and enter the address of anything that implements the OpenAI API:
 
 - for text, anything with `POST /v1/chat/completions`, such as Ollama (`http://localhost:11434/v1`), LM Studio (`http://localhost:1234/v1`), llama.cpp or vLLM;
 - for speech, if you would rather use a server than what OpenDictate brings along, anything with `POST /v1/audio/transcriptions`, such as [speaches](https://github.com/speaches-ai/speaches) (faster-whisper), LocalAI or a whisper.cpp server.
@@ -155,7 +159,7 @@ A call is recorded from the speakers or headphones that are the default in the s
 
 Wayland (KDE Plasma, GNOME, Hyprland, Sway and others) and X11. To type into other apps and to see a single key such as Right Ctrl, OpenDictate needs access to `/dev/uinput` and `/dev/input`. It offers to set that up: a small udev rule gives the person sitting at the computer access, at once and without logging out.
 
-If you would rather not, choose *Desktop portal* for the shortcuts in the settings (key combinations only, on KDE Plasma, GNOME 48 and Hyprland), or bind `opendictate toggle` in your desktop's own settings.
+If you would rather not, choose *How keys are heard: Through the desktop* under *Settings, Shortcuts, Rarely needed* (key combinations only, on KDE Plasma, GNOME 48 and Hyprland), or bind `opendictate toggle` in your desktop's own settings.
 
 Recording calls uses `parec` from `pulseaudio-utils` (`libpulse` on Arch), which also works with PipeWire. It records what goes to the default output.
 
@@ -194,7 +198,7 @@ opendictate update            install the latest version and restart
 opendictate --hidden          start in the background
 ```
 
-Quick actions: `fix`, `formal`, `shorter`, `english`, `bullets`, `explain`, and your own. Meetings: `call`, `room`, `stop`, `pause`, `resume`, `mute`, `unmute`. Pages: `meetings`, `dictations`, `dictation`, `commands`, `meeting-settings`, `models`, `settings`.
+Quick actions: `fix`, `formal`, `shorter`, `english`, `bullets`, `explain`, and your own. Meetings: `call`, `room`, `stop`, `pause`, `resume`, `mute`, `unmute`. Pages: `meetings`, `dictations`, `settings`, and of the settings `shortcuts`, `microphone`, `dictation`, `commands`, `meeting-settings`, `models`, `general`.
 
 ## Privacy
 
@@ -209,7 +213,7 @@ Quick actions: `fix`, `formal`, `shorter`, `english`, `bullets`, `explain`, and 
 <details>
 <summary><b>I hear the sounds, but no text appears</b></summary>
 
-OpenDictate pastes with <kbd>Ctrl</kbd>+<kbd>V</kbd>, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> where it sees a terminal (on KDE Plasma, Hyprland, Sway and X11; GNOME on Wayland doesn't tell which window is in front). If an app needs something else, choose a fixed shortcut under *Settings, Dictation*: <kbd>Shift</kbd>+<kbd>Insert</kbd> works nearly everywhere on Linux. If pasting isn't possible at all, the text is on your clipboard.
+OpenDictate pastes with <kbd>Ctrl</kbd>+<kbd>V</kbd>, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> where it sees a terminal (on KDE Plasma, Hyprland, Sway and X11; GNOME on Wayland doesn't tell which window is in front). If an app needs something else, choose a fixed shortcut under *Settings, Dictation, Rarely needed*: <kbd>Shift</kbd>+<kbd>Insert</kbd> works nearly everywhere on Linux. If pasting isn't possible at all, the text is on your clipboard.
 </details>
 
 <details>
