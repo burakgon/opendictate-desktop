@@ -52,7 +52,7 @@
       },
       "rpm": {
         "depends": [
-          "gtk-layer-shell"
+          "libgtk-layer-shell.so.0()(64bit)"
         ],
         "recommends": [
           "pulseaudio-utils"

@@ -13,7 +13,7 @@
       "rpm": {
         "recommends": [
           "pulseaudio-utils",
-          "vulkan-loader"
+          "libvulkan.so.1()(64bit)"
         ],
         "files": {
           "/usr/lib/OpenDictate": "engine-libs"
