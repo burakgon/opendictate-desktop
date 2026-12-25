@@ -165,12 +165,15 @@ pub fn cut(tracks: &[&[f32]]) -> usize {
 pub struct Clip {
     pub samples: Vec<f32>,
     parts: Vec<Part>,
+    pauses: usize,
 }
 
 struct Part {
     at: usize,
     from: usize,
     len: usize,
+    /// How many pauses there were before it.
+    pauses: usize,
 }
 
 /// Silence between the parts, and what a longer pause adds to it.
@@ -184,7 +187,7 @@ impl Clip {
         if !self.samples.is_empty() {
             self.samples.resize(self.samples.len() + samples(GAP), 0.0);
         }
-        self.parts.push(Part { at: self.samples.len(), from, len: audio.len() });
+        self.parts.push(Part { at: self.samples.len(), from, len: audio.len(), pauses: self.pauses });
         let frames: Vec<f32> = audio.chunks(FRAME).map(rms).collect();
         let voice = percentile(frames.iter().copied(), 0.8);
         let peak = audio.iter().fold(0f32, |m, v| m.max(v.abs()));
@@ -196,6 +199,7 @@ impl Clip {
     pub fn pause(&mut self) {
         if !self.samples.is_empty() {
             self.samples.resize(self.samples.len() + samples(PAUSE), 0.0);
+            self.pauses += 1;
         }
     }
 
@@ -214,13 +218,14 @@ impl Clip {
     }
 
     /// Where a stretch of this clip is in the recording. Many models have a word last until the next
-    /// one begins, which may be in another part: only what is covered for longer counts.
+    /// one begins, which may be in another part: only what is covered for longer counts. And nobody
+    /// goes on with a sentence after a pause.
     pub fn stretch(&self, start: f32, end: f32) -> (f32, f32) {
         let Some(most) = self.part(start, end) else { return (0.0, 0.0) };
         let (start, end) = (samples(start.max(0.0)), samples(end.max(0.0)));
         let covers = |i: &usize| {
             let p = &self.parts[*i];
-            end.min(p.at + p.len).saturating_sub(start.max(p.at)) > samples(0.3)
+            p.pauses == self.parts[most].pauses && end.min(p.at + p.len).saturating_sub(start.max(p.at)) > samples(0.3)
         };
         let first = (0..most).find(covers).unwrap_or(most);
         let last = (most + 1..self.parts.len()).rev().find(covers).unwrap_or(most);
@@ -327,6 +332,8 @@ pub mod tests {
         clip.pause();
         clip.add(&vec![0.1; samples(1.0)], samples(90.0));
         assert_eq!((clip.secs(), clip.original(7.0)), (8.0, 90.0));
+        // It has nothing to do with what came before, also when the model thinks so.
+        assert_eq!((clip.stretch(5.0, 8.0), clip.stretch(1.0, 7.5)), ((90.0, 91.0), (11.0, 63.0)));
     }
 
     #[test]

@@ -45,8 +45,13 @@
   !insertmacro OD_OUT_OF_THE_WAY
 !macroend
 
+; Somebody may have gone on without a file that couldn't be written.
 !macro NSIS_HOOK_POSTINSTALL
-  Delete "$INSTDIR\opendictate.old"
+  ${If} ${FileExists} "$INSTDIR\opendictate.exe"
+    Delete "$INSTDIR\opendictate.old"
+  ${Else}
+    Rename "$INSTDIR\opendictate.old" "$INSTDIR\opendictate.exe"
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL

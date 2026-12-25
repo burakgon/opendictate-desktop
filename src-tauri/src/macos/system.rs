@@ -1,12 +1,17 @@
 //! Small system queries: the focused app, the selected text (through the accessibility API)
 //! and opening URLs.
 
-use std::{cell::RefCell, ptr};
+use std::{cell::RefCell, path::Path, ptr};
 
 use anyhow::{anyhow, Result};
-use objc2::{rc::Retained, runtime::ProtocolObject};
+use objc2::{
+    rc::{autoreleasepool, Retained},
+    runtime::ProtocolObject,
+};
 use objc2_app_kit::NSWorkspace;
-use objc2_foundation::{NSActivityOptions, NSObjectProtocol, NSProcessInfo, NSString, NSURL};
+use objc2_foundation::{
+    NSActivityOptions, NSArray, NSNumber, NSObjectProtocol, NSProcessInfo, NSString, NSURLVolumeAvailableCapacityForImportantUsageKey, NSURLVolumeAvailableCapacityKey, NSURL,
+};
 
 use super::ffi::{self, CFTypeRef};
 
@@ -17,6 +22,17 @@ pub fn open_url(url: &str) -> Result<()> {
     } else {
         Err(anyhow!("could not open {url:?}"))
     }
+}
+
+/// How many bytes there is room for where `path` is, with what macOS clears away when it is needed.
+pub fn room(path: &Path) -> Option<u64> {
+    autoreleasepool(|_| {
+        // SAFETY: constants of the system's. The first one is 0 on disks that nothing can be cleared
+        // away on.
+        let keys = unsafe { [NSURLVolumeAvailableCapacityForImportantUsageKey, NSURLVolumeAvailableCapacityKey] };
+        let known = NSURL::from_file_path(path)?.resourceValuesForKeys_error(&NSArray::from_slice(&keys)).ok()?;
+        keys.iter().filter_map(|k| known.objectForKey(k)?.downcast::<NSNumber>().ok()).map(|n| n.unsignedLongLongValue()).max()
+    })
 }
 
 /// Name of the application that has keyboard focus, e.g. "Safari".

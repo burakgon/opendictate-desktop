@@ -23,7 +23,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, OnceLock,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{anyhow, Result};
@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use self::{
     catalogue::{Kind, Model, MODELS, VOICES},
+    download::GivenUp,
     engine::{Engine, Unable},
     protocol::{Chip, Text, Why},
 };
@@ -97,7 +98,7 @@ struct Job {
 struct Wish {
     /// What it will be used for as soon as it can be.
     tasks: Vec<Task>,
-    /// The user has stopped the download, and it doesn't go on by itself.
+    /// The user has stopped the download, or it can't be finished. It doesn't go on by itself.
     stopped: bool,
 }
 
@@ -256,17 +257,19 @@ impl Local {
     async fn listen(&self, engine: &Arc<Engine>, model: &Model, samples: &[f32], how: How<'_>) -> Result<Text> {
         /// Seconds. What is shorter isn't cut in two any more.
         const SHORT: f32 = 16.0;
-        let hear = |r: Range<usize>| {
-            let sound = to_i16(&samples[r]);
+        let hear = |r: Range<usize>, quiet: f32, patience: Duration| {
+            let around = vec![0; speech::samples(quiet)];
+            let sound = [&around, to_i16(&samples[r]).as_slice(), &around].concat();
             async move {
                 let terms = if model.terms { how.terms } else { &[] };
-                engine.hear(self.path(model), &sound, how.language, terms, how.times, how.patience).await.map_err(|e| plainly(model, e))
+                engine.hear(self.path(model), &sound, how.language, terms, how.times, patience).await.map_err(|e| plainly(model, e))
             }
         };
+        let started = Instant::now();
         let mut text = Text::default();
         let mut ahead: Vec<Range<usize>> = std::iter::once(0..samples.len()).collect();
         while let Some(r) = ahead.pop() {
-            let heard = hear(r.clone()).await?;
+            let heard = hear(r.clone(), 0.0, how.patience).await?;
             if heard.cut_off && r.len() > speech::samples(SHORT) {
                 log::info!("{} lost the thread within {} s, which are cut in two", model.id, r.len() / RATE as usize);
                 let [first, second] = halves(samples, r);
@@ -275,22 +278,45 @@ impl Local {
                 again::append(&mut text, heard, speech::secs(r.start));
             }
         }
-        // The same once more would most likely end the same way. It may take as long as before.
+        // The same once more would most likely end the same way, so it is cut in two. All of it may
+        // take as long as before, and as long again to make sure.
         let most = samples.len() / speech::samples(30.0) + 1;
         let short = again::too_short(samples, &text).into_iter().take(most).map(|r| halves(samples, r).to_vec());
-        let missing = again::passed_over(samples, &text).into_iter().map(|r| vec![r]);
+        let missing = again::passed_over(samples, &text).into_iter().take(most).map(|r| vec![r]);
+        let patience = how.patience.min(started.elapsed() * 4 + Duration::from_secs(20));
         for pieces in missing.chain(short).collect::<Vec<_>>() {
             let all = pieces[0].start..pieces[pieces.len() - 1].end;
-            let mut more = Text::default();
-            for r in pieces {
-                match hear(r.clone()).await {
-                    Ok(heard) => again::append(&mut more, heard, speech::secs(r.start - all.start)),
-                    // The rest is worth having.
-                    Err(e) => log::warn!("what {} passed over could not be written down: {e:#}", model.id),
+            let hear_all = |quiet: f32| {
+                let (hear, pieces) = (&hear, &pieces);
+                async move {
+                    let mut all = Text::default();
+                    for r in pieces {
+                        again::append(&mut all, hear(r.clone(), quiet, patience).await?, speech::secs(r.start - pieces[0].start));
+                    }
+                    anyhow::Ok(all)
+                }
+            };
+            let found = async {
+                let mut more = hear_all(0.0).await?;
+                if again::add(&text, more.clone(), &all).is_none() {
+                    return Ok(None);
+                }
+                // With some silence around it, it isn't quite the same for the model.
+                again::agree(&mut more, &hear_all(0.5).await?);
+                anyhow::Ok(again::add(&text, more, &all))
+            };
+            match found.await {
+                Ok(new) => {
+                    let what = if new.is_some() { "It is written down now" } else { "There was nothing" };
+                    log::info!("{} seems to have passed over something within {:.1} s. {what}", model.id, speech::secs(all.len()));
+                    text = new.unwrap_or(text);
+                }
+                // What there is is worth having, and it has taken long enough.
+                Err(e) => {
+                    log::warn!("what {} passed over could not be written down: {e:#}", model.id);
+                    break;
                 }
             }
-            let new = again::add(&mut text, more, &all);
-            log::info!("{} seems to have passed over something within {:.1} s. {}", model.id, speech::secs(all.len()), if new { "It is written down now" } else { "There was nothing" });
         }
         Ok(text)
     }
@@ -413,8 +439,11 @@ impl Local {
         let before = wishes.clone();
         change(&mut wishes);
         if *wishes != before {
-            if let Err(e) = crate::files::write_json(&self.dir.join(WISHES), &*wishes) {
+            let note = self.dir.join(WISHES);
+            if let Err(e) = crate::files::write_json(&note, &*wishes) {
                 log::warn!("which models are wanted could not be noted: {e}");
+                // What isn't true any more is worse than nothing: a model would take over again.
+                let _ = fs::remove_file(note);
             }
         }
     }
@@ -438,33 +467,40 @@ impl Local {
                 (self.tell)(News::Ready(model, tasks));
             }
             Ok(false) => log::info!("the download of {} was stopped", model.id),
-            Err(e) => {
-                log::error!("{} can't be used: {e:#}", model.id);
-                self.problems.lock().insert(model.id, format!("{e:#}"));
-                // A download goes on the next time. What doesn't run here isn't used by itself.
-                if self.is_here(model.id) {
-                    self.wish(|w| drop(w.remove(model.id)));
-                }
-            }
+            Err(e) => self.failed(model, &e),
         }
         (self.tell)(News::Changed);
     }
 
+    fn failed(&self, model: &'static Model, e: &anyhow::Error) {
+        log::error!("{} can't be used: {e:#}", model.id);
+        self.problems.lock().insert(model.id, format!("{e:#}"));
+        self.wish(|wishes| {
+            if self.is_here(model.id) {
+                // What doesn't run here isn't used by itself.
+                wishes.remove(model.id);
+            } else if let Some(w) = wishes.get_mut(model.id) {
+                // A download goes on the next time, unless it would end the same way.
+                w.stopped |= e.is::<GivenUp>();
+            }
+        });
+    }
+
     /// Downloads a model and tries it out. `false` if that was stopped.
     async fn get(&self, model: &'static Model, done: &AtomicU64, stop: &AtomicBool) -> Result<bool> {
-        let told = Mutex::new((std::time::Instant::now(), 0));
+        let told = Mutex::new((Instant::now(), 0));
         let progress = |n: u64| {
             done.store(n, Ordering::Relaxed);
             // Often enough for something that moves, and not more often than the window can draw.
             let mut last = told.lock();
             if last.0.elapsed() > Duration::from_millis(250) && last.1 != n {
-                *last = (std::time::Instant::now(), n);
+                *last = (Instant::now(), n);
                 drop(last);
                 (self.tell)(News::Changed);
             }
         };
         let url = model.url();
-        let want = download::Wanted { url: &url, size: model.size, sha256: model.sha256 };
+        let want = download::Wanted { url: &url, size: model.size, sha256: model.sha256, room: &|| crate::files::room(&self.dir) };
         log::info!("downloading {}", model.id);
         if !self.is_here(model.id) && !download::fetch(&self.http, want, &self.path(model), stop, progress).await? {
             return Ok(false);
@@ -686,6 +722,32 @@ mod tests {
         done(&local);
     }
 
+    #[tokio::test]
+    async fn listens_again_to_what_was_passed_over() {
+        let part = |start: f32, end: f32, text: &str| protocol::Part { start, end, text: text.into() };
+        let text = |parts: &[protocol::Part]| Text { text: Text::joined(parts), parts: parts.to_vec(), ..Default::default() };
+        let first = text(&[part(0.0, 5.0, "We begin with the list."), part(15.0, 20.0, "That is all for today.")]);
+        let passed = |s: &str| text(&[part(0.5, 9.0, s)]);
+        let sentence = "The timer comes first, and then the release, as we said last week.";
+        let sound = audio::encode_wav(&speech::tests::voice(20.0, 0.2, 140.0), audio::TARGET_RATE).unwrap();
+        let said = |hears: Vec<Text>| {
+            let (sound, kind) = (&sound, format!("hears:{}", serde_json::to_string(&hears).unwrap()));
+            async move {
+                let (local, _) = place(&[TURBO], &kind);
+                let said = local.dictate(TURBO, sound, None, &[]).await.unwrap();
+                done(&local);
+                said
+            }
+        };
+        let twice = said(vec![first.clone(), passed(sentence), passed("… the timer comes first and then the release as he said last week")]).await;
+        assert_eq!(twice, format!("We begin with the list. {sentence} That is all for today."));
+        // Something else every time, nothing at all, or it can't be heard: the rest stays.
+        let once = vec![first.clone(), passed(sentence)];
+        for hears in [[once.clone(), vec![passed("Thank you all so much for being here with us.")]].concat(), vec![first.clone(), Text::default()], once, vec![first.clone()]] {
+            assert_eq!(said(hears).await, first.text);
+        }
+    }
+
     /// Real dictations, with the real engine and a real model:
     ///
     /// ```sh
@@ -785,6 +847,31 @@ mod tests {
         assert_eq!(*ready.lock(), [(TURBO, vec![Task::Dictation])]);
         // The other one was stopped.
         assert!(next.jobs.lock().is_empty() && next.wishes.lock()["whisper-small"].stopped);
+        done(&local);
+    }
+
+    #[tokio::test]
+    async fn gives_up_what_can_t_be_finished() {
+        let (local, _) = place(&[], "fine");
+        let (small, turbo) = (Model::find("whisper-small").unwrap(), Model::find(TURBO).unwrap());
+        for m in [small, turbo] {
+            local.wish(|w| drop(w.insert(m.id.into(), Wish { tasks: vec![Task::Dictation], stopped: false })));
+        }
+        local.failed(small, &GivenUp("There isn't enough room on the disk.".into()).into());
+        local.failed(turbo, &anyhow!("huggingface.co can't be reached."));
+        let stopped = |l: &Local| [small, turbo].map(|m| l.wishes.lock()[m.id].stopped);
+        assert_eq!(stopped(&local), [true, false]);
+        let engine = engine::tests::pretend("fine");
+        let next = Local::new(local.dir.clone(), crate::providers::client(), engine.clone(), engine, |_| {});
+        assert_eq!(stopped(&next), [true, false]);
+        // Whoever wants it all the same can have it, for what it was meant for.
+        next.jobs.lock().insert(small.id, Job { done: Arc::default(), stop: Arc::default(), trying: false });
+        next.fetch(small.id, &[]).unwrap();
+        assert_eq!(next.wishes.lock()[small.id], Wish { tasks: vec![Task::Dictation], stopped: false });
+        // A note that can't be written must not say something else than what is true.
+        fs::create_dir(next.dir.join("wanted.json.tmp")).unwrap();
+        next.forget(Task::Dictation);
+        assert!(!next.dir.join(WISHES).exists());
         done(&local);
     }
 

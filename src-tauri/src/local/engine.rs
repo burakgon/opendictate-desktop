@@ -298,9 +298,23 @@ impl Running {
                 }
             }
         };
-        let reply = tokio::time::timeout(patience, answer).await.unwrap_or(Err(Lost::TooSlow));
+        let reply = tokio::select! {
+            biased;
+            reply = answer => reply,
+            () = awake(patience, Duration::from_secs(1)) => Err(Lost::TooSlow),
+        };
         waiting.id = None;
         reply
+    }
+}
+
+/// Waits until the computer has been awake for that long. On Windows clocks go on while it sleeps,
+/// but in all that time no more than one of these steps ends.
+async fn awake(mut time: Duration, step: Duration) {
+    while !time.is_zero() {
+        let step = step.min(time);
+        tokio::time::sleep(step).await;
+        time -= step;
     }
 }
 
@@ -349,6 +363,8 @@ pub mod tests {
         let has = |a: &str| args.iter().any(|x| x == a);
         // It dies once, and notes that in this file.
         let unlucky = args.iter().find_map(|a| a.strip_prefix("unlucky:")).map(Path::new);
+        // It hears this, one after the other, whatever the sound is.
+        let mut hears = args.iter().find_map(|a| a.strip_prefix("hears:")).map(|a| serde_json::from_str::<Vec<Text>>(a).unwrap().into_iter());
         let mut input = std::io::stdin().lock();
         let mut forgotten = 0;
         let mut line = String::new();
@@ -371,6 +387,10 @@ pub mod tests {
                 }
                 _ if has("broken") => std::process::exit(1),
                 Ask::Hear { language, .. } if language.as_deref() == Some("slow") => continue,
+                Ask::Hear { .. } if hears.is_some() => match hears.as_mut().and_then(Iterator::next) {
+                    Some(text) => Reply::Heard(text),
+                    None => Reply::Failed { why: Why::Other, text: "nothing is left".into() },
+                },
                 Ask::Look => Reply::Chip(Chip { name: "a stand-in".into(), strong: true }),
                 Ask::Open { measure, .. } => Reply::Open { chip: Chip { name: "a stand-in".into(), strong: true }, secs: measure.then_some(0.5) },
                 Ask::Hear { model, language, terms, .. } => {
@@ -485,6 +505,17 @@ pub mod tests {
         assert!(error.to_string().contains("too long"), "{error}");
         assert!(engine.running.lock().await.is_none());
         assert_eq!(*engine.chip.lock(), Trust::Never);
+    }
+
+    #[tokio::test]
+    async fn is_patient_while_the_computer_sleeps() {
+        let waiting = tokio::spawn(awake(Duration::from_millis(400), Duration::from_millis(20)));
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        // Nothing else happens in here meanwhile, either.
+        std::thread::sleep(Duration::from_millis(500));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        assert!(!waiting.is_finished());
+        tokio::time::timeout(PATIENCE, waiting).await.unwrap().unwrap();
     }
 
     /// The real one, with a real model, for example the one in a finished package:

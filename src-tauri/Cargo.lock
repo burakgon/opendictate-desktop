@@ -3292,6 +3292,7 @@ dependencies = [
  "realfft",
  "reqwest",
  "ring",
+ "rustix",
  "serde",
  "serde_json",
  "symphonia",
@@ -3305,6 +3306,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "transcribe-cpp",
+ "windows-sys 0.61.2",
  "zbus",
 ]
 
