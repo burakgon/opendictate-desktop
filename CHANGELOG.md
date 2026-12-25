@@ -26,6 +26,7 @@ All notable changes to OpenDictate are documented here.
 
 ### Fixed
 - What you type right before you close the window or quit is kept.
+- When you play what stands behind a point of a summary, it stops where that person stops. Sometimes it went on into what was said minutes later.
 - On Windows an update could stop halfway and leave OpenDictate closed, because a virus scanner, or Windows itself, was just reading the program.
 - The `.rpm` can be installed on openSUSE, too.
 
