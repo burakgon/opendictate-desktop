@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { useState, type ReactNode } from "react";
 import { ContinueWithChatGpt, InBrowser, letChatGpt, USAGE_URL, UsingPlan, useSignIn } from "../../components/ChatGpt";
 import { Close, More, Tick } from "../../components/icons";
@@ -117,7 +116,7 @@ function ChatGptAccount() {
         };
         return (
           <>
-            {ready && <MenuItem onClick={item(() => openUrl(USAGE_URL))}>Manage usage…</MenuItem>}
+            {ready && <MenuItem onClick={item(() => api.openUrl(USAGE_URL))}>Manage usage…</MenuItem>}
             {status.known && (
               <>
                 {ready && <MenuLine />}
@@ -203,7 +202,7 @@ function KeyAccount({ info, isNew, onRemoved }: { info: ProviderInfo & { id: Acc
       <div>
         <b>{name}</b>
         <p>
-          {ABOUT[info.id]} {info.key_url && !there && <Link onClick={() => openUrl(info.key_url)}>Get a key</Link>}
+          {ABOUT[info.id]} {info.key_url && !there && <Link onClick={() => api.openUrl(info.key_url)}>Get a key</Link>}
         </p>
         {state && !state.ok && <p className="rec">{state.text}</p>}
       </div>

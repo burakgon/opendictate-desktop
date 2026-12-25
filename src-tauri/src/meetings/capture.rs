@@ -140,7 +140,7 @@ fn default_sink() -> String {
     if let Some((_, sink)) = last.as_ref().filter(|(when, _)| when.elapsed() < Duration::from_secs(4)) {
         return sink.clone();
     }
-    let info = std::process::Command::new("pactl").arg("info").env("LC_ALL", "C").output();
+    let info = crate::outside::command("pactl").arg("info").env("LC_ALL", "C").output();
     let sink = info.ok().and_then(|o| sink_in(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default();
     *last = Some((Instant::now(), sink.clone()));
     sink
@@ -148,11 +148,11 @@ fn default_sink() -> String {
 
 #[cfg(target_os = "linux")]
 fn monitor(inbox: &Arc<Inbox>) -> Result<Source> {
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     // By its name: a recording doesn't follow when another output becomes the default.
     let sink = default_sink();
     let source = if sink.is_empty() { "@DEFAULT_MONITOR@".to_string() } else { format!("{sink}.monitor") };
-    let mut child = Command::new("parec")
+    let mut child = crate::outside::command("parec")
         .args(["-d", &source, "--raw", "--format=s16le", "--rate=16000", "--channels=1", "--latency-msec=60"])
         .args(["--client-name=OpenDictate", "--stream-name=Meeting"])
         .stdin(Stdio::null())

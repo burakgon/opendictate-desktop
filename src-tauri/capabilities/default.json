@@ -15,10 +15,6 @@
     "core:window:allow-set-focus",
     "autostart:allow-enable",
     "autostart:allow-disable",
-    "autostart:allow-is-enabled",
-    {
-      "identifier": "opener:allow-open-url",
-      "allow": [{ "url": "https://*" }]
-    }
+    "autostart:allow-is-enabled"
   ]
 }

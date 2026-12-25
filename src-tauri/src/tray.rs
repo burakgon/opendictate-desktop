@@ -255,8 +255,9 @@ pub fn on_menu(app: &AppHandle, id: &str) {
 }
 
 fn open_url(app: &AppHandle, url: &str) {
-    use tauri_plugin_opener::OpenerExt;
-    let _ = app.opener().open_url(url, None::<&str>);
+    if let Err(e) = crate::outside::open_url(app, url) {
+        log::warn!("the browser can't be opened: {e:#}");
+    }
 }
 
 /// The theme the user chose for the window, or none to follow the system: what the system draws

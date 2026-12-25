@@ -1,5 +1,4 @@
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as autostartEnabled } from "@tauri-apps/plugin-autostart";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useState, type ReactNode } from "react";
 import { Tick } from "../../components/icons";
 import { Button, Link, Seg, Toggle, useSay } from "../../components/ui";
@@ -120,13 +119,13 @@ function Version() {
     );
   return (
     <>
-      <Button onClick={() => openUrl(update.url)}>What’s new</Button>
+      <Button onClick={() => api.openUrl(update.url)}>What’s new</Button>
       {update.can_install ? (
         <Button primary busy={installing} onClick={install}>
           Update and restart
         </Button>
       ) : (
-        <Button primary onClick={() => openUrl(update.url)}>
+        <Button primary onClick={() => api.openUrl(update.url)}>
           Download…
         </Button>
       )}
@@ -143,7 +142,7 @@ function AboutVersion() {
     if (found) return <span className={found.ok ? undefined : "rec"}>{found.text}</span>;
     return (
       <>
-        Free and open source, under the MIT licence. <Link onClick={() => openUrl("https://github.com/burakgon/opendictate-desktop")}>GitHub</Link>
+        Free and open source, under the MIT licence. <Link onClick={() => api.openUrl("https://github.com/burakgon/opendictate-desktop")}>GitHub</Link>
       </>
     );
   };

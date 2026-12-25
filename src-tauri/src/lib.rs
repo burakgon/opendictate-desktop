@@ -16,6 +16,7 @@ mod media;
 mod meetings;
 mod notify;
 mod output;
+mod outside;
 mod overlay;
 mod platform;
 mod providers;
@@ -309,6 +310,7 @@ pub fn run() {
             commands::show_window,
             commands::confirm,
             commands::quit,
+            commands::open_url,
             tray::window_left,
             commands::pause_hotkeys,
             commands::open_shortcut_settings,
@@ -375,6 +377,9 @@ pub fn run() {
                 m.close();
             }
             settle(app);
+            // After an update, it is started again.
+            #[cfg(target_os = "linux")]
+            outside::leave();
         }
         // Clicking the Dock icon or opening the app again from Finder / Spotlight.
         #[cfg(target_os = "macos")]

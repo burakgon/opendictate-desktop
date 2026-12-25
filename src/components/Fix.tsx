@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type Trouble } from "../lib/api";
 import { useNav } from "../lib/nav";
 import { USAGE_URL, useSignIn } from "./ChatGpt";
@@ -24,7 +23,7 @@ export function Fix({ trouble, primary }: { trouble: Trouble; primary?: boolean 
     case "usage":
       return (
         <>
-          <Button primary onClick={() => openUrl(USAGE_URL)}>
+          <Button primary onClick={() => api.openUrl(USAGE_URL)}>
             Manage usage
           </Button>
           <Button onClick={() => go({ page: "settings", tab: "models" })}>Use another model</Button>
