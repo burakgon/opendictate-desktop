@@ -234,7 +234,9 @@ function OnThisComputer() {
   const local = useLocal();
   const { settings } = useStore();
   const usable = useUsable();
-  const used = (m: LocalModel) => [settings.dictation.stt, settings.meetings.stt].some((r) => r.provider === "local" && r.model === m.id);
+  const { stt: forMeetings } = settings.meetings;
+  // Whoever has meetings written down here also needs the model that tells the voices apart.
+  const used = (m: LocalModel) => (m.kind === "voices" ? forMeetings.provider === "local" : [settings.dictation.stt, forMeetings].some((r) => r.provider === "local" && r.model === m.id));
   const mine = local.models.filter((m) => m.state !== "missing" || m.problem || used(m));
   const best = recommended(local, settings.dictation.language);
   const rest = local.models.filter((m) => m.kind === "speech" && !mine.includes(m)).sort((a, b) => Number(b === best) - Number(a === best));
@@ -305,8 +307,8 @@ function LocalRow({ model: m }: { model: LocalModel }) {
       );
     if (m.state === "trying") return "Being tried out. The first time that takes a moment.";
     if (m.problem) return <span className="rec">{m.problem}</span>;
+    if (!speech) return `Tells the voices in meetings apart. ${m.state === "missing" ? `Not on this ${computer} yet, ` : ""}${size(m.size)}`;
     if (m.state === "missing") return `Not on this ${computer} yet. ${size(m.size)}`;
-    if (!speech) return `Tells the voices in meetings apart. ${size(m.size)}`;
     // Nobody waits longer than that for a sentence.
     const slow = m.secs !== null && m.secs > 3 ? `. Slow here: a sentence takes ${m.secs.toFixed(0)} seconds.` : "";
     return `${localNote(m.id) ?? m.by}. ${count(m.languages.length, "language")}, ${size(m.size)}${slow}`;
