@@ -99,6 +99,10 @@ pub struct Meeting {
     pub asked: Vec<Asked>,
     /// What the people who spoke are called, in the order they were heard; "Me" is the user.
     pub people: Vec<String>,
+    /// Who of them speaks when, see [`Transcript::print`].
+    pub voices: String,
+    /// How loud it is from the beginning to the end, see [`super::sound::keep`].
+    pub levels: String,
     /// The Markdown file kept for it, see `MeetingSettings::folder`.
     pub file: Option<PathBuf>,
     /// The digest of what was written to it: whoever changes it keeps it.
@@ -262,8 +266,9 @@ impl Store {
                 *m = details;
                 return Err(e).context("This could not be saved");
             }
-            open[0].1 = t;
+            open[0].1 = t.clone();
         }
+        m.voices = t.print(m.secs);
         if *m != details || !self.is_saved(id) {
             let _ = self.save(m).inspect_err(|e| log::warn!("meeting {id}: {e:#}"));
         }
@@ -394,6 +399,7 @@ mod tests {
         let s = Store::load(s.root.clone());
         assert_eq!(s.all().iter().map(|m| m.title.as_str()).filter(|t| *t != "Same time").collect::<Vec<_>>(), ["New", "Old"]);
         let m = s.get(&old.id).unwrap();
+        assert_eq!((m.voices.len(), m.levels.as_str()), (60, ""));
         assert_eq!((m.notes.as_str(), m.people.as_slice()), ("Bring the plan", &["Ada".to_string(), "Speaker 2".into()][..]));
         assert_eq!(s.transcript(&old.id).lines.len(), 2);
         assert_eq!(s.names(), ["Ada"]);

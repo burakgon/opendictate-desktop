@@ -145,9 +145,9 @@ export function recommended({ models, chip }: Local, language: string): LocalMod
   return order.map(knows).find(Boolean) ?? models.find((m) => m.id === "whisper-small");
 }
 
-/** "620 MB", "1.2 GB": the way a download is announced. */
+/** "620 MB", "1.2 GB": the way a download is announced. Never cut in two at the end of a line. */
 export function size(bytes: number): string {
-  return bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`;
+  return bytes < 1e9 ? `${Math.round(bytes / 1e6)}\u00a0MB` : `${(bytes / 1e9).toFixed(1)}\u00a0GB`;
 }
 
 export const LANGUAGES: { code: string; name: string }[] = [

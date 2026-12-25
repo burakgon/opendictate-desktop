@@ -299,23 +299,33 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
     };
     let builder = tauri::WebviewWindowBuilder::new(app, MAIN_WINDOW, tauri::WebviewUrl::App(url.into()))
         .title("OpenDictate")
-        .inner_size(1080.0, 740.0)
-        .min_inner_size(820.0, 560.0)
+        .inner_size(1180.0, 760.0)
+        .min_inner_size(780.0, 540.0)
         .center()
         .resizable(true)
         .visible(true);
-    // macOS: a regular window with the native traffic lights over the app's own toolbar,
-    // native corners and shadow; opaque, so no private API is needed.
+    // macOS: a regular window with the native traffic lights over the app's own sidebar, native
+    // corners and shadow.
     #[cfg(target_os = "macos")]
-    let builder = builder
-        .theme(app.try_state::<std::sync::Arc<crate::engine::Engine>>().and_then(|e| theme(&e.settings.read())))
-        .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(18.0, 20.0));
+    let builder = {
+        let Some(mtm) = objc2::MainThreadMarker::new() else {
+            let app = app.clone();
+            let route = route.map(str::to_string);
+            return crate::macos::on_main(move || show_main(&app, route.as_deref()));
+        };
+        builder
+            .theme(app.try_state::<std::sync::Arc<crate::engine::Engine>>().and_then(|e| theme(&e.settings.read())))
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .traffic_light_position(tauri::LogicalPosition::new(19.0, 28.0))
+            .with_webview_configuration(crate::macos::window::see_through(mtm))
+    };
     #[cfg(not(target_os = "macos"))]
     let builder = builder.decorations(false).transparent(true).shadow(true);
     match builder.build() {
         Ok(w) => {
+            #[cfg(target_os = "macos")]
+            let _ = w.with_webview(|v| crate::macos::window::lay_sidebar(v.inner()));
             let _ = w.set_focus();
         }
         Err(e) => log::error!("could not open the main window: {e}"),
@@ -385,12 +395,6 @@ pub fn set_meeting(app: &AppHandle, now: Option<&Now>) {
         }
         refresh_icon(&handle);
     });
-}
-
-/// Whether the tray icon, and with it the tray menu, is there to point the user to.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn shown() -> bool {
-    SHOWN.load(Ordering::Relaxed)
 }
 
 /// Builds the tray icon. Its menu items are handled by [`on_menu`], like those of the app menu.
