@@ -167,7 +167,7 @@ export interface Status {
   detail: string | null;
   about: "" | "recording" | "error" | "done";
   /** What a click on a notice does (only on macOS, where the strip can be clicked). */
-  act: "record_call" | { show: string } | null;
+  act: "record_call" | "retry" | { show: string } | null;
 }
 
 export interface HistoryEntry {

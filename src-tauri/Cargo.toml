@@ -85,8 +85,8 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGPath"] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std", "block2", "objc2-core-foundation", "NSArray", "NSData", "NSDate", "NSDictionary",
-    "NSDistributedNotificationCenter", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation",
-    "NSPathUtilities", "NSProcessInfo", "NSString", "NSURL", "NSUUID", "NSValue",
+    "NSDistributedNotificationCenter", "NSError", "NSGeometry", "NSKeyValueCoding", "NSNotification", "NSObject", "NSOperation",
+    "NSPathUtilities", "NSProcessInfo", "NSRunLoop", "NSString", "NSTimer", "NSURL", "NSUUID", "NSValue",
 ] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "std", "objc2-core-foundation", "objc2-core-graphics", "CAAnimation", "CALayer", "CAMediaTiming",
@@ -94,12 +94,13 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std", "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core", "NSAnimation",
-    "NSAnimationContext", "NSAppearance", "NSApplication", "NSCell", "NSColor", "NSControl", "NSEvent",
-    "NSFont", "NSFontDescriptor", "NSGraphics", "NSImage", "NSImageView", "NSLayoutConstraint", "NSPanel",
+    "NSAnimationContext", "NSAppearance", "NSApplication", "NSBezierPath", "NSCell", "NSColor", "NSControl", "NSEvent",
+    "NSFont", "NSFontDescriptor", "NSGlassEffectView", "NSGraphics", "NSImage", "NSImageView", "NSLayoutConstraint", "NSPanel",
     "NSParagraphStyle", "NSPasteboard", "NSPasteboardItem", "NSResponder",
     "NSRunningApplication", "NSScreen", "NSSound", "NSText", "NSTextField", "NSView", "NSVisualEffectView",
     "NSWindow", "NSWorkspace",
 ] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKPreferences", "WKWebViewConfiguration"] }
 
 [dev-dependencies]
 claxon = "0.4"

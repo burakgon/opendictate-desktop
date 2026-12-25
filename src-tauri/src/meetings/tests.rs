@@ -169,6 +169,10 @@ async fn a_call_from_start_to_record() {
     assert!(v.speakers.iter().any(|p| p.me && p.label == "Grace"));
     assert_eq!(v.meeting.title, "Budgit for Ada");
     assert!(v.sound && !Track::Mic.path(&m.store.dir(&id)).exists());
+    // The list shows who spoke when, and how loud it was.
+    let brief = &m.list()[0];
+    assert!(brief.voices.len() == 60 && brief.voices.contains('0') && brief.voices.contains('1'), "{}", brief.voices);
+    assert!(brief.levels.len() == 60 && brief.levels.bytes().any(|b| b > b'a'), "{}", brief.levels);
     assert!(s.world.lock().asked[0].contains("Ask about the budget"));
     assert_eq!(s.world.lock().asked.len(), 2, "a draft and a check");
     for n in [News::Started(id.clone()), News::Stopped(id.clone(), Why::Asked), News::Written(id.clone())] {

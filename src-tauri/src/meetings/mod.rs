@@ -130,6 +130,9 @@ pub struct Brief {
     /// Things somebody still has to do.
     pub open: usize,
     pub trouble: bool,
+    /// Who speaks when, see [`Transcript::print`], and how loud it is there, see [`sound::keep`].
+    pub voices: String,
+    pub levels: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -478,7 +481,7 @@ impl Meetings {
             http: self.llm.http.clone(),
             endpoint: Arc::new(Endpoint::resolve(&settings.providers, &m.stt.provider)?),
             model: m.stt.model.clone(),
-            language: Some(m.language.clone()).filter(|l| !l.is_empty() && l != "auto"),
+            language: settings.language(true).map(String::from),
             terms: Arc::new(terms),
             dir: self.store.dir(id),
             computer: meeting.kind == Kind::Computer,
@@ -600,15 +603,34 @@ impl Meetings {
     async fn keep_sound(&self, id: &str) {
         let (dir, days) = (self.store.dir(id), self.settings.read().meetings.keep_audio_days);
         let Ok(meeting) = self.store.get(id) else { return };
-        let work = move || -> Result<()> {
-            if days != Some(0) {
-                sound::keep(&dir, meeting.kind.tracks(), samples(meeting.secs) as u64)?;
-            }
+        let work = move || -> Result<String> {
+            let tracks = meeting.kind.tracks();
+            let total = samples(meeting.secs) as u64;
+            let levels = if days == Some(0) { sound::listen(&dir, tracks, total)? } else { sound::keep(&dir, tracks, total)? };
             sound::drop_tracks(&dir);
-            Ok(())
+            Ok(levels)
         };
-        if let Err(e) = tokio::task::spawn_blocking(work).await.map_err(Into::into).and_then(|r| r) {
-            log::error!("meeting {id}: the sound could not be stored: {e:#}");
+        match tokio::task::spawn_blocking(work).await.map_err(Into::into).and_then(|r| r) {
+            Ok(levels) => {
+                let _ = self.store.change(id, |m| m.levels = levels).inspect_err(|e| log::warn!("meeting {id}: {e:#}"));
+            }
+            Err(e) => log::error!("meeting {id}: the sound could not be stored: {e:#}"),
+        }
+    }
+
+    /// Makes up for what is missing to draw the meetings of older versions: who speaks when, and
+    /// how loud it is.
+    fn draw_older(&self) {
+        for m in self.store.all().into_iter().filter(|m| matches!(m.state, State::Ready | State::Failed)) {
+            let sound = self.store.sound(&m.id).filter(|_| m.levels.is_empty());
+            if sound.is_none() && (m.people.is_empty() || !m.voices.is_empty()) {
+                continue;
+            }
+            let levels = sound.and_then(|path| sound::levels(&path, samples(m.secs) as u64).inspect_err(|e| log::warn!("meeting {}: {e:#}", m.id)).ok());
+            let drawn = self.store.revise(&m.id, |_, m| m.levels = levels.unwrap_or_else(|| std::mem::take(&mut m.levels)));
+            if drawn.is_ok() {
+                self.tell(News::Changed(m.id));
+            }
         }
     }
 
@@ -672,7 +694,7 @@ impl Meetings {
             self.progress(id, |p| *p = Progress { doing, done: None, hitch: None });
         };
         progress(Step::Writing);
-        let writer = Writer::new(&self.llm, &settings.providers, &m.llm, m.check, &self.notebook);
+        let writer = Writer::new(&self.llm, &settings.providers, &m.llm, m.reasoning, m.check, &self.notebook);
         let draft = |w| drop(self.accept(id, w, &transcript, earlier, true).inspect_err(|e| log::warn!("meeting {id}: {e:#}")));
         let written = writer.write(&input, progress, draft).await?;
         // It has been paid for.
@@ -759,6 +781,8 @@ impl Meetings {
                 State::Ready | State::Failed => {}
             }
         }
+        let older = self.clone();
+        tauri::async_runtime::spawn_blocking(move || older.draw_older());
         let this = Arc::downgrade(self);
         tauri::async_runtime::spawn(async move {
             while let Some(this) = this.upgrade() {
@@ -818,6 +842,8 @@ impl Meetings {
             state: m.state,
             title: m.title,
             people: m.people,
+            levels: sound::coarser(&m.levels, m.voices.len()),
+            voices: m.voices,
         };
         self.store.all().into_iter().map(brief).collect()
     }
@@ -1094,7 +1120,7 @@ impl Meetings {
             terms: "",
         };
         let before: Vec<(String, String)> = meeting.asked.iter().rev().take(6).rev().map(|a| (a.question.clone(), a.answer.clone())).collect();
-        let writer = Writer::new(&self.llm, &settings.providers, &m.llm, false, &self.notebook);
+        let writer = Writer::new(&self.llm, &settings.providers, &m.llm, m.reasoning, false, &self.notebook);
         let answer = writer.answer(&input, &record, &before, question).await?;
         let kept = self.store.change(id, |m| m.asked.push(Asked { question: question.into(), answer: answer.clone() }));
         // Also when it could not be saved: it has been paid for.

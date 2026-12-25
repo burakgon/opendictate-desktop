@@ -308,8 +308,8 @@ function LocalRow({ model: m }: { model: LocalModel }) {
     if (m.state === "missing") return `Not on this ${computer} yet. ${size(m.size)}`;
     if (!speech) return `Tells the voices in meetings apart. ${size(m.size)}`;
     // Nobody waits longer than that for a sentence.
-    const slow = m.secs !== null && m.secs > 3 ? ` Slow here: a sentence takes ${m.secs.toFixed(0)} seconds.` : "";
-    return `${localNote(m.id) ?? m.by}. ${count(m.languages.length, "language")}, ${size(m.size)}.${slow}`;
+    const slow = m.secs !== null && m.secs > 3 ? `. Slow here: a sentence takes ${m.secs.toFixed(0)} seconds.` : "";
+    return `${localNote(m.id) ?? m.by}. ${count(m.languages.length, "language")}, ${size(m.size)}${slow}`;
   };
   const remove = async () => {
     const left = speech

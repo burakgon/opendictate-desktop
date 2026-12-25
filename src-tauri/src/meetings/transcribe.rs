@@ -28,6 +28,9 @@ use crate::{
 /// The user, when they have a track of their own.
 pub const ME: u32 = 0;
 
+/// How many signs there are in [`Transcript::print`].
+const PRINT: usize = 60;
+
 /// Something one person said, up to a few sentences. Its position in the transcript never
 /// changes: summaries refer to it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -126,6 +129,33 @@ impl Transcript {
             }
         }
         out
+    }
+
+    /// Who speaks when, small enough for a list: a digit for each of [`PRINT`] stretches of the
+    /// meeting, `?` where nobody can tell who it is, `.` where nobody speaks. The user is 0. The
+    /// others are counted from 1 in the order they were heard, and after 8 from 1 again: there are
+    /// no more colours.
+    pub fn print(&self, secs: f32) -> String {
+        let Some(last) = self.lines.iter().map(|l| l.end).max_by(f32::total_cmp) else { return String::new() };
+        let (mut signs, mut others) = (HashMap::new(), ('1'..='8').cycle());
+        for p in self.people() {
+            signs.insert(p.id, if p.me { '0' } else { others.next().unwrap_or('?') });
+        }
+        let step = secs.max(last) / PRINT as f32;
+        let sign = |i: usize| {
+            let (from, to) = (i as f32 * step, (i + 1) as f32 * step);
+            let mut spoken: Vec<(char, f32)> = Vec::new();
+            for l in self.lines.iter().filter(|l| l.start < to && l.end > from) {
+                let who = l.speaker.and_then(|s| self.person(s)).and_then(|p| signs.get(&p.id)).copied().unwrap_or('?');
+                let secs = l.end.min(to) - l.start.max(from);
+                match spoken.iter_mut().find(|(w, _)| *w == who) {
+                    Some((_, sum)) => *sum += secs,
+                    None => spoken.push((who, secs)),
+                }
+            }
+            spoken.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or('.', |(who, _)| who)
+        };
+        (0..PRINT).map(sign).collect()
     }
 
     /// What to call each person: their name, or "Speaker 2". The number stays when others get
@@ -840,6 +870,28 @@ mod tests {
         // Even a circle comes to an end.
         book.speakers[0].same_as = Some(3);
         assert!(book.person(3).is_none());
+    }
+
+    #[test]
+    fn the_print_shows_who_speaks_when() {
+        let line = |start: f32, end: f32, speaker: Option<u32>| Line { start, end, speaker, text: "x".into() };
+        let person = |id: u32| Speaker { id, me: id == ME, ..Default::default() };
+        let mut book = Transcript { speakers: (0..=10).map(person).collect(), ..Default::default() };
+        assert_eq!(book.print(60.0), "");
+        // One sign for each second.
+        book.lines = vec![line(0.0, 4.0, Some(7)), line(5.0, 9.6, Some(ME)), line(9.6, 20.0, Some(3)), line(20.0, 22.0, None)];
+        assert_eq!(book.print(60.0), format!("1111.00000{}??{}", "2".repeat(10), ".".repeat(38)));
+        // Two who turned out to be one have one colour, and those who are left move up.
+        book.speakers[7].same_as = Some(3);
+        assert!(book.print(60.0).starts_with("1111.000001111111111??"));
+        // The recording can't be shorter than what was said in it.
+        assert_eq!(book.print(0.0).len(), 60);
+        assert!(book.print(0.0).ends_with('?'));
+        // After eight others the colours begin again.
+        book.speakers[7].same_as = None;
+        book.lines = (1..=10).map(|i| line(i as f32 * 6.0 - 6.0, i as f32 * 6.0, Some(i))).collect();
+        let print: Vec<char> = book.print(60.0).chars().step_by(6).collect();
+        assert_eq!(print.iter().collect::<String>(), "1234567812");
     }
 
     #[test]

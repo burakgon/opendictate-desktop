@@ -531,6 +531,17 @@ pub enum Reasoning {
     Default,
 }
 
+impl Reasoning {
+    /// One level below, for the lighter part of a job. What is off stays off.
+    pub fn less(self) -> Self {
+        match self {
+            Self::High => Self::Medium,
+            Self::Medium => Self::Low,
+            same => same,
+        }
+    }
+}
+
 /// A JSON schema the answer has to follow, for models that support it.
 #[derive(Debug, Clone)]
 pub struct Schema {

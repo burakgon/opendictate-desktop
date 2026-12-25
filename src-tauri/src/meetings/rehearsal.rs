@@ -114,7 +114,7 @@ async fn rehearsal() {
     let llm = Llm { http: http.clone(), chatgpt: Arc::new(crate::chatgpt::ChatGpt::load(std::env::temp_dir().join("od-none.json"), http)) };
     let model = model("OD_LLM", "openrouter:anthropic/claude-sonnet-5.6");
     let notebook = Default::default();
-    let mut writer = Writer::new(&llm, &settings.providers, &model, var("OD_CHECK").as_deref() != Some("0"), &notebook);
+    let mut writer = Writer::new(&llm, &settings.providers, &model, crate::providers::Reasoning::Medium, var("OD_CHECK").as_deref() != Some("0"), &notebook);
     if let Some(part) = var("OD_PART").and_then(|p| p.parse().ok()) {
         writer.part = part;
     }

@@ -26,11 +26,15 @@ const MARGIN: i32 = 28;
 /// Creates the (hidden) overlay. Must be called on the main thread.
 #[cfg(target_os = "macos")]
 pub fn create(app: &AppHandle, position: OverlayPosition) -> tauri::Result<()> {
-    use crate::{engine::Act, meetings, tray};
+    use crate::{
+        engine::{Act, Engine, Input, Trigger},
+        meetings, tray,
+    };
     let app = app.clone();
     crate::macos::overlay::create(position, move |act| match act {
         Act::RecordCall => meetings::commands::toggle(&app, Some(meetings::store::Kind::Computer)),
         Act::Show(page) => tray::show_main(&app, Some(&page)),
+        Act::Retry => tauri::Manager::state::<std::sync::Arc<Engine>>(&app).send(Input::Trigger(Trigger::Retry)),
     });
     Ok(())
 }
