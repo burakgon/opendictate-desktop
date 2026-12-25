@@ -255,10 +255,10 @@ fn open_url(app: &AppHandle, url: &str) {
     let _ = app.opener().open_url(url, None::<&str>);
 }
 
-/// The theme the user chose for the window, or none to follow the system. Elsewhere the page
-/// does this alone: there the web view doesn't follow the window (Windows), or the way back to
-/// the system's theme is lost (Linux).
-#[cfg(target_os = "macos")]
+/// The theme the user chose for the window, or none to follow the system: what the system draws
+/// behind the page goes along with it. On Linux the page does this alone, because there the way
+/// back to the system's theme is lost.
+#[cfg(any(target_os = "macos", windows))]
 fn theme(settings: &Settings) -> Option<tauri::Theme> {
     match settings.general.theme.as_str() {
         "light" => Some(tauri::Theme::Light),
