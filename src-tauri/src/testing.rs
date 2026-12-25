@@ -53,3 +53,22 @@ pub async fn serve(route: impl Fn(&str, &[u8]) -> Answer + Send + Sync + 'static
     });
     base
 }
+
+/// Prints what is logged, for tests that somebody watches.
+pub fn speak_up() {
+    struct Out;
+    impl log::Log for Out {
+        fn enabled(&self, m: &log::Metadata) -> bool {
+            m.target().starts_with("opendictate")
+        }
+        fn log(&self, r: &log::Record) {
+            if self.enabled(r.metadata()) {
+                println!("   {}: {}", r.level(), r.args());
+            }
+        }
+        fn flush(&self) {}
+    }
+    if log::set_logger(&Out).is_ok() {
+        log::set_max_level(log::LevelFilter::Info);
+    }
+}

@@ -26,7 +26,8 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn replace(from: &Path, to: &Path) -> io::Result<()> {
+/// Puts one file in the place of another.
+pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
     let mut patience = if cfg!(windows) { 8 } else { 0 };
     loop {
         match fs::rename(from, to) {

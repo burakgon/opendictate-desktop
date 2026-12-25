@@ -2,6 +2,11 @@
   "bundle": {
     "resources": {
       "engine-libs": "."
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "./windows/hooks.nsh"
+      }
     }
   }
 }

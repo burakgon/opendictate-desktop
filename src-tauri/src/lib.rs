@@ -225,7 +225,10 @@ pub fn run() {
             let state = app.state::<AppState>();
             commands::apply_settings(&handle, &engine, &state);
         }
-        local::commands::create(&handle, &current)?;
+        // Everything else works without them.
+        if let Err(e) = local::commands::create(&handle, &current) {
+            log::error!("models can't run on this computer: {e:#}");
+        }
 
         // Never hide the first-run setup, even when launched with --hidden at login.
         // Look for a newer release shortly after start and then once a day.
@@ -322,6 +325,7 @@ pub fn run() {
             local::commands::local_fetch,
             local::commands::local_stop,
             local::commands::local_delete,
+            local::commands::local_forget,
             meetings::commands::meetings_list,
             meetings::commands::meetings_search,
             meetings::commands::meeting_names,

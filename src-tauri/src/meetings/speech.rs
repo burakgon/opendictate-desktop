@@ -84,6 +84,47 @@ fn find_where(samples: &[f32], counts: impl Fn(usize, f32) -> bool) -> Vec<Range
     out
 }
 
+/// Where somebody speaks about as loud as in `known`, but outside of it. Shorter than two seconds
+/// it may just as well be a cough or a chair.
+pub fn find_beyond(samples: &[f32], known: &[Range<f32>]) -> Vec<Range<usize>> {
+    let loud = loudness(samples);
+    let inside = |i: usize| known.iter().any(|k| within(i, k));
+    let quiet = quietest(&loud, known);
+    let mut out: Vec<Range<usize>> = Vec::new();
+    let mut voiced: Vec<usize> = Vec::new();
+    for i in 0..=loud.len() {
+        if i < loud.len() && !inside(i) {
+            if loud[i] > quiet {
+                voiced.push(i);
+            }
+            continue;
+        }
+        if let (true, Some(first), Some(last)) = (voiced.len() >= 100, voiced.first(), voiced.last()) {
+            out.push(first.saturating_sub(13) * FRAME..((last + 1 + 18) * FRAME).min(samples.len()));
+        }
+        voiced.clear();
+    }
+    out
+}
+
+/// For how many seconds of each of these somebody really speaks.
+pub fn spoken(samples: &[f32], known: &[Range<f32>]) -> Vec<f32> {
+    let loud = loudness(samples);
+    let quiet = quietest(&loud, known);
+    known.iter().map(|k| secs((0..loud.len()).filter(|i| within(*i, k) && loud[*i] > quiet).count() * FRAME)).collect()
+}
+
+/// The middle of a frame lies within `k`.
+fn within(i: usize, k: &Range<f32>) -> bool {
+    k.contains(&secs(i * FRAME + FRAME / 2))
+}
+
+/// What is quieter than this isn't one of the voices in `known`.
+fn quietest(loud: &[f32], known: &[Range<f32>]) -> f32 {
+    let spoken = loud.iter().enumerate().filter(|(i, _)| known.iter().any(|k| within(*i, k)));
+    (percentile(spoken.map(|(_, v)| *v), 0.7) * 0.3).max(0.0012)
+}
+
 /// The best place to cut within `tracks` (which cover the same time): the middle of the longest
 /// stretch in which nobody speaks on any of them.
 pub fn cut(tracks: &[&[f32]]) -> usize {
@@ -132,8 +173,9 @@ struct Part {
     len: usize,
 }
 
-/// Silence between the parts.
+/// Silence between the parts, and what a longer pause adds to it.
 const GAP: f32 = 0.5;
+const PAUSE: f32 = 1.0;
 
 impl Clip {
     /// Adds a part of the recording that starts at sample `from`, brought to an even loudness:
@@ -150,6 +192,13 @@ impl Clip {
         self.samples.extend(audio.iter().map(|v| v * gain));
     }
 
+    /// What comes next has nothing to do with what came before.
+    pub fn pause(&mut self) {
+        if !self.samples.is_empty() {
+            self.samples.resize(self.samples.len() + samples(PAUSE), 0.0);
+        }
+    }
+
     pub fn secs(&self) -> f32 {
         secs(self.samples.len())
     }
@@ -158,18 +207,40 @@ impl Clip {
     /// belong to the nearer one.
     pub fn original(&self, at: f32) -> f32 {
         let at = samples(at.max(0.0));
-        let distance = |p: &Part| if at < p.at { p.at - at } else { at.saturating_sub(p.at + p.len) };
-        match self.parts.iter().min_by_key(|p| distance(p)) {
+        match self.parts.iter().min_by_key(|p| p.distance(at)) {
             Some(p) => secs(p.from + at.saturating_sub(p.at).min(p.len)),
             None => 0.0,
         }
     }
 
-    /// The part a stretch of the clip overlaps most, as its index.
+    /// Where a stretch of this clip is in the recording. Many models have a word last until the next
+    /// one begins, which may be in another part: only what is covered for longer counts.
+    pub fn stretch(&self, start: f32, end: f32) -> (f32, f32) {
+        let Some(most) = self.part(start, end) else { return (0.0, 0.0) };
+        let (start, end) = (samples(start.max(0.0)), samples(end.max(0.0)));
+        let covers = |i: &usize| {
+            let p = &self.parts[*i];
+            end.min(p.at + p.len).saturating_sub(start.max(p.at)) > samples(0.3)
+        };
+        let first = (0..most).find(covers).unwrap_or(most);
+        let last = (most + 1..self.parts.len()).rev().find(covers).unwrap_or(most);
+        let within = |i: usize, at: usize| secs(self.parts[i].from + at.saturating_sub(self.parts[i].at).min(self.parts[i].len));
+        (within(first, start), within(last, end))
+    }
+
+    /// The part a stretch of the clip overlaps most, or else the nearest one, as its index. Models
+    /// are only roughly right about when a word begins, and some words take no time at all.
     pub fn part(&self, start: f32, end: f32) -> Option<usize> {
         let (start, end) = (samples(start.max(0.0)), samples(end.max(0.0)));
         let overlap = |p: &Part| end.min(p.at + p.len).saturating_sub(start.max(p.at));
-        (0..self.parts.len()).filter(|i| overlap(&self.parts[*i]) > 0).max_by_key(|i| overlap(&self.parts[*i]))
+        let most = (0..self.parts.len()).filter(|i| overlap(&self.parts[*i]) > 0).max_by_key(|i| overlap(&self.parts[*i]));
+        most.or_else(|| (0..self.parts.len()).min_by_key(|i| self.parts[*i].distance(start.midpoint(end))))
+    }
+}
+
+impl Part {
+    fn distance(&self, at: usize) -> usize {
+        if at < self.at { self.at - at } else { at.saturating_sub(self.at + self.len) }
     }
 }
 
@@ -248,7 +319,30 @@ pub mod tests {
         assert_eq!(clip.original(99.0), 63.0);
         assert_eq!(clip.part(1.5, 2.2), Some(0));
         assert_eq!(clip.part(2.0, 4.0), Some(1));
-        assert_eq!(clip.part(2.1, 2.3), None);
+        // Neither of them, but nearer to one, and a word that takes no time.
+        assert_eq!((clip.part(2.1, 2.3), clip.part(2.3, 2.4), clip.part(3.0, 3.0)), (Some(0), Some(1), Some(1)));
+        // A word that lasts until the next one begins, one that begins too early, and a sentence.
+        assert_eq!((clip.stretch(1.5, 2.6), clip.stretch(2.4, 3.0), clip.stretch(1.0, 4.0)), ((11.5, 12.0), (60.0, 60.5), (11.0, 61.5)));
+        // What comes after a pause is further away.
+        clip.pause();
+        clip.add(&vec![0.1; samples(1.0)], samples(90.0));
+        assert_eq!((clip.secs(), clip.original(7.0)), (8.0, 90.0));
+    }
+
+    #[test]
+    fn finds_what_was_passed_over() {
+        let mut a = voice(4.0, 0.2, 140.0);
+        a.extend(hiss(1.0, 0.001));
+        a.extend(voice(3.0, 0.2, 140.0));
+        a.extend(hiss(1.0, 0.03)); // a cough, or a chair
+        a.extend(voice(4.0, 0.2, 140.0));
+        assert!(find_beyond(&a, &[0.0..4.2, 4.8..13.0]).is_empty());
+        let found = find_beyond(&a, &[0.0..4.2, 9.0..13.0]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!((4.5..5.1).contains(&secs(found[0].start)) && (8.0..9.0).contains(&secs(found[0].end)), "{found:?}");
+        // Nobody else is worth listening to where next to nothing is said.
+        assert!(find_beyond(&a, &[0.0..4.2, 4.8..12.5]).is_empty());
+        assert!(find_beyond(&hiss(5.0, 0.0005), &[]).is_empty());
     }
 
     #[test]

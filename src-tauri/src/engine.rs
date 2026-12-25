@@ -1321,18 +1321,36 @@ fn is_hallucination(text: &str, secs: f32) -> bool {
         return false;
     }
     let t: String = text.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect();
+    matches!(t.trim(), "thank you" | "you" | "bye") || is_credit(text)
+}
+
+/// The last words of videos, with which Whisper-style models fill silence: they have learned from
+/// subtitles.
+pub fn is_credit(text: &str) -> bool {
+    let t: String = text.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect();
     let t = t.trim();
-    const KNOWN: &[&str] = &[
-        "thank you",
+    const WHOLE: &[&str] = &[
         "thanks for watching",
         "thank you for watching",
-        "you",
-        "bye",
-        "subtitles by the amaraorg community",
-        "altyazı mk",
         "abone olmayı unutmayın",
+        "izlediğiniz için teşekkürler",
+        "izlediğiniz için teşekkür ederim",
+        "vielen dank fürs zuschauen",
+        "gracias por ver el video",
+        "merci davoir regardé cette vidéo",
+        "grazie per aver guardato il video",
+        "obrigado por assistir",
+        "продолжение следует",
+        "спасибо за просмотр",
+        "ご視聴ありがとうございました",
+        "ご清聴ありがとうございました",
+        "시청해주셔서 감사합니다",
+        "시청해 주셔서 감사합니다",
+        "谢谢观看",
+        "感谢观看",
     ];
-    KNOWN.contains(&t)
+    const PART: &[&str] = &["amaraorg", "altyazı mk", "untertitelung des zdf", "untertitel im auftrag des zdf", "субтитры сделал", "субтитры создавал", "请不吝点赞"];
+    WHOLE.contains(&t) || PART.iter().any(|p| t.contains(p))
 }
 
 #[cfg(test)]

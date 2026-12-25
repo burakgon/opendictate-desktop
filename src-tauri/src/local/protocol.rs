@@ -40,6 +40,14 @@ pub enum Ask {
 }
 
 impl Ask {
+    /// The file it needs.
+    pub fn model(&self) -> Option<&PathBuf> {
+        match self {
+            Ask::Open { model, .. } | Ask::Hear { model, .. } | Ask::Voices { model, .. } => Some(model),
+            Ask::Look | Ask::Forget { .. } => None,
+        }
+    }
+
     /// How many samples follow the line.
     pub fn samples(&self) -> usize {
         match self {
@@ -92,6 +100,8 @@ pub enum Why {
     /// The model doesn't know the language.
     Language,
     Memory,
+    /// It doesn't work on the graphics chip, or there isn't enough room.
+    Chip,
     Forgotten,
     Other,
 }
@@ -105,6 +115,27 @@ pub struct Text {
     /// Empty unless the model can tell when every single word was said.
     pub words: Vec<Part>,
     pub language: Option<String>,
+    /// The model lost the thread somewhere: there was more to hear.
+    #[serde(default)]
+    pub cut_off: bool,
+}
+
+impl Text {
+    /// The text of the parts, one after the other.
+    pub fn joined(parts: &[Part]) -> String {
+        parts.iter().fold(String::new(), |mut all, p| {
+            if !(all.is_empty() || p.text.is_empty() || all.ends_with(unspaced) || p.text.starts_with(unspaced)) {
+                all.push(' ');
+            }
+            all.push_str(&p.text);
+            all
+        })
+    }
+}
+
+/// Scripts written without spaces between words.
+pub fn unspaced(c: char) -> bool {
+    matches!(c as u32, 0x0E00..=0x0EFF | 0x3000..=0x30FF | 0x3400..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
