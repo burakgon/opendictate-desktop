@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ContinueWithChatGpt, letChatGpt, Welcome } from "../components/ChatGpt";
 import { Hello } from "../components/Hello";
@@ -86,7 +85,7 @@ function KeyOf({ id, problem, onChange }: { id: Exclude<Account, "chatgpt">; pro
             update((s) => void (s.providers[id].api_key = v));
           }}
         />
-        {info?.key_url && !own.api_key && <Button onClick={() => openUrl(info.key_url)}>Get a key</Button>}
+        {info?.key_url && !own.api_key && <Button onClick={() => api.openUrl(info.key_url)}>Get a key</Button>}
       </div>
       {problem && <p className="rec">{problem}</p>}
     </>

@@ -440,6 +440,8 @@ export const api = {
   /** Quits OpenDictate (closing its window only hides it). */
   quit: () => invoke<void>("quit"),
   openShortcutSettings: () => invoke<void>("open_shortcut_settings"),
+  /** Opens a page in the browser. */
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
   updateInfo: () => invoke<UpdateInfo | null>("update_info"),
   checkForUpdates: () => invoke<UpdateInfo | null>("check_for_updates"),
   /** Downloads, verifies and installs the latest release, then restarts the app. */

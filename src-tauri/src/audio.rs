@@ -327,7 +327,7 @@ pub fn list_input_devices() -> Vec<InputDevice> {
 
 #[cfg(target_os = "linux")]
 fn pulse_sources() -> Option<Vec<InputDevice>> {
-    let output = std::process::Command::new("pactl").args(["-f", "json", "list", "sources"]).output().ok()?;
+    let output = crate::outside::command("pactl").args(["-f", "json", "list", "sources"]).output().ok()?;
     if !output.status.success() {
         return None;
     }

@@ -390,6 +390,15 @@ pub fn quit(app: AppHandle) {
     crate::meetings::commands::quit(&app);
 }
 
+/// Opens a page in the browser.
+#[tauri::command]
+pub async fn open_url(app: AppHandle, url: String) -> R<()> {
+    if !url.starts_with("https://") {
+        return Err("Only pages on the web can be opened.".into());
+    }
+    crate::outside::open_url(&app, &url).map_err(err)
+}
+
 // ---------------------------------------------------------------------------------------------
 // ChatGPT
 // ---------------------------------------------------------------------------------------------
@@ -403,7 +412,6 @@ pub fn chatgpt_status(engine: State<'_, Arc<Engine>>) -> chatgpt::Status {
 /// used before, "new" for a new one, or nothing for the last one.
 #[tauri::command]
 pub async fn chatgpt_sign_in(app: AppHandle, engine: State<'_, Arc<Engine>>, account: Option<String>) -> R<chatgpt::Status> {
-    use tauri_plugin_opener::OpenerExt;
     let which = match account.as_deref() {
         None => chatgpt::Which::Last,
         Some("new") => chatgpt::Which::New,
@@ -411,7 +419,7 @@ pub async fn chatgpt_sign_in(app: AppHandle, engine: State<'_, Arc<Engine>>, acc
     };
     let opener = app.clone();
     // The error would quote the address, and that says who is signing in.
-    let open = move |url: &str| opener.opener().open_url(url, None::<&str>).map_err(|_| anyhow::anyhow!("The browser could not be opened."));
+    let open = move |url: &str| crate::outside::open_url(&opener, url).map_err(|_| anyhow::anyhow!("The browser could not be opened."));
     match engine.llm.chatgpt.sign_in(which, open).await {
         Ok(status) => {
             // The browser has the focus; what comes next is in the window.
