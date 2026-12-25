@@ -32,7 +32,7 @@ pretend.then(() => {
   watchLeaving();
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
-      <Safe className="main">
+      <Safe className="main" whole>
         <App />
       </Safe>
     </StrictMode>,

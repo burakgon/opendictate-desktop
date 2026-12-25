@@ -34,10 +34,10 @@ const KEYS: Record<Exclude<Account, "chatgpt">, { name: string; hint: string }> 
   custom: { name: "My own server", hint: "Ollama, LM Studio, LocalAI, speaches: anything that speaks OpenAI’s protocol." },
 };
 
-/** Of those that are mostly there for speech: what they write with. */
+/** Of those that are mostly there for speech: how they write. */
 const WRITES: Partial<typeof KEYS> = {
-  groq: { name: "Groq", hint: "With the key you have given. Open models, and very quick." },
-  mistral: { name: "Mistral", hint: "With the key you have given." },
+  groq: { name: "Groq", hint: "Open models, and very quick." },
+  mistral: { name: "Mistral", hint: "Models from Europe." },
 };
 
 /** One of several ways, with what it needs below it. */
@@ -107,9 +107,18 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const steps = (["start", "speech", "text", "microphone", "typing", "try"] as Step[]).filter((s) => s !== "typing" || needsTyping.current);
   const [step, setStep] = useState<Step>("start");
   const at = steps.indexOf(step);
-  const next = () => (at === steps.length - 1 ? onDone() : setStep(steps[at + 1]));
   const [checking, setChecking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Which key is being tried out. Whoever changes anything meanwhile doesn't want that any more.
+  const trial = useRef(0);
+  const change = <A extends unknown[]>(f: (...a: A) => void) => (...a: A) => {
+    trial.current++;
+    setChecking(false);
+    setProblem(null);
+    f(...a);
+  };
+  const show = change(setStep);
+  const next = () => (at === steps.length - 1 ? onDone() : show(steps[at + 1]));
 
   // Who turns speech into text: a model on this computer, or a provider and its key. Whoever
   // closed the window halfway finds what they had chosen.
@@ -133,29 +142,27 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   /** Tries out the key of a provider, and then gives it something to do. */
   const connect = async (id: Exclude<Account, "chatgpt">, use: () => Promise<(s: Settings) => void>) => {
     const own = settings.providers[id];
-    await api.testProvider(id, own.api_key, own.base_url);
-    update(await use());
-  };
-  const attempt = async (f: () => Promise<void>) => {
+    const mine = ++trial.current;
     setChecking(true);
     setProblem(null);
     try {
-      await f();
+      await api.testProvider(id, own.api_key, own.base_url);
+      const give = await use();
+      if (trial.current !== mine) return;
+      update(give);
       next();
     } catch (e) {
-      setProblem(errorText(e));
-    } finally {
+      if (trial.current !== mine) return;
       setChecking(false);
+      setProblem(errorText(e));
     }
   };
   const speechDone = () => {
     if (speech !== "local")
-      return attempt(() =>
-        connect(speech, async () => (s) => {
-          s.dictation.stt = { provider: speech, model: firstModel("dictation", speech) };
-          s.meetings.stt = { provider: speech, model: firstModel("meeting_speech", speech) };
-        }),
-      );
+      return connect(speech, async () => (s) => {
+        s.dictation.stt = { provider: speech, model: firstModel("dictation", speech) };
+        s.meetings.stt = { provider: speech, model: firstModel("meeting_speech", speech) };
+      });
     if (!model) return;
     const chosen: ModelRef = { provider: "local", model: model.id };
     update((s) => {
@@ -166,10 +173,12 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     next();
   };
   const textDone = () => {
+    // From now on it doesn't depend on who turns speech into text.
+    setWriter(writer);
     if (writer === "nobody") update((s) => void (s.dictation.polish_model = s.command.llm = s.meetings.llm = { provider: "", model: "" }));
     // Whoever has just signed in has chosen there what the plan is used for.
     else if (writer === "chatgpt") !writing(settings).some((m) => m.provider === "chatgpt") && update(letChatGpt());
-    else return attempt(() => connect(writer, () => writeWith(writer)));
+    else return connect(writer, () => writeWith(writer));
     next();
   };
 
@@ -202,15 +211,11 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const awaited = stt.provider === "local" ? local.find(stt.model) : undefined;
   const coming = awaited && awaited.state !== "here" ? awaited : undefined;
 
-  const change = <T,>(set: (v: T) => void) => (v: T) => () => {
-    set(v);
-    setProblem(null);
-  };
-  const [bySpeech, byWriter] = [change(setSpeech), change<Writer>(setWriter)];
+  const [bySpeech, byWriter] = [(v: Speech) => change(() => setSpeech(v)), (v: Writer) => change(() => setWriter(v))];
   const keys = <T extends string>(ids: (Exclude<Account, "chatgpt"> & T)[], now: T, choose: (v: T) => () => void, about: Partial<typeof KEYS> = {}) =>
     ids.map((id) => (
-      <Way key={id} name={KEYS[id].name} hint={(about[id] ?? KEYS[id]).hint} on={now === id} choose={choose(id)}>
-        <KeyOf id={id} problem={problem} onChange={() => setProblem(null)} />
+      <Way key={id} name={KEYS[id].name} hint={`${about[id] && usable({ provider: id }) ? "With the key you have given. " : ""}${(about[id] ?? KEYS[id]).hint}`} on={now === id} choose={choose(id)}>
+        <KeyOf id={id} problem={problem} onChange={change(() => {})} />
       </Way>
     ));
 
@@ -380,7 +385,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         </div>
         <nav className="list" aria-label="Steps">
           {steps.map((s, i) => (
-            <button key={s} type="button" className={cx("row", i > at && "ahead")} disabled={i > at} aria-current={i === at ? "step" : undefined} onClick={() => setStep(s)}>
+            <button key={s} type="button" className={cx("row", i > at && "ahead")} disabled={i > at} aria-current={i === at ? "step" : undefined} onClick={() => show(s)}>
               <b>{NAMES[s]}</b>
               {i < at && result(s) && <span className="sub">{result(s)}</span>}
             </button>

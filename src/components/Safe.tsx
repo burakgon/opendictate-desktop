@@ -1,9 +1,12 @@
 import { Component, type ReactNode } from "react";
+import { isMac } from "../lib/platform";
 import { Button, Notice } from "./ui";
+import { PlainButtons } from "./WindowButtons";
 
 /** Keeps a mistake in one part of the window from taking the rest of it along: without this,
- *  React removes everything. */
-export class Safe extends Component<{ children: ReactNode; className?: string }, { failed: boolean }> {
+ *  React removes everything. `whole`: it is around all of them, and brings the frame of the window
+ *  along. */
+export class Safe extends Component<{ children: ReactNode; className?: string; whole?: boolean }, { failed: boolean }> {
   state = { failed: false };
 
   static getDerivedStateFromError() {
@@ -15,12 +18,21 @@ export class Safe extends Component<{ children: ReactNode; className?: string },
   }
 
   render() {
-    if (!this.state.failed) return this.props.children;
-    return (
-      <div className={this.props.className}>
+    const { children, className, whole } = this.props;
+    if (!this.state.failed) return children;
+    const instead = (
+      <div className={className}>
+        {whole && <div className="top" data-tauri-drag-region="deep" />}
         <Notice className="broken" title="This can’t be shown" action={<Button onClick={() => this.setState({ failed: false })}>Try again</Button>}>
           Something in OpenDictate went wrong. Nothing you have recorded or written is lost.
         </Notice>
+      </div>
+    );
+    if (!whole) return instead;
+    return (
+      <div className="win" data-tauri-drag-region>
+        {instead}
+        {!isMac && <PlainButtons />}
       </div>
     );
   }

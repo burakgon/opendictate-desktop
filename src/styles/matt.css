@@ -78,6 +78,7 @@
 [data-os="windows"] .main { margin-top: 48px; border-start-start-radius: 8px; background: var(--layer); box-shadow: 0 0 0 1px var(--stroke); overflow: hidden; }
 [data-matt] .main > .top { grid-row: 1; position: relative; inset: auto; height: 47px; padding: 0 47px 0 11px; z-index: 1; border-bottom: 1px solid transparent; transition: border-color 0.2s; }
 [data-matt] .main[data-moved] > .top { border-color: var(--line); }
+[data-matt] .top + .notice.broken { margin-top: 0; }
 [data-matt] .main > .scroll { grid-row: 2; position: relative; inset: auto; }
 [data-matt] .main > .shelf { grid-row: 3; position: relative; inset: auto; height: 64px; padding: 0 12px; gap: 10px; align-items: center; border-top: 1px solid var(--line); }
 [data-matt] .doc { padding-top: 22px; padding-bottom: 44px; }

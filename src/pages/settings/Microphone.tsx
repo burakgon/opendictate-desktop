@@ -4,6 +4,7 @@ import { Button, IconButton, Pick, Text } from "../../components/ui";
 import { api, errorText, useEvent } from "../../lib/api";
 import { LANGUAGES } from "../../lib/catalog";
 import { isEnter } from "../../lib/keys";
+import { useLeaving } from "../../lib/leaving";
 import { useStore } from "../../lib/store";
 import { usePaint } from "../../lib/theme";
 import { drawBars, NOBODY } from "../../lib/voices";
@@ -137,6 +138,7 @@ function Words() {
     if (parts(text).length) save([...words, ...parts(text)]);
     setFresh("");
   };
+  useLeaving((over) => over && take(fresh));
   return (
     <div className="words">
       {words.map((w) => (
@@ -154,7 +156,8 @@ function Words() {
         // With a comma the next one begins. That also holds for a whole list that is pasted.
         onChange={(e) => (/[,;]/.test(e.target.value) ? take(e.target.value) : setFresh(e.target.value))}
         onKeyDown={(e) => isEnter(e) && take(fresh)}
-        onBlur={() => take(fresh)}
+        // Unless it is another window that is in front now: the word may not be finished.
+        onBlur={(e) => document.activeElement !== e.currentTarget && take(fresh)}
       />
     </div>
   );

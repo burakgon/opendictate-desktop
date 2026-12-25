@@ -17,6 +17,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { isEnter, prettyToken, splitAccelerator } from "../lib/keys";
+import { useLeaving } from "../lib/leaving";
 import { isMac } from "../lib/platform";
 import { colour, SHAPES } from "../lib/voices";
 import { Down, Tick } from "./icons";
@@ -335,18 +336,21 @@ export function Slide({
  *  `hint`: what could be filled in where there is nothing, shown to those who point at the line. */
 export function Editable({ value, onChange, className, label, hint }: { value: string; onChange: (v: string) => void; className?: string; label: string; hint?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
-  // Only what the user has typed is saved: the text may change while the cursor is in it.
-  const typed = useRef(false);
+  // What stood here before the user typed something. Only that is saved: the text may change while
+  // the cursor is in it.
+  const before = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (ref.current && ref.current.textContent !== value && !(typed.current && document.activeElement === ref.current)) ref.current.textContent = value;
+    const el = ref.current;
+    if (el && el.textContent !== value && !(before.current !== null && document.activeElement === el)) el.textContent = value;
   }, [value]);
-  /** `emptied`: nothing in it means that it is to go. */
-  const save = (el: HTMLElement, emptied: boolean) => {
+  /** `over`: the cursor doesn't come back. Nothing in it means then that it is to go. */
+  const save = (el: HTMLElement, over: boolean) => {
     const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
-    if (!typed.current || (!text && !emptied)) return;
-    typed.current = false;
+    if (before.current === null || (!text && !over)) return;
+    if (over) before.current = null;
     if (text !== value) onChange(text);
   };
+  useLeaving((over) => ref.current && save(ref.current, over));
   // When the page changes under it, it isn't told that it loses the focus.
   const leave = useRef(save);
   leave.current = save;
@@ -374,26 +378,29 @@ export function Editable({ value, onChange, className, label, hint }: { value: s
         el.focus({ preventScroll: true });
         window.getSelection()?.selectAllChildren(el);
       }}
-      onInput={() => void (typed.current = true)}
+      onInput={() => void (before.current ??= value)}
       onKeyDown={(e) => {
         if (isEnter(e)) {
           e.preventDefault();
           e.currentTarget.blur();
         } else if (e.key === "Escape") {
           e.stopPropagation();
-          typed.current = false;
-          e.currentTarget.textContent = value;
+          const back = before.current ?? value;
+          before.current = null;
+          e.currentTarget.textContent = back;
+          // It has been saved while another window was in front.
+          if (back !== value) onChange(back);
           e.currentTarget.blur();
         }
       }}
       onBlur={(e) => {
         const el = e.currentTarget;
-        // Another app is in front now, but the cursor is still here: the user may be about to
+        // Another window is in front now, but the cursor is still here: the user may be about to
         // fetch what is to stand in it.
-        const away = document.activeElement === el;
+        if (document.activeElement === el) return;
         // Emptied by hand, a line break may be left in it.
-        if (!away && !el.textContent?.trim()) el.textContent = "";
-        save(el, !away);
+        if (!el.textContent?.trim()) el.textContent = "";
+        save(el, true);
       }}
     />
   );
@@ -507,6 +514,8 @@ export function Popover({
     const scrolled = () => Math.abs((anchor.current?.getBoundingClientRect().top ?? 0) - at) > 4 && close();
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // The dialog it is in stays.
+        e.preventDefault();
         e.stopPropagation();
         return close();
       }

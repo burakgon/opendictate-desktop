@@ -28,7 +28,7 @@ const READING: { value: SelectionMethod; label: string; note: string }[] = [
 export const Commands: PageOf = {
   tab: "commands",
   name: "Commands",
-  state: ({ settings: s }) => (!s.command.enabled ? "Off" : `${shares(s) ? "Same key" : "Own shortcut"}, ${s.command.quick_actions.length} quick actions`),
+  state: ({ settings: s }) => (!s.command.enabled ? "Off" : !s.command.llm.provider ? "No model chosen" : `${shares(s) ? "Same key" : "Own shortcut"}, ${s.command.quick_actions.length} quick actions`),
   lead: "Select a text in any app and say what should happen to it: “Make this friendlier”, “Translate to Spanish”. With nothing selected, something new is written: “Tell them I’ll be ten minutes late”.",
   cards: [
     {

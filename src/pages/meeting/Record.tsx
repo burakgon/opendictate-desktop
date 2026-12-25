@@ -7,6 +7,7 @@ import { cx, Editable, IconButton, Mark, MenuItem, Popover, Text, useSay } from 
 import { errorText, meetings, type Action, type Meeting, type Point, type Summary } from "../../lib/api";
 import { clock } from "../../lib/format";
 import { isEnter } from "../../lib/keys";
+import { useLeaving } from "../../lib/leaving";
 import { colour, coloursOf } from "../../lib/voices";
 import { usePlayer } from "./player";
 
@@ -132,6 +133,7 @@ function Fresh({ onDone }: { onDone: (text: string) => void }) {
     text.current = "";
     done.current(v);
   };
+  useLeaving((over) => over && finish());
   useEffect(
     () => () => {
       if (text.current.trim()) finish();
@@ -151,11 +153,8 @@ function Fresh({ onDone }: { onDone: (text: string) => void }) {
             finish();
           } else if (isEnter(e)) e.currentTarget.blur();
         }}
-        onBlur={(e) => {
-          // Another app is in front now, and nothing has been written yet: the user will be back.
-          if (document.activeElement === e.currentTarget && !text.current.trim()) return;
-          finish();
-        }}
+        // Unless it is another window that is in front now: then the user will be back.
+        onBlur={(e) => document.activeElement !== e.currentTarget && finish()}
       />
     </li>
   );
