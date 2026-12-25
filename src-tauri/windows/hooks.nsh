@@ -1,0 +1,63 @@
+; What OpenDictate's installer does besides what Tauri's does. (See tauri.windows.conf.json.)
+;
+; Before Tauri replaces opendictate.exe it asks Windows who uses that file, and gives up when one of
+; them can't be ended: a virus scanner that has just read it, or the service that translates programs
+; for ARM chips. An update then stops halfway and leaves OpenDictate closed.
+; (https://github.com/tauri-apps/tauri/issues/16809) They let the file be renamed, though, and nobody
+; uses one that isn't there.
+
+; An update is begun by OpenDictate, which ends right after that, and with it the helper that runs
+; models. Waits for them, but not forever.
+!macro OD_WAIT_FOR name
+  StrCpy $R9 0
+  ${Do}
+    nsis_tauri_utils::FindProcessCurrentUser "${name}"
+    Pop $R8
+    ${If} $R8 <> 0
+      ${ExitDo}
+    ${EndIf}
+    ${If} $R9 >= 40
+      nsis_tauri_utils::KillProcessCurrentUser "${name}"
+      Pop $R8
+      Sleep 500
+      ${ExitDo}
+    ${EndIf}
+    Sleep 250
+    IntOp $R9 $R9 + 1
+  ${Loop}
+!macroend
+
+!macro OD_OUT_OF_THE_WAY
+  nsis_tauri_utils::FindProcessCurrentUser "opendictate.exe"
+  Pop $R8
+  ; While it runs, Tauri asks the user to close it.
+  ${If} $R8 <> 0
+    Delete "$INSTDIR\opendictate.old"
+    Rename "$INSTDIR\opendictate.exe" "$INSTDIR\opendictate.old"
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  ${If} $UpdateMode = 1
+    !insertmacro OD_WAIT_FOR "opendictate.exe"
+    !insertmacro OD_WAIT_FOR "opendictate-engine.exe"
+  ${EndIf}
+  !insertmacro OD_OUT_OF_THE_WAY
+!macroend
+
+!macro NSIS_HOOK_POSTINSTALL
+  Delete "$INSTDIR\opendictate.old"
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro OD_OUT_OF_THE_WAY
+  Delete "$INSTDIR\opendictate.old"
+!macroend
+
+; Rather the old version than none at all.
+Function .onInstFailed
+  ${If} ${FileExists} "$INSTDIR\opendictate.old"
+    Delete "$INSTDIR\opendictate.exe"
+    Rename "$INSTDIR\opendictate.old" "$INSTDIR\opendictate.exe"
+  ${EndIf}
+FunctionEnd

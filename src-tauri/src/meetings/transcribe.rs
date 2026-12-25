@@ -19,7 +19,11 @@ use super::{
     stt::{self, Detail, Heard, Spoken},
     summary::rename_in,
 };
-use crate::{audio, providers::Endpoint};
+use crate::{
+    audio,
+    local::protocol::unspaced,
+    providers::{Endpoint, SttStyle},
+};
 
 /// The user, when they have a track of their own.
 pub const ME: u32 = 0;
@@ -381,13 +385,16 @@ impl Scribe {
         let mut clip = Clip::default();
         let mut known: Vec<u32> = vec![];
         if split {
-            for (id, sample) in voices(book, track) {
+            let most = if self.endpoint.info.stt == SttStyle::Local { crate::local::PEOPLE } else { 10 };
+            for (id, sample) in voices(book, track, most) {
                 let range = samples(sample.start) as u64..samples(sample.end) as u64;
                 if let Ok(voice) = track.read(&self.dir, range) {
                     clip.add(&voice, 0);
                     known.push(id);
                 }
             }
+            // Whoever is heard next may be the one who was heard last.
+            clip.pause();
         }
         for r in &found {
             clip.add(&audio[r.clone()], from + r.start);
@@ -469,8 +476,8 @@ fn group(audio: &[f32], found: Vec<Range<usize>>) -> Vec<Vec<Range<usize>>> {
     groups
 }
 
-/// The voice samples to send along: everyone's, or the busiest ten people's.
-fn voices(book: &Transcript, track: Track) -> Vec<(u32, Sample)> {
+/// The voice samples to send along: everyone's, or those of the busiest `most` people.
+fn voices(book: &Transcript, track: Track, most: usize) -> Vec<(u32, Sample)> {
     let mut spoken: HashMap<u32, f32> = HashMap::new();
     for l in &book.lines {
         if let Some(s) = l.speaker {
@@ -480,7 +487,7 @@ fn voices(book: &Transcript, track: Track) -> Vec<(u32, Sample)> {
     let mut out: Vec<(u32, Sample)> =
         book.speakers.iter().filter_map(|s| Some((s.id, s.sample.clone().filter(|v| v.track == track)?))).collect();
     out.sort_by(|a, b| spoken.get(&b.0).unwrap_or(&0.0).total_cmp(spoken.get(&a.0).unwrap_or(&0.0)));
-    out.truncate(10);
+    out.truncate(most);
     out
 }
 
@@ -631,17 +638,12 @@ fn ends_sentence(text: &str) -> bool {
     text.trim_end_matches(['"', '”', '’', ')', '»']).ends_with(['.', '?', '!', '…', '。', '？', '！', '؟', '।'])
 }
 
-/// Scripts written without spaces between words.
-fn unspaced(c: char) -> bool {
-    matches!(c as u32, 0x0E00..=0x0EFF | 0x3000..=0x30FF | 0x3400..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF)
-}
-
 /// Puts words together into lines, with times in the recording: a new line starts with another
 /// voice, after a pause, and at the end of a sentence once it is long enough to stand alone.
 fn lines(spoken: Vec<Spoken>, clip: &Clip, words: bool) -> Vec<(Said, Option<String>)> {
     let mut out: Vec<(Said, Option<String>)> = Vec::new();
     for s in spoken {
-        let (start, end) = (clip.original(s.start), clip.original(s.end));
+        let (start, end) = clip.stretch(s.start, s.end);
         if let Some((last, voice)) = out.last_mut() {
             let secs = last.end - last.start;
             let full = ends_sentence(&last.text) && (secs > 10.0 || last.text.chars().count() > 160) || secs > 40.0;
@@ -729,7 +731,7 @@ mod tests {
         assert_eq!(book.lines.iter().map(|l| l.speaker).collect::<Vec<_>>(), [Some(1), Some(2), None]);
 
         // Second piece: both again, with other numbers, and someone new.
-        let known = voices(&book, Track::System);
+        let known = voices(&book, Track::System, 10);
         assert_eq!(known.len(), 2);
         let mut clip = Clip::default();
         for (_, s) in &known {

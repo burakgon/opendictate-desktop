@@ -77,7 +77,7 @@ pub async fn fetch(http: &reqwest::Client, want: Wanted<'_>, path: &Path, stop: 
         fs::remove_file(&part)?;
         bail!("What was downloaded is damaged. Try again.");
     }
-    fs::rename(&part, path)?;
+    crate::files::replace(&part, path)?;
     Ok(true)
 }
 
@@ -130,7 +130,12 @@ async fn more(
     if !status.is_success() {
         return Err(crate::providers::refused(who, status.as_u16(), &answer.text().await.unwrap_or_default()).into());
     }
-    if *there > 0 && status.as_u16() != 206 {
+    let goes_on = *there > 0 && status.as_u16() == 206;
+    let page = answer.headers().get("content-type").is_some_and(|t| t.to_str().is_ok_and(|t| t.starts_with("text/html")));
+    if page || answer.content_length().is_some_and(|n| n != want.size - if goes_on { *there } else { 0 }) {
+        bail!("Something else than the model arrived. Does your network ask you to sign in, or does it block huggingface.co?");
+    }
+    if *there > 0 && !goes_on {
         // It doesn't go on where we stopped.
         file.set_len(0)?;
         file.rewind()?;
@@ -277,6 +282,23 @@ mod tests {
         let want = Wanted { url: &base, size: 10, sha256: "" };
         let error = fetch(&crate::providers::client(), want, &dir.join("m.gguf"), &AtomicBool::new(false), |_| {}).await.unwrap_err();
         assert!(error.to_string().contains("huggingface.co"), "{error}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn knows_a_web_page_from_a_model() {
+        let dir = folder();
+        let path = dir.join("m.gguf");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(unfinished(&path), b"the beginning").unwrap();
+        for (kind, text) in [("text/html; charset=utf-8", "Sign in to the hotel's network"), ("text/plain", "blocked")] {
+            let base = crate::testing::serve(move |_, _| (200, kind, text.into())).await;
+            let want = Wanted { url: &base, size: 5000, sha256: "" };
+            let error = fetch(&crate::providers::client(), want, &path, &AtomicBool::new(false), |_| {}).await.unwrap_err();
+            assert!(error.to_string().contains("ask you to sign in"), "{error}");
+        }
+        // What has arrived before is still good.
+        assert_eq!(fs::read(unfinished(&path)).unwrap(), b"the beginning");
         fs::remove_dir_all(dir).unwrap();
     }
 }

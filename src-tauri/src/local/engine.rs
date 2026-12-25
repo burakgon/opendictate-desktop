@@ -2,10 +2,10 @@
 //! something for it to do, and ended when there hasn't been for a while.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
         Arc,
     },
     time::Duration,
@@ -30,10 +30,22 @@ pub struct Engine {
     first: Vec<String>,
     gentle: bool,
     running: Mutex<Option<Running>>,
-    /// The graphics chip has let us down.
-    no_gpu: AtomicBool,
+    /// The files it may have open.
+    models: parking_lot::Mutex<Vec<PathBuf>>,
+    chip: parking_lot::Mutex<Trust>,
     /// Counts the requests, to know whether there have been any since.
     asked: AtomicU64,
+    rest: Duration,
+}
+
+/// Whether models run on the graphics chip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trust {
+    Full,
+    /// It has let us down. After a rest it gets another chance.
+    NotNow,
+    /// It hung, and nobody should have to wait for that twice.
+    Never,
 }
 
 struct Running {
@@ -49,6 +61,8 @@ struct Running {
 enum Lost {
     Died,
     TooSlow,
+    /// It doesn't work on the graphics chip.
+    Chip(String),
 }
 
 /// The model refused, and trying again won't help.
@@ -74,8 +88,10 @@ impl Engine {
             first,
             gentle,
             running: Mutex::new(None),
-            no_gpu: AtomicBool::new(false),
+            models: parking_lot::Mutex::default(),
+            chip: parking_lot::Mutex::new(Trust::Full),
             asked: AtomicU64::new(0),
+            rest: REST,
         })
     }
 
@@ -111,8 +127,16 @@ impl Engine {
         }
     }
 
-    /// Ends it once it is done with what it is doing, for example because the file of a model has
-    /// to go. On Windows that is only possible when it is really gone.
+    /// Has it close the file of a model that is to be deleted. On Windows that is only possible
+    /// when it is really gone.
+    pub async fn let_go(&self, model: &Path) {
+        let open = self.models.lock().iter().any(|m| m == model);
+        if open {
+            self.close().await;
+        }
+    }
+
+    /// Ends it once it is done with what it is doing.
     pub async fn close(&self) {
         let Some(mut running) = self.running.lock().await.take() else { return };
         if tokio::time::timeout(Duration::from_secs(5), running.child.kill()).await.is_err() {
@@ -123,50 +147,57 @@ impl Engine {
     /// One request at a time. Whoever stops waiting for the answer also stops the work.
     async fn ask(self: &Arc<Self>, ask: Ask, sound: &[i16], patience: Duration) -> Result<Reply> {
         let mut place = self.running.lock().await;
-        let turn = self.asked.fetch_add(1, Ordering::Relaxed) + 1;
+        let _rest = Rest { engine: self, turn: self.asked.fetch_add(1, Ordering::Relaxed) + 1 };
+        let mut again = true;
         let reply = loop {
-            let gpu = !self.no_gpu.load(Ordering::Relaxed);
+            let gpu = *self.chip.lock() == Trust::Full;
             let running = match place.as_mut() {
                 Some(r) => r,
                 None => place.insert(self.start(gpu)?),
             };
+            self.note(ask.model());
             let lost = match running.ask(&ask, sound, patience).await {
+                Ok(Reply::Failed { why: Why::Chip, text }) => Lost::Chip(text),
                 Ok(reply) => break reply,
                 Err(lost) => lost,
             };
             *place = None;
-            if gpu {
-                log::warn!("the engine {} on the graphics chip; from now on it does without", if lost == Lost::Died { "died" } else { "hung" });
-                self.no_gpu.store(true, Ordering::Relaxed);
-            }
             match lost {
-                Lost::Died if gpu => {}
-                Lost::Died => bail!("The model on this computer stopped working. Try again, or choose another one."),
-                Lost::TooSlow => bail!("The model on this computer took too long. Choose a smaller one."),
+                // Something that has nothing to do with it may have ended it.
+                Lost::Died if again => {
+                    again = false;
+                    log::warn!("the engine died, and is started again");
+                }
+                Lost::Died | Lost::Chip(_) if gpu => {
+                    log::warn!("the engine doesn't work on the graphics chip ({lost:?}), and does without for now");
+                    *self.chip.lock() = Trust::NotNow;
+                }
+                Lost::TooSlow => {
+                    if gpu {
+                        log::warn!("the engine hung on the graphics chip, and does without from now on");
+                        *self.chip.lock() = Trust::Never;
+                    }
+                    bail!("The model on this computer took too long. Choose a smaller one.")
+                }
+                _ => bail!("The model on this computer stopped working. Try again, or choose another one."),
             }
         };
-        drop(place);
-        self.rest_after(turn);
         match reply {
             Reply::Failed { why, text } => Err(Unable { why, text }.into()),
             reply => Ok(reply),
         }
     }
 
-    /// Frees the memory if nothing else is asked for a while.
-    fn rest_after(self: &Arc<Self>, turn: u64) {
-        let this = Arc::downgrade(self);
-        tokio::spawn(async move {
-            tokio::time::sleep(REST).await;
-            let Some(this) = this.upgrade() else { return };
-            let mut place = this.running.lock().await;
-            if this.asked.load(Ordering::Relaxed) == turn && place.take().is_some() {
-                log::info!("the engine rests");
-            }
-        });
+    /// Remembers what it opens.
+    fn note(&self, model: Option<&PathBuf>) {
+        let mut models = self.models.lock();
+        if let Some(new) = model.filter(|m| !models.contains(m)) {
+            models.push(new.clone());
+        }
     }
 
     fn start(&self, gpu: bool) -> Result<Running> {
+        self.models.lock().clear();
         let mut command = Command::new(&self.program);
         command.args(&self.first);
         if !gpu {
@@ -214,6 +245,33 @@ impl Engine {
             }
         });
         Ok(Running { child, to, from, next: 0 })
+    }
+}
+
+/// Frees the memory if nothing else is asked for a while, also when nobody waited for the answer
+/// in the end.
+struct Rest<'a> {
+    engine: &'a Arc<Engine>,
+    turn: u64,
+}
+
+impl Drop for Rest<'_> {
+    fn drop(&mut self) {
+        let (this, turn, rest) = (Arc::downgrade(self.engine), self.turn, self.engine.rest);
+        // When OpenDictate ends, the engine does so as well.
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        runtime.spawn(async move {
+            tokio::time::sleep(rest).await;
+            let Some(this) = this.upgrade() else { return };
+            let mut place = this.running.lock().await;
+            if this.asked.load(Ordering::Relaxed) == turn && place.take().is_some() {
+                log::info!("the engine rests");
+                let mut chip = this.chip.lock();
+                if *chip == Trust::NotNow {
+                    *chip = Trust::Full;
+                }
+            }
+        });
     }
 }
 
@@ -289,6 +347,8 @@ pub mod tests {
         }
         let args: Vec<String> = std::env::args().collect();
         let has = |a: &str| args.iter().any(|x| x == a);
+        // It dies once, and notes that in this file.
+        let unlucky = args.iter().find_map(|a| a.strip_prefix("unlucky:")).map(Path::new);
         let mut input = std::io::stdin().lock();
         let mut forgotten = 0;
         let mut line = String::new();
@@ -304,6 +364,11 @@ pub mod tests {
                     continue;
                 }
                 _ if has("fragile") && !has(NO_GPU) => std::process::exit(1),
+                Ask::Hear { .. } if has("full") && !has(NO_GPU) => Reply::Failed { why: Why::Chip, text: "no room".into() },
+                _ if unlucky.is_some_and(|mark| !mark.exists()) => {
+                    std::fs::write(unlucky.unwrap(), "once").unwrap();
+                    std::process::exit(1)
+                }
                 _ if has("broken") => std::process::exit(1),
                 Ask::Hear { language, .. } if language.as_deref() == Some("slow") => continue,
                 Ask::Look => Reply::Chip(Chip { name: "a stand-in".into(), strong: true }),
@@ -341,7 +406,7 @@ pub mod tests {
         // It has been told, and does what comes next.
         let heard = engine.hear("m".into(), &[], None, &[], true, PATIENCE).await.unwrap();
         assert!(heard.text.ends_with("[] 2"), "{}", heard.text);
-        assert!(!engine.no_gpu.load(Ordering::Relaxed));
+        assert_eq!(*engine.chip.lock(), Trust::Full);
     }
 
     #[tokio::test]
@@ -349,16 +414,64 @@ pub mod tests {
         let engine = pretend("fragile");
         let heard = engine.hear("m".into(), &[], None, &[], true, PATIENCE).await.unwrap();
         assert!(heard.text.starts_with("m 0"), "{}", heard.text);
-        assert!(engine.no_gpu.load(Ordering::Relaxed));
+        assert_eq!(*engine.chip.lock(), Trust::NotNow);
+        // It says so itself when there isn't enough room.
+        let engine = pretend("full");
+        assert!(engine.hear("m".into(), &[], None, &[], true, PATIENCE).await.unwrap().text.starts_with("m 0"));
+        assert_eq!(*engine.chip.lock(), Trust::NotNow);
         let error = pretend("broken").hear("m".into(), &[], None, &[], true, PATIENCE).await.unwrap_err();
         assert!(error.to_string().contains("stopped working"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn is_started_again_when_something_ended_it() {
+        let mark = std::env::temp_dir().join(format!("od-unlucky-{}", std::process::id()));
+        let _ = std::fs::remove_file(&mark);
+        let engine = pretend(&format!("unlucky:{}", mark.display()));
+        let heard = engine.hear("m".into(), &[], None, &[], true, PATIENCE).await.unwrap();
+        assert!(heard.text.starts_with("m 0"), "{}", heard.text);
+        // That was no fault of the graphics chip.
+        assert!(mark.exists() && *engine.chip.lock() == Trust::Full);
+        std::fs::remove_file(&mark).unwrap();
+    }
+
+    #[tokio::test]
+    async fn rests_when_there_is_nothing_to_do() {
+        let resting = |kind| {
+            let mut engine = Arc::into_inner(pretend(kind)).unwrap();
+            engine.rest = Duration::from_millis(200);
+            Arc::new(engine)
+        };
+        let rested = |engine: Arc<Engine>| async move {
+            tokio::time::timeout(PATIENCE, async {
+                while engine.running.lock().await.is_some() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            engine
+        };
+        // Also when nobody waited for the answer in the end.
+        let engine = resting("fine");
+        engine.open("m".into(), false).await.unwrap();
+        let slow = tokio::time::timeout(Duration::from_millis(20), engine.hear("m".into(), &[], Some("slow"), &[], true, PATIENCE)).await;
+        assert!(slow.is_err() && engine.running.lock().await.is_some());
+        rested(engine).await;
+        // Afterwards the graphics chip gets another chance.
+        let engine = resting("full");
+        engine.hear("m".into(), &[], None, &[], true, PATIENCE).await.unwrap();
+        assert_eq!(*rested(engine).await.chip.lock(), Trust::Full);
     }
 
     #[tokio::test]
     async fn is_gone_when_it_is_closed() {
         let engine = pretend("fine");
         engine.open("m".into(), false).await.unwrap();
-        engine.close().await;
+        // It has nothing to do with this one.
+        engine.let_go(Path::new("n")).await;
+        assert!(engine.running.lock().await.is_some());
+        engine.let_go(Path::new("m")).await;
         assert!(engine.running.lock().await.is_none());
         // It is started again when there is something to do.
         assert!(engine.look().await.is_ok());
@@ -371,6 +484,7 @@ pub mod tests {
         let error = engine.hear("m".into(), &[], Some("slow"), &[], true, Duration::from_millis(50)).await.unwrap_err();
         assert!(error.to_string().contains("too long"), "{error}");
         assert!(engine.running.lock().await.is_none());
+        assert_eq!(*engine.chip.lock(), Trust::Never);
     }
 
     /// The real one, with a real model, for example the one in a finished package:
@@ -390,7 +504,7 @@ pub mod tests {
         println!("ready: {:?}", engine.open(var("OD_MODEL").into(), true).await.unwrap());
         let heard = engine.hear(var("OD_MODEL").into(), &sound, Some("en"), &["Ada".into()], true, PATIENCE).await.unwrap();
         println!("{heard:?}");
-        println!("without a graphics chip: {}", engine.no_gpu.load(Ordering::Relaxed));
+        println!("on the graphics chip, if there is one: {:?}", engine.chip.lock());
         assert!(heard.text.to_lowercase().contains("ask not what your country can do for you"), "{}", heard.text);
         assert!(heard.parts.last().is_some_and(|p| p.end > 8.0));
         // When OpenDictate is gone the engine goes too, and that is no crash.
