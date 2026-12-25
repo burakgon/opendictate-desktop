@@ -73,11 +73,13 @@ jobs:
               dpkg -x $bundle/deb/*.deb deb
               $bundle/appimage/*.AppImage --appimage-extract >/dev/null
               ls -l $bundle/deb/*.deb $bundle/rpm/*.rpm $bundle/appimage/*.AppImage deb/usr/bin deb/usr/lib/OpenDictate squashfs-root/usr/lib
+              ls {deb,squashfs-root}/usr/lib/OpenDictate/THIRD-PARTY.md
               echo "ENGINES=$PWD/deb/usr/bin/opendictate-engine $PWD/squashfs-root/usr/bin/opendictate-engine" >> "$GITHUB_ENV"
               ;;
             macOS)
               app=$(echo "$PWD"/$bundle/macos/*.app)
               codesign --verify --deep --strict --verbose=2 "$app"
+              ls "$app/Contents/Resources/THIRD-PARTY.md"
               echo "ENGINES=$app/Contents/MacOS/opendictate-engine" >> "$GITHUB_ENV"
               ;;
             Windows)
@@ -85,7 +87,7 @@ jobs:
               $bundle/nsis/*-setup.exe //S
               dir="$(cygpath -u "$LOCALAPPDATA")/OpenDictate"
               for i in $(seq 60); do [ -e "$dir/uninstall.exe" ] && break; sleep 2; done
-              ls -l "$dir"
+              ls -l "$dir" "$dir/THIRD-PARTY.md"
               echo "ENGINES=$(cygpath -m "$dir")/opendictate-engine.exe" >> "$GITHUB_ENV"
               ;;
           esac

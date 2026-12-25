@@ -4,10 +4,14 @@ Thanks for helping! Bug reports, ideas and pull requests are all welcome.
 
 ## Development setup
 
-1. Install [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 20+ and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
-   On Linux you also need the ALSA development headers (`libasound2-dev` on Debian/Ubuntu, `alsa-lib` on Arch).
+1. Install [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 20+, [CMake](https://cmake.org), a C++ compiler and the
+   [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+   On Linux you also need the ALSA development headers (`libasound2-dev` on Debian/Ubuntu, `alsa-lib` on Arch), and on
+   Linux and Windows the Vulkan SDK with the SPIR-V headers: `.github/actions/engine` shows how CI gets them.
 2. `npm install`
-3. `npm run tauri dev` starts the app with hot reload for the UI.
+3. `cargo build --manifest-path src-tauri/Cargo.toml --bin opendictate-engine` builds the program that runs speech models.
+   Once is enough: the next step doesn't do it, and without it OpenDictate says that it can't run them.
+4. `npm run tauri dev` starts the app with hot reload for the UI.
 
 Useful commands:
 
@@ -39,7 +43,21 @@ states into pictures there.
 `OPENDICTATE_TEST_AUDIO` and `OPENDICTATE_TEST_SYSTEM_AUDIO` (below) stand in for the microphone and for the computer's
 sound, so a call can be played through the whole app. `src-tauri/src/meetings/rehearsal.rs` does the same without the app:
 it takes WAV files and prints the transcript and the summary that real models make of them. Use it when you change
-something about cutting, matching voices or the prompts.
+something about cutting, matching voices or the prompts. `OD_MODELS=/folder/with/models OD_STT=local:whisper-large-v3-turbo`
+has the speech model run on your computer.
+
+### Speech models
+
+`opendictate-engine` runs them, a program of its own: whatever happens to it, a recording goes on. OpenDictate starts it when
+there is something to write down, talks to it through its standard input and output (`src-tauri/src/local/protocol.rs`), and
+starts it anew when it is gone. What models there are says `src-tauri/src/local/catalogue.rs`, with the version and the
+checksum of each file; a new one needs a reason to be there, and an entry in [THIRD-PARTY.md](THIRD-PARTY.md).
+
+```sh
+# real speech through the real engine, as CI does it with the finished packages
+OD_ENGINE=$PWD/src-tauri/target/debug/opendictate-engine OD_MODEL=/path/whisper-tiny.gguf OD_WAV=/path/jfk.wav \
+  cargo test --manifest-path src-tauri/Cargo.toml --lib hears_real_speech -- --ignored --nocapture
+```
 
 Set `RUST_LOG=opendictate_lib=debug` to see what the engine is doing (hotkey events, timings, …).
 
@@ -67,6 +85,8 @@ src-tauri/src/
   providers.rs         speech-to-text and chat clients for OpenAI-compatible APIs
   chatgpt.rs           signing in with ChatGPT and using its plan
   llm.rs               one way to ask any language model
+  local/               speech models on this computer: the list, downloading, talking to the engine, voices
+  bin/opendictate-engine.rs   the program that runs them
   audio.rs             the microphone, resampling, silence, WAV
   output.rs            the clipboard, reading the selection, pressing keys
   hotkeys/             evdev, XDG portal, native shortcuts, macOS event tap
