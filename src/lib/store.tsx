@@ -119,6 +119,7 @@ export function useUsable(): (model: Partial<ModelRef>) => boolean {
     if (id === "chatgpt") return chatgpt?.access === "ready";
     const own = settings.providers[id];
     if (id === "custom") return own.base_url.trim().length > 0;
-    return !providers.find((p) => p.id === id)?.needs_key || own.api_key.trim().length > 0;
+    // As long as it isn't known whether it needs a key, it does.
+    return providers.find((p) => p.id === id)?.needs_key === false || own.api_key.trim().length > 0;
   };
 }

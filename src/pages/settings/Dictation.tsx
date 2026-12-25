@@ -1,13 +1,16 @@
 import { useRef } from "react";
-import { Pick, Seg, Slide, Toggle } from "../../components/ui";
+import { Button, Pick, Seg, Slide, Toggle } from "../../components/ui";
 import { api, useDefaultPrompts, type OutputMethod, type OverlayPosition, type PasteShortcut, type Replacement } from "../../lib/api";
+import { useNav } from "../../lib/nav";
 import { computer, isLinux, isMac } from "../../lib/platform";
+import { cleansUp } from "../../lib/writers";
 import { Instructions, Pairs, useWorld, type PageOf, type World } from "./parts";
 
 /** One sentence, as it is heard and as it is typed with what is set on this page. */
 function Sample() {
   const { settings } = useWorld();
-  const { polish, replacements, trailing_space } = settings.dictation;
+  const { replacements, trailing_space } = settings.dictation;
+  const polish = cleansUp(settings);
   const swap = (text: string) =>
     replacements.reduce((t, { from, to }) => (from.trim() && to.trim() ? t.replace(new RegExp(from.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), () => to.trim()) : t), text);
   const gone = (text: string) => (polish ? <s>{text}</s> : text);
@@ -32,6 +35,22 @@ function CleanUp() {
   const { settings, update } = useWorld();
   const defaults = useDefaultPrompts();
   return <Instructions label="Instructions for the clean-up" value={settings.dictation.polish_prompt} original={defaults?.polish ?? ""} onChange={(v) => update((s) => void (s.dictation.polish_prompt = v))} />;
+}
+
+/** Where to choose who cleans up. Whoever comes from here wants it. */
+function ToModels() {
+  const { update } = useWorld();
+  const { go } = useNav();
+  return (
+    <Button
+      onClick={() => {
+        update((s) => void (s.dictation.polish = true));
+        go({ page: "settings", tab: "models", find: "m_clean" });
+      }}
+    >
+      Choose a model
+    </Button>
+  );
 }
 
 /** How loud the sounds are. All the way down there are none. */
@@ -60,7 +79,7 @@ const change = (i: number, which: 0 | 1, value: string) => (list: Replacement[])
 export const Dictation: PageOf = {
   tab: "dictation",
   name: "Dictation",
-  state: ({ settings: s }) => `${s.dictation.polish ? "Clean text" : "Word for word"}, ${{ paste: "pasted", type: "typed", clipboard: "copied" }[s.output.method]}`,
+  state: ({ settings: s }) => `${cleansUp(s) ? "Clean text" : "Word for word"}, ${{ paste: "pasted", type: "typed", clipboard: "copied" }[s.output.method]}`,
   picture: () => <Sample />,
   cards: [
     {
@@ -68,8 +87,9 @@ export const Dictation: PageOf = {
       rows: {
         clean: {
           name: "Turn what I say into clean text",
-          hint: "Punctuation, false starts and “um”s are taken care of, and what you say about the form is followed: “new paragraph”, “make that a list”, “scratch that”. If it fails, you get exactly what was heard.",
-          control: ({ settings: s, update }) => <Toggle label="Clean text" checked={s.dictation.polish} onChange={(v) => update((s) => void (s.dictation.polish = v))} />,
+          hint: ({ settings: s }) =>
+            `Punctuation, false starts and “um”s are taken care of, and what you say about the form is followed: “new paragraph”, “make that a list”, “scratch that”. ${s.dictation.polish_model.provider ? "If it fails, you get exactly what was heard." : "That takes a model, and none is chosen for it."}`,
+          control: ({ settings: s, update }) => (s.dictation.polish_model.provider ? <Toggle label="Clean text" checked={s.dictation.polish} onChange={(v) => update((s) => void (s.dictation.polish = v))} /> : <ToModels />),
           words: "polish clean-up filler punctuation smart formatting",
         },
         replace: {

@@ -9,7 +9,7 @@ import { api, errorText, meetings, type Meeting, type Progress, type Template } 
 import { clock, length, longDay, time } from "../lib/format";
 import { isEnter } from "../lib/keys";
 import { useMeeting } from "../lib/live";
-import { useNav } from "../lib/nav";
+import { useNav, type Route } from "../lib/nav";
 import { isMac } from "../lib/platform";
 import { useStore } from "../lib/store";
 import { Ask } from "./meeting/Ask";
@@ -41,6 +41,9 @@ export function MeetingPage({ id, line }: { id: string; line?: number }) {
     </PlayerProvider>
   );
 }
+
+/** Where to choose who sums up meetings. */
+const SUMMARIES: Route = { page: "settings", tab: "models", find: "m_summary" };
 
 function doing(work: Progress, m: Meeting): string {
   switch (work.doing) {
@@ -258,7 +261,7 @@ function Finished({ meeting: m, change, line }: { meeting: Meeting; change: Chan
                 settings.meetings.llm.provider ? (
                   <Button onClick={() => setDialog("rewrite")}>Write a summary…</Button>
                 ) : (
-                  <Button onClick={() => go({ page: "settings", tab: "models", find: "m_summary" })}>Choose a model</Button>
+                  <Button onClick={() => go(SUMMARIES)}>Choose a model</Button>
                 )
               }
             >
@@ -278,6 +281,7 @@ function Finished({ meeting: m, change, line }: { meeting: Meeting; change: Chan
 function Menu({ meeting: m, close, open }: { meeting: Meeting; close: () => void; open: (d: "rewrite" | "correct") => void }) {
   const say = useSay();
   const { go } = useNav();
+  const writer = useStore().settings.meetings.llm.provider;
   const item = (f: () => unknown) => () => {
     close();
     f();
@@ -292,7 +296,7 @@ function Menu({ meeting: m, close, open }: { meeting: Meeting; close: () => void
   };
   return (
     <>
-      <MenuItem disabled={!m.lines.length || !!m.work} onClick={item(() => open("rewrite"))}>
+      <MenuItem disabled={!m.lines.length || !!m.work} note={writer ? undefined : "Choose a model for it first"} onClick={item(() => (writer ? open("rewrite") : go(SUMMARIES)))}>
         {m.summary ? "Write the summary again…" : "Write a summary…"}
       </MenuItem>
       <MenuItem disabled={!m.lines.length} onClick={item(() => open("correct"))}>

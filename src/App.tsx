@@ -97,7 +97,8 @@ function Shell() {
 
 export default function App() {
   return (
-    <div className="win">
+    // On Windows it is seen above the page, as the title bar.
+    <div className="win" data-tauri-drag-region>
       <Messages>
         <StoreProvider fallback={<div className="main" />}>
           <NavProvider>

@@ -70,7 +70,7 @@ There is one key: <kbd>Right ⌘</kbd> on a Mac, <kbd>Right Ctrl</kbd> on Linux.
 
 Two kinds of work are done by models: turning **speech into text**, and working with the **text** (cleaning up, commands, summaries).
 
-**Speech can stay on your computer.** Choose a model under *Settings, Models, On this computer*: it is downloaded once, tried out, and from then on dictations and meetings are written down without an account, a key or the internet. [More about these models](#speech-models-on-your-computer).
+**Speech can stay on your computer.** Choose a model under *Settings, Models, On this computer*: it is downloaded once, tried out, and from then on dictations and meetings are written down without an account, a key or the internet. [More about these models](#speech-models-on-your-computer). That can be all: without a model for the text, what you say is typed as you said it, and meetings aren't summed up.
 
 **The text part can run on your ChatGPT plan.** With Plus or Pro, choose *Continue with ChatGPT*: OpenDictate then uses the plan instead of an API key, through the way OpenAI provides for open-source apps. You can see and limit its share in ChatGPT's settings. Turning speech into text isn't part of the plan.
 

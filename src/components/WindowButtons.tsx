@@ -8,6 +8,13 @@ import { IconButton } from "./ui";
 /** Minimize, maximize, close: macOS draws its own. */
 export function WindowButtons() {
   const { settings, system } = useStore();
+  // Windows of GNOME only have a button to close them.
+  const all = !isLinux || !/gnome/i.test(system?.environment.desktop ?? "gnome");
+  return <PlainButtons all={all} close={settings.general.show_tray_icon ? "Close to the system tray" : "Close (OpenDictate keeps running)"} />;
+}
+
+/** They work without knowing anything. */
+export function PlainButtons({ all = true, close = "Close" }: { all?: boolean; close?: string }) {
   const [maximized, setMaximized] = useState(false);
   const w = getCurrentWindow();
   useEffect(() => {
@@ -20,8 +27,6 @@ export function WindowButtons() {
     const heard = w.onResized(sync);
     return () => void heard.then((stop) => stop());
   }, []);
-  // Windows of GNOME only have a button to close them.
-  const all = !isLinux || !/gnome/i.test(system?.environment.desktop ?? "gnome");
   // The bar below them keeps clear of them.
   useEffect(() => void (document.documentElement.dataset.buttons = all ? "3" : "1"), [all]);
   return (
@@ -36,7 +41,7 @@ export function WindowButtons() {
           </IconButton>
         </>
       )}
-      <IconButton label={settings.general.show_tray_icon ? "Close to the system tray" : "Close (OpenDictate keeps running)"} onClick={() => w.close()}>
+      <IconButton label={close} onClick={() => w.close()}>
         <Close />
       </IconButton>
     </div>

@@ -38,7 +38,7 @@ html, body { overflow: hidden; background: none; overscroll-behavior: none; }
 .notice .soft.strong { background: var(--ink); }
 /* Nothing is wrong. */
 .notice.plain { background: var(--fill); }
-.notice.broken { margin: 60px 14px 14px; }
+.notice.broken { align-self: start; margin: 60px 14px 14px; }
 .settings .notice { margin: 16px 0 0; }
 .settings header + .notice { margin-top: 0; }
 .news { margin: 2px 0 8px; padding: 10px 11px 11px; border-radius: 13px; background: var(--fill); }
@@ -98,7 +98,7 @@ html, body { overflow: hidden; background: none; overscroll-behavior: none; }
 .dialog.wide { width: 520px; }
 .dialog::backdrop { background: rgb(0 0 0 / 0.22); animation: fade 0.2s; }
 :root[data-theme="dark"] .dialog::backdrop { background: rgb(0 0 0 / 0.5); }
-.dialog > div { display: grid; gap: 13px; padding: 21px 22px 20px; }
+.dialog > div:not(.menu) { display: grid; gap: 13px; padding: 21px 22px 20px; }
 .dialog h2 { font-size: 17px; line-height: 23px; font-weight: 650; letter-spacing: -0.012em; }
 .dialog p { line-height: 19px; text-wrap: pretty; }
 .dialog label > span { display: block; margin-bottom: 5px; color: var(--ink-2); }

@@ -469,6 +469,47 @@ async fn a_meeting_that_nobody_sums_up() {
     assert_eq!(s.until("the record", &id, |v| v.meeting.summary.is_some() && v.work.is_none()).await.meeting.title, "Budgit for Ada");
 }
 
+/// What was missing for a summary, or in its way, doesn't matter any more once nobody is to write
+/// one.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_after_all() {
+    let s = Stage::new("nobody-after-all").await;
+    let m = &s.meetings;
+    let (nobody, pen) = (ModelRef::new("", ""), ModelRef::new("custom", "pen"));
+    let choose = |llm: &ModelRef| s.settings.write().meetings.llm = llm.clone();
+    let fine = |v: &View| v.meeting.state == State::Ready && v.meeting.trouble.is_none() && v.meeting.summary.is_none();
+
+    choose(&ModelRef::new("openrouter", "anthropic/claude-sonnet-5.6"));
+    let id = s.import(4.0);
+    assert!(s.written(&id).await.meeting.trouble.is_some(), "there is no key");
+    choose(&nobody);
+    m.nobody_writes();
+    assert!(fine(&m.view(&id).unwrap()));
+    // It isn't asked for in the window then, but it wouldn't do any harm.
+    let stuck = || s.news.lock().iter().filter(|n| **n == News::Stuck(id.clone())).count();
+    let before = stuck();
+    m.summarize(&id, None, None).unwrap();
+    assert!(fine(&s.written(&id).await));
+
+    // It waits for a connection.
+    s.settings.write().providers.custom.base_url = "http://127.0.0.1:9/v1".into();
+    choose(&pen);
+    m.summarize(&id, None, None).unwrap();
+    s.until("a hitch", &id, |v| v.work.as_ref().is_some_and(|w| w.hitch.is_some())).await;
+    choose(&nobody);
+    assert!(fine(&s.written(&id).await));
+
+    // OpenDictate ended while the summary was being written.
+    m.store.change(&id, |m| m.state = State::Summarizing).unwrap();
+    m.recover();
+    assert!(fine(&s.written(&id).await) && stuck() == before);
+
+    // A folder that can't be written to has nothing to do with it.
+    m.store.change(&id, |m| m.trouble = Some(Trouble { text: "Full".into(), fix: Some(FOLDER.into()) })).unwrap();
+    m.nobody_writes();
+    assert!(m.view(&id).unwrap().meeting.trouble.is_some());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_full_disk_is_waited_for() {
     let s = Stage::new("disk").await;
