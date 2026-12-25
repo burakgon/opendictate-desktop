@@ -385,7 +385,7 @@ const local: Local = {
 };
 if (query.has("local")) settings.dictation.stt = settings.meetings.stt = { provider: "local", model: "whisper-large-v3-turbo" };
 const coming = new Map<string, number>();
-const tellLocal = () => emit("od://local", local);
+const tellLocal = () => emit("od://local", structuredClone(local));
 function fetchModel(id: string, tasks: LocalTask[]) {
   const m = local.models.find((x) => x.id === id)!;
   if (tasks.includes("meetings") && m.kind === "speech") fetchModel("nemotron-3-diarization", []);
