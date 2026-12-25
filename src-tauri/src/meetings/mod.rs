@@ -15,7 +15,7 @@ pub mod import;
 #[cfg(test)]
 mod rehearsal;
 mod sound;
-mod speech;
+pub mod speech;
 pub mod store;
 pub mod stt;
 pub mod summary;

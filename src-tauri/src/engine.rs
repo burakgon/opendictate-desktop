@@ -684,11 +684,14 @@ impl Engine {
         if settings.audio.pause_media {
             tauri::async_runtime::spawn(crate::media::pause_playing());
         }
-        // Pre-open the TLS connection while the user speaks.
+        // Get everything ready while the user speaks: a connection, or a model on this computer.
         if let Ok(ep) = Endpoint::resolve(&settings.providers, &settings.dictation.stt.provider) {
             let http = self.llm.http.clone();
             let model = settings.dictation.stt.model.clone();
             tauri::async_runtime::spawn(async move {
+                if ep.info.id == crate::local::PROVIDER {
+                    return crate::local::warm_up(&model).await;
+                }
                 providers::warm_up(&http, &ep).await;
                 meetings::stt::abilities(&http, &ep, &model).await;
             });

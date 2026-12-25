@@ -5,12 +5,13 @@
 //!   cargo test --lib rehearsal -- --ignored --nocapture
 //! ```
 //!
-//! `OD_SETTINGS` provides the API keys. Leave out `OD_SYSTEM` for a meeting in a room. `OD_STT` and
+//! `OD_SETTINGS` provides the API keys; `OD_MODELS` is a folder with models for this computer
+//! (`OD_STT=local:whisper-large-v3-turbo`), which the engine runs (`cargo build` first). Leave out `OD_SYSTEM` for a meeting in a room. `OD_STT` and
 //! `OD_LLM` choose the models as `provider:model`, `OD_ECHO=0.5` lets the microphone hear the
 //! others, `OD_LIVE=1` writes it down as if it were still being recorded, `OD_TRANSCRIPT` reads
 //! the lines from a file instead (or writes them there).
 
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{sync::Arc, time::Instant};
 
 use super::{
     capture::Track,
@@ -44,7 +45,10 @@ fn wav(path: &str) -> Vec<f32> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "uses real models"]
 async fn rehearsal() {
-    let settings = Settings::load(&PathBuf::from(var("OD_SETTINGS").expect("OD_SETTINGS")));
+    let settings = var("OD_SETTINGS").map(|p| Settings::load(p.as_ref())).unwrap_or_default();
+    if let Some(dir) = var("OD_MODELS") {
+        crate::local::rehearse(dir.into());
+    }
     let http = providers::client();
     let mut book = var("OD_TRANSCRIPT").and_then(|p| files::read_json::<Transcript>(p.as_ref())).unwrap_or_default();
     let computer = var("OD_SYSTEM").is_some() || book.speakers.iter().any(|s| s.me);

@@ -1,0 +1,29 @@
+{
+  "bundle": {
+    "linux": {
+      "deb": {
+        "recommends": [
+          "pulseaudio-utils",
+          "libvulkan1"
+        ],
+        "files": {
+          "/usr/lib/OpenDictate": "engine-libs"
+        }
+      },
+      "rpm": {
+        "recommends": [
+          "pulseaudio-utils",
+          "vulkan-loader"
+        ],
+        "files": {
+          "/usr/lib/OpenDictate": "engine-libs"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/lib": "engine-libs"
+        }
+      }
+    }
+  }
+}

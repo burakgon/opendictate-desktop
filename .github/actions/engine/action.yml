@@ -1,0 +1,52 @@
+name: Tools for the engine
+description: >-
+  What it takes to build opendictate-engine, which runs speech models: on Linux and Windows the
+  Vulkan SDK, so that it can use graphics chips. (On a Mac everything is there already.)
+
+runs:
+  using: composite
+  steps:
+    - name: Vulkan (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        curl -fsSL --retry 3 https://packages.lunarg.com/lunarg-signing-key-pub.asc | sudo tee /etc/apt/trusted.gpg.d/lunarg.asc >/dev/null
+        sudo curl -fsSL --retry 3 -o /etc/apt/sources.list.d/lunarg-vulkan.list https://packages.lunarg.com/vulkan/1.3.290/lunarg-vulkan-1.3.290-jammy.list
+        sudo apt-get update
+        # The drivers include one that needs no graphics chip.
+        sudo apt-get install -y vulkan-sdk mesa-vulkan-drivers
+        # Where the shared libraries will be: the AppImage's tools look for them there.
+        echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/src-tauri/engine-libs" >> "$GITHUB_ENV"
+
+    - name: Vulkan (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        VERSION: 1.4.309.0
+        SHA256: 48b132169b64fe65cdb0f20970195335a65354e73f1ea5373032c2a8bbad4297
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $installer = "$env:RUNNER_TEMP\vulkan-sdk.exe"
+        curl.exe -fsSL --retry 3 -o $installer "https://sdk.lunarg.com/sdk/download/$env:VERSION/windows/VulkanSDK-$env:VERSION-Installer.exe"
+        if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $env:SHA256) { throw "The Vulkan SDK isn't the one that was expected" }
+        & $installer --root C:\VulkanSDK --accept-licenses --default-answer --confirm-command install | Out-Null
+        if (-not (Test-Path C:\VulkanSDK\Bin\glslc.exe)) { throw "The Vulkan SDK could not be installed" }
+        Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK"
+        Add-Content $env:GITHUB_PATH "C:\VulkanSDK\Bin"
+        # The SDK has these headers too, but not in a way that CMake finds them.
+        vcpkg install spirv-headers:x64-windows
+        if ($LASTEXITCODE -ne 0) { throw "The SPIR-V headers could not be installed" }
+        Add-Content $env:GITHUB_ENV "CMAKE_PREFIX_PATH=$($env:VCPKG_INSTALLATION_ROOT -replace '\\', '/')/installed/x64-windows"
+
+    # Not every computer has Microsoft's C++ runtime, or one that is new enough. build.rs puts it
+    # next to the engine.
+    - name: C++ runtime (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+        $version = (Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt").Trim()
+        $dir = Get-ChildItem "$vs\VC\Redist\MSVC\$version\x64" -Directory -Filter "Microsoft.VC*.CRT" | Select-Object -Last 1
+        if (-not $dir) { throw "The C++ runtime is missing" }
+        Add-Content $env:GITHUB_ENV "VC_REDIST=$($dir.FullName)"
