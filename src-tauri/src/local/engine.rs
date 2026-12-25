@@ -38,7 +38,7 @@ pub struct Engine {
 
 struct Running {
     /// Ends when this is dropped.
-    _child: Child,
+    child: Child,
     to: mpsc::UnboundedSender<Vec<u8>>,
     from: mpsc::UnboundedReceiver<Answer>,
     next: u64,
@@ -111,9 +111,13 @@ impl Engine {
         }
     }
 
-    /// Ends it, whatever it is doing, for example because the file of a model has to go.
+    /// Ends it once it is done with what it is doing, for example because the file of a model has
+    /// to go. On Windows that is only possible when it is really gone.
     pub async fn close(&self) {
-        *self.running.lock().await = None;
+        let Some(mut running) = self.running.lock().await.take() else { return };
+        if tokio::time::timeout(Duration::from_secs(5), running.child.kill()).await.is_err() {
+            log::warn!("the engine doesn't end");
+        }
     }
 
     /// One request at a time. Whoever stops waiting for the answer also stops the work.
@@ -209,7 +213,7 @@ impl Engine {
                 log::debug!("engine: {line}");
             }
         });
-        Ok(Running { _child: child, to, from, next: 0 })
+        Ok(Running { child, to, from, next: 0 })
     }
 }
 
@@ -351,6 +355,16 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn is_gone_when_it_is_closed() {
+        let engine = pretend("fine");
+        engine.open("m".into(), false).await.unwrap();
+        engine.close().await;
+        assert!(engine.running.lock().await.is_none());
+        // It is started again when there is something to do.
+        assert!(engine.look().await.is_ok());
+    }
+
+    #[tokio::test]
     async fn gives_up_when_it_takes_too_long() {
         let engine = pretend("fine");
         engine.open("m".into(), false).await.unwrap();
@@ -379,6 +393,11 @@ pub mod tests {
         println!("without a graphics chip: {}", engine.no_gpu.load(Ordering::Relaxed));
         assert!(heard.text.to_lowercase().contains("ask not what your country can do for you"), "{}", heard.text);
         assert!(heard.parts.last().is_some_and(|p| p.end > 8.0));
+        // When OpenDictate is gone the engine goes too, and that is no crash.
+        let Running { mut child, to, .. } = engine.running.lock().await.take().unwrap();
+        drop(to);
+        let status = tokio::time::timeout(PATIENCE, child.wait()).await.unwrap().unwrap();
+        assert!(status.success(), "{status}");
     }
 
     #[tokio::test]
