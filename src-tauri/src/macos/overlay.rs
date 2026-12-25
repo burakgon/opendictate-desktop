@@ -975,6 +975,7 @@ pub fn draw_every_state(dir: &std::path::Path) {
                 let mut h = h.borrow_mut();
                 let hud = h.as_mut().expect("just made");
                 hud.set_status(s.clone());
+                hud.session_started = Instant::now() - std::time::Duration::from_secs(7);
                 for i in 0..BARS {
                     hud.push_level(((i as f32 * 0.7).sin() * (i as f32 * 0.21).cos()).abs() * 0.07);
                 }
