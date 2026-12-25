@@ -1,23 +1,32 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { buildAccelerator, codeToToken, isModifier, neededForWriting, prettyToken } from "../lib/keys";
-import { Button, Keys, Link } from "./ui";
+import { Cell, useCell } from "../lib/live";
+import { Close } from "./icons";
+import { Button, IconButton, Keys } from "./ui";
 
 const MOUSE: Record<number, string> = { 1: "MouseMiddle", 3: "Mouse4", 4: "Mouse5" };
 
+/** Which shortcut is being taken in, by its name. The picture of the keyboard shows that, too. */
+const taking = new Cell<string | null>(null);
+export const useTaking = () => useCell(taking, (t) => t);
+export const stopTaking = () => taking.set(null);
+
 /** Shows a shortcut and takes in a new one as it is pressed. */
 export function HotkeyRecorder({
+  name,
   value,
   onChange,
   os,
   allowNone,
 }: {
+  name: string;
   value: string;
   onChange: (accel: string) => void;
   os?: string;
   allowNone?: boolean;
 }) {
-  const [recording, setRecording] = useState(false);
+  const recording = useTaking() === name;
   const [live, setLive] = useState<string[]>([]);
   const [refused, setRefused] = useState<string | null>(null);
   const down = useRef(new Set<string>());
@@ -43,10 +52,9 @@ export function HotkeyRecorder({
         begin();
         return setRefused(accel);
       }
-      setRecording(false);
+      stopTaking();
       if (accel) done.current(accel);
     };
-    const stop = () => setRecording(false);
     const onDown = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
@@ -82,47 +90,56 @@ export function HotkeyRecorder({
     window.addEventListener("keyup", onUp, true);
     window.addEventListener("mousedown", onMouse, true);
     // Whatever is pressed in another window isn't meant for this one, and doesn't get here either.
-    window.addEventListener("blur", stop);
+    window.addEventListener("blur", stopTaking);
     return () => {
       window.removeEventListener("keydown", onDown, true);
       window.removeEventListener("keyup", onUp, true);
       window.removeEventListener("mousedown", onMouse, true);
-      window.removeEventListener("blur", stop);
+      window.removeEventListener("blur", stopTaking);
       api.pauseHotkeys(false).catch(() => {});
     };
   }, [recording, allowMouse]);
+  // The page is left: nobody waits for the keys any more.
+  useEffect(() => () => void (taking.value === name && stopTaking()), [name]);
 
   if (!recording) {
+    if (!value) return <Button onClick={() => taking.set(name)}>Add a shortcut</Button>;
     return (
-      <span className="inline-flex items-center gap-3">
+      <>
         <Keys accel={value} os={os} />
-        <Button onClick={() => setRecording(true)}>{value ? "Change" : "Set"}</Button>
-        {allowNone && value && <Link onClick={() => onChange("")}>Remove</Link>}
-      </span>
+        <Button onClick={() => taking.set(name)}>Change</Button>
+        {allowNone && (
+          <IconButton className="less" label="Remove the shortcut" onClick={() => onChange("")}>
+            <Close />
+          </IconButton>
+        )}
+      </>
     );
   }
   return (
-    <span className="inline-flex items-center gap-3">
-      {live.length ? (
-        <Keys accel={live.join("+")} os={os} />
-      ) : (
-        <span className="text-ink-2">
-          {refused ? `${refused.split("+").map((k) => prettyToken(k, os)).join(" ")} is needed for writing. Add ${os === "macos" ? "⌘, ⌥ or ⌃" : "Ctrl or Alt"}.` : "Press the keys…"}
-        </span>
-      )}
+    <>
+      <span className="capture" role="status">
+        {live.length ? (
+          <Keys accel={live.join("+")} os={os} />
+        ) : refused ? (
+          `${refused.split("+").map((k) => prettyToken(k, os)).join(" ")} is needed for writing. Add ${os === "macos" ? "⌘, ⌥ or ⌃" : "Ctrl or Alt"}.`
+        ) : (
+          "Press the keys…"
+        )}
+      </span>
       {/* macOS doesn't pass the fn (🌐) key to web content, so it can't be recorded by pressing it. */}
       {os === "macos" && (
         <Button
           title="The fn key on its own"
           onClick={() => {
-            setRecording(false);
+            stopTaking();
             onChange("Fn");
           }}
         >
           Use fn
         </Button>
       )}
-      <Button onClick={() => setRecording(false)}>Cancel</Button>
-    </span>
+      <Button onClick={stopTaking}>Cancel</Button>
+    </>
   );
 }

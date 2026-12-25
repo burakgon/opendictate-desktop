@@ -42,7 +42,7 @@ export function show(root: Root) {
     emit("od://level", Math.max(0, Math.sin(t * 0.31) * 0.05 + Math.sin(t * 1.7) * 0.02 + Math.random() * 0.03));
   }, 60);
   root.render(
-    <div className="flex h-screen flex-col items-center justify-center gap-3" style={{ background: "#8d99a6" }}>
+    <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, background: "#8d99a6" }}>
       {STATES.map((s, i) => (
         <Strip key={i} status={s} secs={7} trayIcon />
       ))}

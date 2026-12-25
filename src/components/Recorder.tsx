@@ -5,9 +5,8 @@ import { useBriefs, useNow } from "../lib/live";
 import { useNav } from "../lib/nav";
 import { computer, keys } from "../lib/platform";
 import { Fix } from "./Fix";
-import { Down } from "./icons";
-import { Wave } from "./Wave";
-import { Button, Check, Dialog, MenuItem, MenuLine, Popover, useSay } from "./ui";
+import { Tick } from "./icons";
+import { Button, Dialog, Glass, MenuItem, MenuLine, Popover, useSay } from "./ui";
 
 interface Recording {
   /** Starts recording and shows the new meeting. */
@@ -68,7 +67,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
             </>
           }
         >
-          {trouble.text}
+          <p>{trouble.text}</p>
         </Dialog>
       )}
     </Ctx.Provider>
@@ -81,90 +80,69 @@ export function useRecording(): Recording {
   return r;
 }
 
-/** At the top right: starts a recording, or shows and ends the one that is running. */
-export function Recorder() {
-  const running = useNow((n) => n?.id);
-  return running ? <Running id={running} /> : <Start />;
-}
-
-function Start() {
+/** At the foot of the sidebar: starts a recording, or shows the one that is running. */
+export function RecordButton() {
   const { record, open, busy, company, setCompany } = useRecording();
-  return (
-    <Popover
-      align="end"
-      className="w-[336px] p-1"
-      button={(props) => (
-        <Button {...props} busy={busy} className="pr-2">
-          <span className="size-2 rounded-full bg-red" />
-          Record
-          <span className="text-ink-2">
-            <Down size={12} />
-          </span>
-        </Button>
-      )}
-    >
-      {(close) => {
-        const start = (kind: MeetingKind) => {
-          close();
-          record(kind);
-        };
-        return (
-          <>
-            <MenuItem keys={keys("R")} onClick={() => start("computer")}>
-              A call
-              <span className="block text-small text-ink-2">What this {computer} plays, and your microphone</span>
-            </MenuItem>
-            <div className="px-2.5 pb-1">
-              <Check checked={company} onChange={setCompany}>
-                <span className="text-small">Others sit in the room with me</span>
-              </Check>
-            </div>
-            <MenuItem keys={keys("Shift+R")} onClick={() => start("room")}>
-              A meeting in the room
-              <span className="block text-small text-ink-2">Your microphone, for everyone around it</span>
-            </MenuItem>
-            <MenuLine />
-            <MenuItem
-              keys={keys("O")}
-              onClick={() => {
-                close();
-                open();
-              }}
-            >
-              Open a recording…
-            </MenuItem>
-            <p className="px-2.5 pb-2 pt-1.5 text-small text-ink-2">Tell the others that you are recording.</p>
-          </>
-        );
-      }}
-    </Popover>
-  );
-}
-
-function Running({ id }: { id: string }) {
-  const { stop, busy } = useRecording();
-  const { route, go } = useNav();
+  const { go } = useNav();
+  const running = useNow((n) => n?.id);
   const secs = useNow((n) => Math.floor(n?.secs ?? 0));
-  const paused = useNow((n) => !!n?.paused);
-  const here = route.page === "meeting" && route.id === id;
+  if (running)
+    return (
+      <div className="record on">
+        <Glass />
+        <button type="button" className="go" aria-label="Show the recording" onClick={() => go({ page: "meeting", id: running })}>
+          <i />
+          {clock(secs)}
+        </button>
+      </div>
+    );
   return (
-    <div className="flex items-center gap-2.5">
-      <button
-        type="button"
-        className="flex items-center gap-2.5 rounded-md px-1.5 py-1 enabled:hover:bg-well"
-        disabled={here}
-        title={here ? undefined : "Show the meeting"}
-        onClick={() => go({ page: "meeting", id })}
+    <div className="record">
+      <Glass />
+      <Popover
+        className="recorder"
+        most={640}
+        button={(props) => (
+          <button type="button" className="go" aria-haspopup="menu" disabled={busy} {...props}>
+            <i />
+            Record
+          </button>
+        )}
       >
-        {paused ? <span className="text-ink-2">Paused</span> : <Wave event="od://recording" bars={14} height={16} />}
-        <span className="min-w-[34px] text-right tabular-nums">{clock(secs)}</span>
-      </button>
-      <Button onClick={() => meetings.pause(!paused)}>{paused ? "Continue" : "Pause"}</Button>
-      <Button busy={busy} onClick={stop}>
-        <span className="size-2 rounded-[1px] bg-red" />
-        Stop
-      </Button>
+        {(close) => {
+          const start = (kind: MeetingKind) => {
+            close();
+            record(kind);
+          };
+          return (
+            <>
+              <MenuItem keys={keys("R")} note={`What this ${computer} plays, and your microphone`} onClick={() => start("computer")}>
+                A call
+              </MenuItem>
+              <button type="button" role="menuitemcheckbox" className="also" aria-checked={company} onClick={() => setCompany(!company)}>
+                <span className="box">
+                  <Tick />
+                </span>
+                <span>Others sit in the room with me</span>
+              </button>
+              <MenuItem keys={keys("Shift+R")} note="Your microphone, for everyone around it" onClick={() => start("room")}>
+                A meeting in the room
+              </MenuItem>
+              <MenuLine />
+              <MenuItem
+                keys={keys("O")}
+                onClick={() => {
+                  close();
+                  open();
+                }}
+              >
+                Open a recording…
+              </MenuItem>
+              <p>Tell the others that you are recording.</p>
+            </>
+          );
+        }}
+      </Popover>
     </div>
   );
 }
-

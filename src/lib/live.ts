@@ -4,9 +4,10 @@
 
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { meetings, type Brief, type ChatGpt, type Meeting, type Now, type Trouble, type UpdateInfo, type UpdateProgress, api, errorText } from "./api";
+import { meetings, type Brief, type ChatGpt, type Local, type LocalModel, type Meeting, type Now, type Trouble, type UpdateInfo, type UpdateProgress, api, errorText } from "./api";
 
-class Cell<T> {
+/** Something the whole window shares. */
+export class Cell<T> {
   private heard = new Set<() => void>();
   constructor(public value: T) {}
   set(value: T) {
@@ -22,10 +23,11 @@ class Cell<T> {
 const now = new Cell<Now | null>(null);
 const briefs = new Cell<Brief[] | null>(null);
 const chatgpt = new Cell<ChatGpt | null>(null);
+const local = new Cell<Local>({ models: [], chip: null });
 const questions = new Cell<Record<string, Question>>({});
 const update = new Cell<Update>({ known: null, installing: false, progress: null, failure: null });
 
-function useCell<T, R>(cell: Cell<T>, pick: (value: T) => R): R {
+export function useCell<T, R>(cell: Cell<T>, pick: (value: T) => R): R {
   return useSyncExternalStore(cell.subscribe, () => pick(cell.value));
 }
 
@@ -40,18 +42,30 @@ export function follow() {
   meetings.now().then((n) => now.set(n), console.error);
   meetings.list().then((l) => briefs.set(l), console.error);
   api.chatgpt().then((c) => chatgpt.set(c), console.error);
+  api.local().then((l) => local.set(l), console.error);
   listen<Now | null>("od://recording", (e) => {
+    remember(e.payload);
     now.set(e.payload);
-    document.documentElement.toggleAttribute("data-recording", !!e.payload && !e.payload.paused);
   });
   listen<string>("od://meeting", refreshList);
   listen<ChatGpt>("od://chatgpt", (e) => chatgpt.set(e.payload));
+  listen<Local>("od://local", (e) => local.set(e.payload));
 
   api.updateInfo().then((known) => tell({ known }), console.error);
   listen<UpdateInfo>("od://update", (e) => tell({ known: e.payload }));
   // Also in a window that was opened after the download had begun.
   listen<UpdateProgress>("od://update-progress", (e) => tell({ progress: e.payload, installing: true }));
   listen<string>("od://update-failed", (e) => failed(e.payload));
+}
+
+/** What was heard last, as bars: how loud, and whether it was the user or the computer. */
+export const sound: { v: number; mine: boolean }[] = [];
+function remember(n: Now | null) {
+  if (!n || n.id !== now.value?.id) sound.length = 0;
+  if (!n || n.paused) return;
+  const mic = n.muted ? 0 : n.mic;
+  sound.push({ v: Math.max(mic, n.system), mine: n.kind === "computer" && !n.company && mic >= n.system });
+  if (sound.length > 600) sound.splice(0, 200);
 }
 
 /** A part of the running recording. Only what `pick` returns causes a new rendering. */
@@ -63,8 +77,20 @@ export function useBriefs(): Brief[] | null {
   return useCell(briefs, (b) => b);
 }
 
+/** Calls `heard` for everything the running recording reports. */
+export function onNow(heard: (now: Now | null) => void): () => void {
+  heard(now.value);
+  return now.subscribe(() => heard(now.value));
+}
+
 export function useChatGpt(): ChatGpt | null {
   return useCell(chatgpt, (c) => c);
+}
+
+/** The speech models that run on this computer: here, on their way, or to be had. */
+export function useLocal(): Local & { find: (id: string) => LocalModel | undefined } {
+  const all = useCell(local, (l) => l);
+  return { ...all, find: (id) => all.models.find((m) => m.id === id) };
 }
 
 /** What the user wants to know about a meeting. */

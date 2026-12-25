@@ -25,7 +25,7 @@ export function longDay(ms: number, now = Date.now()): string {
 
 /** The time of day, as the user's system writes it. */
 export function time(ms: number): string {
-  return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
 /** A place in a recording: "4:07", "1:12:30". */
