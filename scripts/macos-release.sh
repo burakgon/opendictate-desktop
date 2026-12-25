@@ -113,7 +113,13 @@ say "building${TARGET:+ ($TARGET)}"
 (
   export APPLE_SIGNING_IDENTITY="${IDENTITY_HASH:-$IDENTITY}"
   unset APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH APPLE_ID APPLE_PASSWORD APPLE_CERTIFICATE
-  npx tauri build --bundles app ${TARGET:+--target "$TARGET"}
+  npx tauri build --no-bundle ${TARGET:+--target "$TARGET"}
+  if [[ -n "$TARGET" ]]; then
+    # Of the two programs, Tauri puts only OpenDictate itself together from both architectures.
+    lipo -create -output "src-tauri/target/$TARGET/release/opendictate-engine" \
+      src-tauri/target/{aarch64,x86_64}-apple-darwin/release/opendictate-engine
+  fi
+  npx tauri bundle --bundles app ${TARGET:+--target "$TARGET"}
 )
 BUNDLE_DIR="$ROOT/src-tauri/target/${TARGET:+$TARGET/}release/bundle/macos"
 APP="$BUNDLE_DIR/OpenDictate.app"
@@ -133,7 +139,9 @@ notarize() { # <file to submit> <file to staple>
 
 if [[ "$IDENTITY" != "-" ]]; then
   # Re-sign with a secure timestamp from Apple (Tauri doesn't add one; notarization requires it).
-  codesign --force --options runtime --timestamp --entitlements "$ROOT/src-tauri/Entitlements.plist" -s "$IDENTITY_HASH" "$APP"
+  for part in "$APP/Contents/MacOS/opendictate-engine" "$APP"; do
+    codesign --force --options runtime --timestamp --entitlements "$ROOT/src-tauri/Entitlements.plist" -s "$IDENTITY_HASH" "$part"
+  done
 fi
 codesign --verify --deep --strict "$APP"
 if $NOTARIZE; then
@@ -159,7 +167,9 @@ ditto "$APP" "$OUT/OpenDictate.app"
 # --- report ---------------------------------------------------------------------------------
 say "result"
 codesign -dvv "$OUT/OpenDictate.app" 2>&1 | grep -E "^(Authority|TeamIdentifier|Timestamp|Runtime Version)=" || true
-lipo -archs "$OUT/OpenDictate.app/Contents/MacOS/opendictate" | sed 's/^/Architectures: /'
+for program in "$OUT"/OpenDictate.app/Contents/MacOS/*; do
+  echo "$(basename "$program"): $(lipo -archs "$program")"
+done
 if spctl --assess --type execute "$OUT/OpenDictate.app" 2>/dev/null; then
   echo "Gatekeeper: accepted ($(spctl --assess --type execute -vv "$OUT/OpenDictate.app" 2>&1 | sed -n 's/.*source=//p'))"
 else
