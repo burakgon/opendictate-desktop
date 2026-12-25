@@ -19,8 +19,8 @@
   box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.75), inset 0 1.5px 1px rgb(255 255 255 / 0.95), inset 0 -1.5px 2px rgb(255 255 255 / 0.5), inset 0 0 9px rgb(0 0 0 / 0.09), 0 0 0 0.5px rgb(0 0 0 / 0.2), 0 6px 18px rgb(0 0 0 / 0.2);
 }
 .glass.tint {
-  background: linear-gradient(color-mix(in srgb, var(--rec-fill) 94%, white), var(--rec-fill));
-  box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 0.5), inset 0 0 0 0.5px rgb(255 255 255 / 0.25), 0 0 0 0.5px rgb(120 0 0 / 0.25), 0 8px 22px color-mix(in srgb, var(--rec) 34%, transparent);
+  background: linear-gradient(rgb(255 255 255 / 0.06), rgb(255 255 255 / 0)) var(--rec-fill);
+  box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 0.5), inset 0 0 0 0.5px rgb(255 255 255 / 0.25), 0 0 0 0.5px rgb(120 0 0 / 0.25), 0 8px 22px rgb(var(--rec-rgb) / 0.34);
 }
 :root[data-theme="dark"] .glass.clear {
   box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.4), inset 0 1.5px 1px rgb(255 255 255 / 0.55), inset 0 -1.5px 2px rgb(255 255 255 / 0.2), 0 0 0 0.5px rgb(0 0 0 / 0.6), 0 6px 18px rgb(0 0 0 / 0.5);
@@ -47,7 +47,7 @@
 [data-glass="sys"] .answer { transform: translateY(16px); }
 [data-glass="sys"] .menu.on, [data-glass="sys"] .asking .answer { transform: none; }
 [data-glass="sys"] .glass.tint {
-  background: color-mix(in srgb, var(--rec-fill) 90%, transparent);
+  background: rgb(var(--rec-fill-rgb) / 0.9);
 }
 
 /* ---- The frame ----------------------------------------------------------------------------- */
@@ -68,9 +68,9 @@
 :where(.win) :where(h1, h2, h3, p, ul, dl, dd, dt) { margin: 0; padding: 0; }
 :where(.win) :where(ul) { list-style: none; }
 :where(.win) :where(button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: default; }
-.win ::selection { background: color-mix(in srgb, var(--rec) 22%, transparent); }
+.win ::selection { background: rgb(var(--rec-rgb) / 0.22); }
 .win :focus { outline: none; }
-.win :focus-visible { outline: 2.5px solid color-mix(in srgb, var(--ink) 55%, transparent); outline-offset: 2px; }
+.win :focus-visible { outline: 2.5px solid rgb(var(--ink-rgb) / 0.55); outline-offset: 2px; }
 .win [contenteditable] { cursor: text; -webkit-user-select: text; user-select: text; border-radius: 5px; }
 .win [contenteditable]:focus { outline: none; background: var(--fill); box-shadow: 0 0 0 5px var(--fill); }
 .win [data-hint]:empty::before { content: attr(data-hint); color: var(--ink-3); opacity: 0.6; }
@@ -105,7 +105,7 @@
 .find { margin: 2px 12px 10px; height: 32px; flex: none; display: flex; align-items: center; gap: 7px; padding: 0 11px; border-radius: 16px; background: var(--fill-2); color: var(--ink-2); }
 .find input { flex: 1; min-width: 0; font: inherit; color: var(--ink); background: none; border: 0; padding: 0; outline: none; }
 .win .find input:focus-visible { outline: none; }
-.find:focus-within { box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--ink) 32%, transparent); }
+.find:focus-within { box-shadow: 0 0 0 2.5px rgb(var(--ink-rgb) / 0.32); }
 .find input::placeholder { color: var(--ink-2); opacity: 1; }
 .side .list { flex: 1; min-height: 0; overflow: auto; padding: 0 10px 92px; scrollbar-width: none; -webkit-mask-image: linear-gradient(#000 calc(100% - 96px), transparent calc(100% - 40px)); mask-image: linear-gradient(#000 calc(100% - 96px), transparent calc(100% - 40px)); }
 .side[data-view="live"] .list { -webkit-mask-image: none; mask-image: none; }
@@ -163,9 +163,9 @@
 .cols aside h2:first-child { margin-top: 0; }
 .cols aside h3 { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; margin: 13px 2px 3px; }
 .task { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 9px; padding: 5px 2px; line-height: 18.5px; text-wrap: pretty; }
-.check { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 0 0 1.6px color-mix(in srgb, var(--c) 62%, transparent); color: var(--paper); transition: box-shadow 0.35s var(--glide), transform 0.4s var(--spring); }
+.check { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 0 0 1.6px var(--c); color: var(--paper); transition: box-shadow 0.35s var(--glide), transform 0.4s var(--spring); }
 .check svg { opacity: 0; stroke-dasharray: 10; stroke-dashoffset: 10; }
-.check:hover { box-shadow: inset 0 0 0 1.6px var(--c), inset 0 0 0 9px color-mix(in srgb, var(--c) 14%, transparent); }
+.check:hover { box-shadow: inset 0 0 0 1.6px var(--c), inset 0 0 0 9px var(--fill-2); }
 .check[aria-checked="true"] { box-shadow: inset 0 0 0 9.5px var(--c); }
 .check[aria-checked="true"] svg { opacity: 1; stroke-dashoffset: 0; transition: stroke-dashoffset 0.25s 0.08s; }
 .check:active { transform: scale(0.82); }
@@ -183,7 +183,13 @@
 .turn p:last-child { font-size: 15px; line-height: 23px; padding-inline-start: 22px; text-wrap: pretty; }
 .line { border-radius: 5px; padding: 1.5px 0; box-decoration-break: clone; -webkit-box-decoration-break: clone; transition: background 0.2s; }
 .line:hover { background: var(--fill); }
-.line.on { background: color-mix(in srgb, var(--c) 17%, transparent); box-shadow: 3px 0 0 color-mix(in srgb, var(--c) 17%, transparent), -3px 0 0 color-mix(in srgb, var(--c) 17%, transparent); }
+.line.on { background: var(--fill-2); box-shadow: 3px 0 0 var(--fill-2), -3px 0 0 var(--fill-2); }
+/* Parts of the colour of a voice, where the web view can mix them. */
+@supports (color: color-mix(in srgb, red, red)) {
+  .check:not(:hover, [aria-checked="true"]) { box-shadow: inset 0 0 0 1.6px color-mix(in srgb, var(--c) 62%, transparent); }
+  .check:not([aria-checked="true"]):hover { box-shadow: inset 0 0 0 1.6px var(--c), inset 0 0 0 9px color-mix(in srgb, var(--c) 14%, transparent); }
+  .line.on { background: color-mix(in srgb, var(--c) 17%, transparent); box-shadow: 3px 0 0 color-mix(in srgb, var(--c) 17%, transparent), -3px 0 0 color-mix(in srgb, var(--c) 17%, transparent); }
+}
 .notes { display: block; width: 100%; min-height: 300px; resize: none; border: 0; background: none; color: inherit; font: 16.5px/27px system-ui, sans-serif; padding: 0; outline: none; cursor: text; }
 .win .notes:focus-visible { outline: none; }
 .notes::placeholder { color: var(--ink-3); opacity: 1; }
@@ -191,9 +197,9 @@
 
 /* ---- Above the page: glass ------------------------------------------------------------------ */
 
-.edge { position: absolute; inset: 0 0 auto; height: 66px; pointer-events: none; background: linear-gradient(color-mix(in srgb, var(--paper) 94%, transparent) 62%, transparent); -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); -webkit-mask-image: linear-gradient(#000 68%, transparent); mask-image: linear-gradient(#000 68%, transparent); opacity: 0; transition: opacity 0.2s; }
+.edge { position: absolute; inset: 0 0 auto; height: 66px; pointer-events: none; background: linear-gradient(rgb(var(--paper-rgb) / 0.94) 62%, transparent); -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); -webkit-mask-image: linear-gradient(#000 68%, transparent); mask-image: linear-gradient(#000 68%, transparent); opacity: 0; transition: opacity 0.2s; }
 .main[data-moved] > .edge { opacity: 1; }
-.edge.low { inset: auto 0 0; height: 96px; opacity: 1; -webkit-backdrop-filter: none; backdrop-filter: none; -webkit-mask-image: none; mask-image: none; background: linear-gradient(transparent, color-mix(in srgb, var(--paper) 80%, transparent) 42%, color-mix(in srgb, var(--paper) 90%, transparent)); }
+.edge.low { inset: auto 0 0; height: 96px; opacity: 1; -webkit-backdrop-filter: none; backdrop-filter: none; -webkit-mask-image: none; mask-image: none; background: linear-gradient(transparent, rgb(var(--paper-rgb) / 0.8) 42%, rgb(var(--paper-rgb) / 0.9)); }
 /* The whole bar moves the window, not only what lies between the buttons. */
 .top { position: absolute; inset: 0 0 auto; height: 52px; padding: 8px 10px 8px 14px; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .small { flex: 1; min-width: 0; text-align: center; font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0; transform: translateY(7px); transition: opacity 0.2s, transform 0.35s var(--glide); }
@@ -317,7 +323,7 @@ h2 + .said { border-top: 0; }
 .heard s { color: var(--rec-ink); text-decoration-thickness: 1px; }
 .heard span { margin-inline-start: 8px; text-decoration: line-through; text-decoration-thickness: 1px; }
 .soft { height: 30px; padding: 0 13px; border-radius: 15px; background: var(--fill-2); font-weight: 500; }
-.soft:hover { background: color-mix(in srgb, var(--ink) 15%, transparent); }
+.soft:hover { background: rgb(var(--ink-rgb) / 0.15); }
 .said .soft { position: absolute; right: 0; top: 11px; opacity: 0; background: var(--paper); box-shadow: var(--thumb-drop); }
 .said:hover .soft, .said .soft:focus-visible { opacity: 1; }
 
@@ -353,7 +359,7 @@ h2 + .said { border-top: 0; }
 .board .on { background: var(--rec-fill) !important; color: #fff !important; }
 .board .kbd.can { cursor: pointer; animation: call 1.3s ease-in-out infinite; }
 .board .kbd.can:hover { background: var(--rec-fill); color: #fff; animation: none; }
-@keyframes call { 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--rec) 45%, transparent), 0 1.5px 0 rgb(0 0 0 / 0.2); } }
+@keyframes call { 50% { box-shadow: 0 0 0 3px rgb(var(--rec-rgb) / 0.45), 0 1.5px 0 rgb(0 0 0 / 0.2); } }
 .board .arrow { align-self: end; height: 45px; align-items: center !important; justify-content: center; padding: 0; font-size: 10px; }
 .board .two { background: none !important; box-shadow: none; height: 94px; gap: 4px; align-self: stretch; }
 .board .two i { flex: 1; width: 100%; display: grid; place-items: center; font-style: normal; border-radius: 8px; background: #fbfbfc; box-shadow: 0 1.5px 0 rgb(0 0 0 / 0.2), 0 2px 5px rgb(0 0 0 / 0.14); }
@@ -400,7 +406,7 @@ h2 + .said { border-top: 0; }
 .pick { display: inline-flex; align-items: center; gap: 6px; height: 30px; max-width: 100%; padding: 0 10px 0 13px; border-radius: 15px; background: var(--fill-2); font-weight: 500; }
 .pick > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick small { font-size: 12px; font-weight: 400; color: var(--ink-2); margin-inline-start: 7px; }
-.pick:hover, .soft:hover { background: color-mix(in srgb, var(--ink) 15%, transparent); }
+.pick:hover, .soft:hover { background: rgb(var(--ink-rgb) / 0.15); }
 /* A model, and beside it how much it thinks: two buttons that belong together. */
 .duo { --think: 168px; display: inline-flex; justify-content: flex-end; gap: 2px; max-width: 100%; }
 .duo .pick:first-child { border-start-end-radius: 5px; border-end-end-radius: 5px; }
@@ -412,7 +418,7 @@ h2 + .said { border-top: 0; }
 .menu button > .level + span { flex: 1; }
 .field { font: inherit; color: inherit; height: 30px; width: 200px; max-width: 100%; padding: 0 13px; border: 0; border-radius: 15px; background: var(--field); box-shadow: var(--field-ring); outline: none; cursor: text; -webkit-user-select: text; user-select: text; }
 .field::placeholder { color: var(--ink-3); opacity: 1; }
-.win .field:focus { outline: 2.5px solid color-mix(in srgb, var(--ink) 38%, transparent); outline-offset: 0; }
+.win .field:focus { outline: 2.5px solid rgb(var(--ink-rgb) / 0.38); outline-offset: 0; }
 .area { display: block; width: 100%; height: auto; padding: 8px 13px; border-radius: 13px; resize: none; font-size: 13px; line-height: 19px; overflow: hidden; }
 .over { margin: 12px 0 5px; font-size: 12.5px; }
 .blank { display: inline-block; height: 30px; line-height: 30px; width: 190px; padding: 0 13px; border-radius: 15px; background: var(--field); box-shadow: var(--field-ring); color: var(--ink-3); overflow: hidden; white-space: nowrap; }
@@ -455,7 +461,7 @@ h2 + .said { border-top: 0; }
 .switch i { position: absolute; left: 2px; top: 2px; width: 28px; height: 22px; border-radius: 11px; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.22); transition: transform 0.45s var(--glide), width 0.2s, scale 0.35s var(--spring); }
 .switch[aria-checked="true"] { background: var(--ink); }
 .switch[aria-checked="true"] i { transform: translateX(14px); background: var(--paper); }
-.switch:active i { width: 31px; background: color-mix(in srgb, #fff 34%, transparent) !important; box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.9), inset 0 1.5px 1px rgb(255 255 255 / 0.95), 0 0 0 0.5px rgb(0 0 0 / 0.2), 0 4px 12px rgb(0 0 0 / 0.25); scale: 1.16 1.36; }
+.switch:active i { width: 31px; background: rgb(255 255 255 / 0.34) !important; box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.9), inset 0 1.5px 1px rgb(255 255 255 / 0.95), 0 0 0 0.5px rgb(0 0 0 / 0.2), 0 4px 12px rgb(0 0 0 / 0.25); scale: 1.16 1.36; }
 .card .seg { background: var(--fill-2); height: 32px; padding: 2px; border-radius: 16px; }
 .card .seg .thumb, .card .seg .drop, .card .seg button { top: 2px; height: 28px; }
 .card .seg button { padding: 0 12px; top: 0; }

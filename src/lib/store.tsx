@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api, errorText, useEvent, type LocalTask, type ModelRef, type ProviderInfo, type Settings, type SystemStatus } from "./api";
+import { useLeaving } from "./leaving";
 import { useChatGpt, useLocal } from "./live";
 import { setTheme } from "./theme";
 
@@ -61,6 +62,18 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
     setSettings(draft);
   });
 
+  const save = useCallback(async () => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    try {
+      await api.saveSettings(latest.current!);
+      setSaveError(null);
+      refreshSystem();
+    } catch (e) {
+      setSaveError(errorText(e));
+    }
+  }, [refreshSystem]);
+
   const update = useCallback(
     (fn: (draft: Settings) => void) => {
       const base = latest.current;
@@ -70,19 +83,11 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
       latest.current = draft;
       setSettings(draft);
       window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(async () => {
-        timer.current = undefined;
-        try {
-          await api.saveSettings(latest.current!);
-          setSaveError(null);
-          refreshSystem();
-        } catch (e) {
-          setSaveError(errorText(e));
-        }
-      }, 350);
+      timer.current = window.setTimeout(save, 350);
     },
-    [refreshSystem],
+    [save],
   );
+  useLeaving(() => timer.current !== undefined && save());
 
   const theme = settings?.general.theme;
   useLayoutEffect(() => {

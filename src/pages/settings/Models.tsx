@@ -10,6 +10,7 @@ import { count } from "../../lib/format";
 import { useChatGpt, useLocal } from "../../lib/live";
 import { computer } from "../../lib/platform";
 import { useStore, useUsable } from "../../lib/store";
+import { writeWith, writing } from "../../lib/writers";
 import type { PageOf, World } from "./parts";
 
 const ABOUT: Record<Account, string> = {
@@ -170,6 +171,7 @@ function KeyAccount({ info, isNew, onRemoved }: { info: ProviderInfo & { id: Acc
   const [busy, setBusy] = useState(false);
   const custom = info.id === "custom";
   const there = usable({ provider: info.id });
+  const { id } = info;
 
   const check = async () => {
     setBusy(true);
@@ -208,6 +210,7 @@ function KeyAccount({ info, isNew, onRemoved }: { info: ProviderInfo & { id: Acc
       <div className="control">
         {custom && <Text aria-label="Address" value={own.base_url} placeholder={info.base_url} onChange={(e) => change("base_url")(e.target.value)} />}
         <Secret label={`Key for ${name}`} autoFocus={isNew && !custom} value={own.api_key} placeholder={custom ? "Key, if it needs one" : info.key_hint ? `Paste the key, ${info.key_hint}` : "Paste the key"} onChange={change("api_key")} />
+        {state?.ok && id !== "chatgpt" && info.llm && writing(settings).some((m) => !m.provider) && <Button onClick={() => writeWith(id).then(update)}>Use it for all texts</Button>}
         {state?.ok ? (
           <span className="fine">
             <Tick />
@@ -241,10 +244,12 @@ function OnThisComputer() {
   const best = recommended(local, settings.dictation.language);
   const rest = local.models.filter((m) => m.kind === "speech" && !mine.includes(m)).sort((a, b) => Number(b === best) - Number(a === best));
   const fetch = (id: string) => {
-    // It takes over what nobody can do at the moment. For the rest there is a button.
+    // It takes over what nobody can do, now or as soon as another one is here. For the rest there
+    // is a button.
+    const idle = (r: ModelRef, task: LocalTask) => !usable(r) && !local.models.some((m) => (m.state === "coming" || m.state === "trying") && (m.tasks.includes(task) || (r.provider === "local" && r.model === m.id)));
     const tasks: LocalTask[] = [];
-    if (!usable(settings.dictation.stt)) tasks.push("dictation");
-    if (!usable(settings.meetings.stt)) tasks.push("meetings");
+    if (idle(settings.dictation.stt, "dictation")) tasks.push("dictation");
+    if (idle(settings.meetings.stt, "meetings")) tasks.push("meetings");
     api.localFetch(id, tasks).catch(console.error);
   };
   return (
@@ -420,6 +425,8 @@ function About({ job, children }: { job: Job; children: string }) {
       children
     );
   }
+  if (!value.provider)
+    return job === "polish" ? "Nobody does that: what you say is typed as it was heard." : job === "command" ? "Nobody does that. With a model, you can change and write texts by voice." : "Meetings are written down, but not summed up.";
   if (value.provider === "local") return <span className="rec">{nameOf(job, value)} isn’t on this {computer}. Download it above, or choose another one.</span>;
   if (value.provider === "chatgpt")
     return (

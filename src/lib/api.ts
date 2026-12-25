@@ -17,7 +17,8 @@ export interface ProviderConfig {
 }
 
 export interface ModelRef {
-  provider: ProviderId;
+  /** Nobody, if it is empty: the job isn't done. */
+  provider: ProviderId | "";
   model: string;
 }
 
@@ -456,6 +457,8 @@ export const api = {
   /** Downloads a model, unless it is here, and uses it for these tasks from then on. */
   localFetch: (id: string, tasks: LocalTask[]) => invoke<void>("local_fetch", { id, tasks }),
   localStop: (id: string) => invoke<void>("local_stop", { id }),
+  /** What does this now is what the user wants: a model on its way here isn't to take over. */
+  localForget: (task: LocalTask) => invoke<void>("local_forget", { task }),
   localDelete: (id: string) => invoke<void>("local_delete", { id }),
 
   chatgpt: () => invoke<ChatGpt>("chatgpt_status"),

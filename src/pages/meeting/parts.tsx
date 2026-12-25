@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Editable, useSay } from "../../components/ui";
 import { errorText, meetings, type Meeting } from "../../lib/api";
+import { useLeaving } from "../../lib/leaving";
 
 export type Change = (f: (m: Meeting) => Meeting) => void;
 
@@ -41,11 +42,12 @@ export function Notes({ meeting, change, live }: { meeting: Meeting; change: Cha
     timer.current = undefined;
     const notes = latest.current;
     change((m) => ({ ...m, notes }));
-    meetings.notes(meeting.id, notes).catch((e) => say(errorText(e), true));
+    return meetings.notes(meeting.id, notes).catch((e) => say(errorText(e), true));
   };
   const leave = useRef(save);
   leave.current = save;
-  useEffect(() => () => leave.current(), []);
+  useEffect(() => () => void leave.current(), []);
+  useLeaving(save);
   // It grows with what is in it: the page scrolls, not the field.
   useLayoutEffect(() => {
     const el = field.current;

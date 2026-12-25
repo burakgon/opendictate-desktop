@@ -10,7 +10,7 @@ import { Down, Search, Tick } from "./icons";
 import { MenuItem, Pick, Popover } from "./ui";
 
 /** What a provider is called next to a model. */
-export function useProviderName(): (id: ProviderId) => string {
+export function useProviderName(): (id: ProviderId | "") => string {
   const { providers } = useStore();
   return (id) => (id === "local" ? `This ${computer}` : id === "custom" ? "Own server" : (providers.find((p) => p.id === id)?.name ?? id));
 }
@@ -18,7 +18,7 @@ export function useProviderName(): (id: ProviderId) => string {
 /** What a model is called, wherever it runs. */
 export function useModelName(): (job: Job, model: ModelRef) => string {
   const local = useLocal();
-  return (job, { provider, model }) => (provider === "local" ? (local.find(model)?.name ?? model) : modelName(job, provider, model));
+  return (job, { provider, model }) => (!provider ? (job === "meeting_text" ? "Nobody" : "") : provider === "local" ? (local.find(model)?.name ?? model) : modelName(job, provider, model));
 }
 
 const taskOf = (job: Job): LocalTask | null => (job === "dictation" ? "dictation" : job === "meeting_speech" ? "meetings" : null);
@@ -40,7 +40,7 @@ export function useChoose(): (job: Job, model: ModelRef) => void {
         else s.meetings.llm = model;
       });
     const task = taskOf(job);
-    if (model.provider === "local" && task) api.localFetch(model.model, [task]).catch(console.error);
+    if (task) (model.provider === "local" ? api.localFetch(model.model, [task]) : api.localForget(task)).catch(console.error);
   };
 }
 
@@ -58,7 +58,7 @@ export function ModelPicker({ job, value, label }: { job: Job; value: ModelRef; 
         <button type="button" className="pick" aria-haspopup="menu" aria-label={`${label}: ${name}`} {...props}>
           <span>
             {name || "Choose a model"}
-            <small>{provider(value.provider)}</small>
+            {value.provider && <small>{provider(value.provider)}</small>}
           </span>
           <Down />
         </button>
@@ -141,10 +141,10 @@ function Models({ job, value, choose, close }: { job: Job; value: ModelRef; choo
   const typed = words && !exact ? able.filter((id) => id !== "local" && id !== "chatgpt") : [];
   const spoken = (job === "meeting_speech" && settings.meetings.language) || settings.dictation.language;
 
-  const row = (provider: ProviderId, id: string, name: string, note?: ReactNode, extra?: string) => {
+  const row = (provider: ProviderId | "", id: string, name: string, note?: ReactNode, extra?: string) => {
     const on = value.provider === provider && value.model === id;
     return (
-      <button key={`${provider}/${id}`} type="button" role="menuitemradio" aria-checked={on} title={provider === "local" ? undefined : id} onClick={() => choose({ provider, model: id })}>
+      <button key={`${provider}/${id}`} type="button" role="menuitemradio" aria-checked={on} title={provider === "local" || !id ? undefined : id} onClick={() => choose({ provider, model: id })}>
         <span>
           {name}
           {note && <small>{note}</small>}
@@ -192,6 +192,12 @@ function Models({ job, value, choose, close }: { job: Job; value: ModelRef; choo
               {lists.problems[id] && <p className="none">Its other models can’t be listed: {lists.problems[id]}</p>}
             </div>
           ),
+      )}
+      {job === "meeting_text" && !words && (
+        <>
+          {able.length > 0 && <hr />}
+          {row("", "", "Nobody", "Meetings are written down, but not summed up")}
+        </>
       )}
       {typed.length > 0 && <h4>By its ID</h4>}
       {typed.map((id) => row(id, query.trim(), `“${query.trim()}”`, `From ${nameOf(id)}`))}

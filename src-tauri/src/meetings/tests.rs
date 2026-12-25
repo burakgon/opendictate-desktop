@@ -445,6 +445,31 @@ async fn a_model_that_hears_nothing_loses_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_meeting_that_nobody_sums_up() {
+    let s = Stage::new("nobody").await;
+    {
+        let mut settings = s.settings.write();
+        settings.meetings.llm = ModelRef::new("", "");
+        settings.meetings.keep_audio_days = Some(0);
+        settings.meetings.folder = s.root.join("notes").to_string_lossy().into_owned();
+    }
+    let m = &s.meetings;
+    let id = s.import(4.0);
+    let v = s.written(&id).await;
+    assert!(v.lines.len() == 2 && v.meeting.summary.is_none() && v.meeting.trouble.is_none(), "{:?}", v.meeting);
+    assert!(s.told(&News::Heard(id.clone())) && !s.told(&News::Written(id.clone())) && !s.told(&News::Stuck(id.clone())));
+    assert!(s.world.lock().asked.is_empty());
+    // The sound goes once it is written down, and what was said is in the folder.
+    assert!(!v.sound && ![Track::Mic, Track::System].iter().any(|t| t.path(&m.store.dir(&id)).exists()));
+    let file = std::fs::read_dir(s.root.join("notes")).unwrap().next().unwrap().unwrap().path();
+    assert!(std::fs::read_to_string(file).unwrap().contains("I'll send the budgit"));
+    // Somebody does it later on.
+    s.settings.write().meetings.llm = ModelRef::new("custom", "pen");
+    m.summarize(&id, None, None).unwrap();
+    assert_eq!(s.until("the record", &id, |v| v.meeting.summary.is_some() && v.work.is_none()).await.meeting.title, "Budgit for Ada");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_full_disk_is_waited_for() {
     let s = Stage::new("disk").await;
     let m = &s.meetings;

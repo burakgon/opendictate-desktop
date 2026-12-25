@@ -274,6 +274,9 @@ pub struct Endpoint {
 
 impl Endpoint {
     pub fn resolve(providers: &Providers, id: &str) -> Result<Self> {
+        if id.is_empty() {
+            return Err(Refused::until_settled("No model is chosen for this. Choose one in the settings, under Models.".into()).into());
+        }
         let info = info(id).ok_or_else(|| anyhow!("unknown provider '{id}'"))?;
         if info.stt == SttStyle::Local {
             return Ok(Self { info, base_url: String::new(), api_key: String::new() });

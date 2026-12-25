@@ -83,6 +83,8 @@ export function Ask({ meeting, open, setOpen, onShow }: { meeting: Meeting; open
     window.addEventListener("keydown", key, true);
     return () => {
       window.clearTimeout(focus);
+      // Otherwise what is typed next goes on into a field nobody sees.
+      if (form.current?.contains(document.activeElement) || panel.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
       window.removeEventListener("mousedown", outside, true);
       window.removeEventListener("keydown", key, true);
     };
