@@ -169,6 +169,14 @@ pub async fn warm_up(model: &str) {
     }
 }
 
+/// Ends what runs models, so that an update can replace it.
+#[cfg(target_os = "windows")]
+pub async fn close() {
+    let Ok(local) = local() else { return };
+    // Something long may be going on. It is ended with OpenDictate then, a moment later.
+    let _ = tokio::time::timeout(Duration::from_secs(2), async { tokio::join!(local.quick.close(), local.patient.close()) }).await;
+}
+
 impl Local {
     /// Models are kept in `dir`, and run by `program`.
     fn new(dir: PathBuf, http: reqwest::Client, quick: Arc<Engine>, patient: Arc<Engine>, tell: impl Fn(News) + Send + Sync + 'static) -> Arc<Self> {

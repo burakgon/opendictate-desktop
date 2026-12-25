@@ -49,7 +49,7 @@ fn main() {
         std::thread::spawn(move || {
             let _ = listen(&mut io::stdin().lock(), &work, &cancel, &wanted);
             // Whoever wanted something is gone.
-            std::process::exit(0);
+            leave();
         });
     }
 
@@ -74,6 +74,32 @@ fn main() {
         };
         say(&Answer { id: request.id, reply });
     }
+    leave();
+}
+
+/// Ends the program at once. On an ordinary exit the library tidies up, and stumbles over a model
+/// that is still open (on a Mac that is a crash, with a report) or still at work.
+fn leave() -> ! {
+    #[cfg(unix)]
+    // SAFETY: takes no pointers, and nothing happens afterwards.
+    unsafe {
+        extern "C" {
+            fn _exit(status: i32) -> !;
+        }
+        _exit(0)
+    }
+    #[cfg(windows)]
+    // SAFETY: the handle of this process itself is always valid.
+    unsafe {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcess() -> isize;
+            fn TerminateProcess(process: isize, status: u32) -> i32;
+        }
+        TerminateProcess(GetCurrentProcess(), 0);
+    }
+    #[cfg(not(unix))]
+    std::process::exit(0)
 }
 
 /// Reads requests until there won't be any more.
