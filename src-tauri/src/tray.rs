@@ -268,12 +268,19 @@ fn theme(settings: &Settings) -> Option<tauri::Theme> {
 }
 
 pub fn sync_theme(app: &AppHandle, settings: &Settings) {
-    #[cfg(target_os = "macos")]
+    // What the system draws goes along: on macOS and Windows the material behind the page.
+    #[cfg(any(target_os = "macos", windows))]
     if let Some(w) = app.get_webview_window(MAIN_WINDOW) {
         let _ = w.set_theme(theme(settings));
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     let _ = (app, settings);
+}
+
+/// Windows 11 puts the colours of the wallpaper behind the window (Mica). Windows 10 can't.
+#[cfg(windows)]
+fn has_mica() -> bool {
+    windows_version::OsVersion::current().build >= 22_000
 }
 
 /// Shows the main window, creating it on first use: when OpenDictate starts hidden in the tray
@@ -304,6 +311,8 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
         .center()
         .resizable(true)
         .visible(true);
+    #[cfg(any(target_os = "macos", windows))]
+    let builder = builder.theme(app.try_state::<std::sync::Arc<crate::engine::Engine>>().and_then(|e| theme(&e.settings.read())));
     // macOS: a regular window with the native traffic lights over the app's own sidebar, native
     // corners and shadow.
     #[cfg(target_os = "macos")]
@@ -314,14 +323,22 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
             return crate::macos::on_main(move || show_main(&app, route.as_deref()));
         };
         builder
-            .theme(app.try_state::<std::sync::Arc<crate::engine::Engine>>().and_then(|e| theme(&e.settings.read())))
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
             .traffic_light_position(tauri::LogicalPosition::new(19.0, 28.0))
             .with_webview_configuration(crate::macos::window::see_through(mtm))
     };
+    // Elsewhere the page draws the buttons of the window, and on Linux its corners.
     #[cfg(not(target_os = "macos"))]
     let builder = builder.decorations(false).transparent(true).shadow(true);
+    #[cfg(windows)]
+    let builder = if has_mica() {
+        use tauri::window::{Effect, EffectsBuilder};
+        // The page leaves its ground out then: src/main.tsx.
+        builder.effects(EffectsBuilder::new().effect(Effect::Mica).build()).initialization_script("window.hasMica = true;")
+    } else {
+        builder
+    };
     match builder.build() {
         Ok(w) => {
             #[cfg(target_os = "macos")]

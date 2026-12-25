@@ -76,6 +76,7 @@ arboard = { version = "3", features = ["wayland-data-control"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 enigo = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows-version = "0.1"
 
 # macOS talks to AppKit, CoreGraphics and the accessibility API directly (see src/macos).
 [target.'cfg(target_os = "macos")'.dependencies]
