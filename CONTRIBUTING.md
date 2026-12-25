@@ -32,11 +32,16 @@ page, and a few options show what is hard to get to otherwise:
 | `/#meeting/demo`, `/#models`, `/#meeting-settings` | a page directly |
 | `/?scene=empty`, `/?scene=welcome`, `/?scene=trouble` | no meetings yet, the first start, everything that can go wrong |
 | `/?record`, `/?record=room&from=1200` | a recording that is running |
-| `/?os=linux` | the window as on Linux and Windows |
-| `/overlay.html` | the strip at the edge of the screen in all its states |
+| `/?local`, `/?update` | a speech model on this computer, a new version |
+| `/?os=linux`, `/?os=windows` | the window as on Linux and on Windows |
+| `/overlay.html` | the strip at the edge of the screen in all its states, as on Linux and Windows |
 
-The strip on macOS is a native one. `OD_STRIPS=/some/folder cargo run --manifest-path src-tauri/Cargo.toml` draws all its
-states into pictures there.
+On macOS the controls are of the system's own glass and the sidebar of its material, which a browser doesn't have: there
+the page draws something like it. Look at the real app before you change how something looks.
+
+The strip on macOS is a native one. `OD_STRIPS=/some/folder cargo run --manifest-path src-tauri/Cargo.toml` puts pictures
+of all its states there, light and dark. Glass needs something to shine through: `OD_BEHIND=/some/picture.png`, 460 by 156
+points large. `OD_NO_GLASS=1` shows the strip as it is before macOS 26.
 
 ### Meetings without a meeting
 
@@ -78,6 +83,8 @@ inherits the terminal's Accessibility and microphone permissions, whereas the ap
 
 ```text
 src/                   the window (React, TypeScript): pages/, components/, lib/
+  styles/              what it looks like: colours, base, window, strip, and matt for the systems
+                       without glass
   overlay.tsx          the strip at the edge of the screen on Linux and Windows
   dev/                 the stand-in for the backend
 src-tauri/src/
@@ -90,7 +97,7 @@ src-tauri/src/
   audio.rs             the microphone, resampling, silence, WAV
   output.rs            the clipboard, reading the selection, pressing keys
   hotkeys/             evdev, XDG portal, native shortcuts, macOS event tap
-  macos/               strip, pasteboard, keys, permissions, the computer's sound
+  macos/               strip, window, pasteboard, keys, permissions, the computer's sound
   meetings/
     mod.rs             the life of a meeting, from recording to summary
     capture.rs         microphone and computer sound, side by side and in step
@@ -162,8 +169,12 @@ the keychain and replaces the certificate secrets. Notarization secrets stay as 
 
 - Keep the app fast: nothing should block the hotkey → record → insert path.
 - Keep it private: never send data anywhere except the provider the user configured.
-- Keep it quiet: the window has one grid (who and when in the margin, the rest beside it), the system's font, and two
-  colours that mean something: red is recording, amber needs the user. No icons for decoration, no animation for its own sake.
+- Keep it quiet: colour belongs to the voices. Red is the recording and the cursor, and nothing else has a colour. No icons
+  for decoration, no animation for its own sake.
+- Keep it at home: glass on macOS, and only for what floats above the text (controls, menus, the player). On Windows and
+  Linux surfaces are solid and docked, with the measures, corners and window buttons that people know from their system.
+- Keep things together: a setting is where its subject is, once. What goes with a model is beside the model; what hardly
+  anybody needs is under *Rarely needed*. The sound of a meeting is always at the bottom.
 - Say it plainly: texts are short, name what happened, and say what to do about it.
 - Match the existing code style; run the checks above before opening a PR.
 - For UI changes, please include a screenshot, in light and dark.

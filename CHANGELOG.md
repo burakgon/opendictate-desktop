@@ -2,6 +2,27 @@
 
 All notable changes to OpenDictate are documented here.
 
+## [0.4.0] - 2026-12-25
+
+### Speech models on your computer
+- Dictations and meetings can be written down on your own computer: without an account, a key or the internet, and without the sound ever leaving it. Choose a model under *Settings, Models*. It is downloaded once, tried out, and used from then on.
+- There are five to choose from, from 270 MB to 1.2 GB: Whisper Large v3 Turbo, Whisper Large v3, Whisper Small, Cohere Transcribe 2 Nano and Parakeet Ultra. OpenDictate looks at what your computer has and recommends one.
+- For meetings a second, small model tells the voices apart.
+- They run on the graphics chip, through Metal on Macs with Apple silicon and through Vulkan on Windows and Linux, or on the processor where there is none.
+
+### Design
+- A new window. On a Mac the controls are of Liquid Glass and the sidebar lets the desktop shine through. On Windows and Linux it looks like it belongs there: Mica on Windows 11, the measures and buttons of GNOME on Linux.
+- Every voice has a colour. The recording, the transcript and the list of your meetings show who spoke when.
+- What is to do stands beside the summary, person by person. Click a point to read who said it in which words, and to hear it.
+- The settings are in order: seven pages, each about one thing, with a search through all of them. What hardly anybody needs is at the end of each page.
+- A new strip at the edge of the screen, on a Mac of glass as well, and a rounder icon.
+
+### Changed
+- How much a model thinks is set beside the model, and for each job: cleaning up, commands and summaries. Your setting is kept.
+- The language you speak is chosen in one place, for dictations and for meetings. Meetings can still have another one.
+- On a Mac, a recording that could not be written down can be tried again right from the strip.
+- `opendictate show` also opens `shortcuts`, `microphone` and `general`.
+
 ## [0.3.1] - 2026-12-25
 
 ### Fixed

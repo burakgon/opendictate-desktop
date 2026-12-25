@@ -54,8 +54,8 @@ Commands (sent to the running instance; it is started if needed):
   retry                Retry the last recording whose transcription failed
   action <id>          Apply a quick action to the selected text (e.g. `action fix`)
   meeting [what]       Record a meeting, or end it: call, room, stop, pause, resume, mute, unmute
-  show [page]          Open the main window (meetings, dictations, dictation, commands,
-                       meeting-settings, models, settings)
+  show [page]          Open the main window (meetings, dictations, settings, shortcuts, microphone,
+                       dictation, commands, meeting-settings, models, general)
   update               Install the latest version (macOS, Windows, AppImage) and restart
   quit                 Quit OpenDictate
 
