@@ -16,6 +16,8 @@ struct World {
     records: Vec<u16>,
     /// Longer clips than this get no answer.
     longest: Option<usize>,
+    /// The second person speaks long enough to be told from others (see `VOICE` in transcribe.rs).
+    telling: bool,
     clips: usize,
     asked: Vec<String>,
 }
@@ -29,10 +31,10 @@ struct Stage {
 }
 
 /// Two people take turns; the clip says what was heard in which second.
-fn hear(clip: usize) -> Value {
+fn hear(clip: usize, telling: bool) -> Value {
     json!({ "text": "Hi, I'm Ada. Hello Ada.", "language": "en", "segments": [
         { "start": 0.3, "end": 0.9, "text": format!("Hi, I'm Ada, clip {clip}."), "speaker": "a" },
-        { "start": 1.0, "end": 2.6, "text": "Hello Ada. I'll send the budgit on Friday.", "speaker": "b" },
+        { "start": 1.0, "end": if telling { 2.8 } else { 2.4 }, "text": "Hello Ada. I'll send the budgit on Friday.", "speaker": "b" },
     ]})
 }
 
@@ -68,7 +70,7 @@ impl Stage {
                 if w.longest.is_some_and(|n| body.len() > n) {
                     return refuse(0);
                 }
-                return if status == 200 { json(hear(w.clips)) } else { refuse(status) };
+                return if status == 200 { json(hear(w.clips, w.telling)) } else { refuse(status) };
             }
             let status = if w.records.is_empty() { 200 } else { w.records.remove(0) };
             w.asked.push(String::from_utf8_lossy(body).into_owned());
@@ -144,6 +146,7 @@ async fn a_call_from_start_to_record() {
     std::env::set_var("OPENDICTATE_TEST_AUDIO", wav("mic.wav", 0.2..0.8, 0.4));
     std::env::set_var("OPENDICTATE_TEST_SYSTEM_AUDIO", wav("system.wav", 1.0..9.0, 0.17));
 
+    s.world.lock().telling = true;
     let m = &s.meetings;
     let id = m.start(Kind::Computer, false).await.unwrap();
     assert!(m.start(Kind::Room, false).await.is_err(), "one at a time");
