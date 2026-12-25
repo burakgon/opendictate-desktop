@@ -12,6 +12,7 @@ const root = document.documentElement;
 root.dataset.os = os;
 // Not in a browser: there the page has to draw what the window lays under it.
 if ("__TAURI_INTERNALS__" in window) root.dataset.window = "";
+if ("hasMica" in window) root.dataset.mica = "";
 if (!isMac) root.dataset.matt = "";
 else root.dataset.glass = CSS.supports("-apple-visual-effect", "-apple-system-glass-material") ? "sys" : "blur";
 setTheme("system");
