@@ -38,7 +38,7 @@ export function Issues({ page }: { page: "meetings" | "dictations" }) {
   const list: { title: string; text?: ReactNode; action?: ReactNode }[] = [];
   /** Why a model can't be used, if it can't. */
   const missing = ({ provider, model }: ModelRef): string | null => {
-    if (usable({ provider, model })) return null;
+    if (!provider || usable({ provider, model })) return null;
     if (provider !== "local") return `${providers.find((p) => p.id === provider)?.name ?? provider} isn’t set up.`;
     const m = local.find(model);
     if (!m) return "Its model isn’t known any more.";
@@ -71,7 +71,11 @@ export function Issues({ page }: { page: "meetings" | "dictations" }) {
         action: <Button onClick={() => api.requestPermission("accessibility").then(refreshSystem)}>Allow…</Button>,
       });
     else if (!system.injection_ok) list.push({ title: "OpenDictate can’t type into other apps yet", action: general });
-    if (!system.hotkeys.ok) list.push({ title: "The shortcuts don’t work", text: system.hotkeys.message, action: general });
+    if (!system.hotkeys.ok) {
+      // On Linux it is mostly the permission to read the keyboard, which is given under General.
+      const shortcuts = <Button onClick={() => go({ page: "settings", tab: "shortcuts" })}>Open Shortcuts</Button>;
+      list.push({ title: "The shortcuts don’t work", text: system.hotkeys.message, action: env.os === "linux" && !env.input_access ? general : shortcuts });
+    }
     if (last?.phase === "error" && last.retryable)
       list.push({ title: "Your last recording was kept, but not written down", text: last.message, action: <Button onClick={() => api.trigger("retry")}>Try again</Button> });
   }

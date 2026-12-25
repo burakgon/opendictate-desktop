@@ -55,7 +55,7 @@ impl Providers {
     }
 }
 
-/// A provider + model pair.
+/// A provider + model pair. Without a provider, nobody does the job.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ModelRef {
@@ -72,6 +72,11 @@ impl Default for ModelRef {
 impl ModelRef {
     pub fn new(provider: &str, model: &str) -> Self {
         Self { provider: provider.into(), model: model.into() }
+    }
+
+    /// The user doesn't want anybody to do it.
+    pub fn is_nobody(&self) -> bool {
+        self.provider.is_empty()
     }
 
     /// A model for a new job, at the provider that does a similar one already. Another one of

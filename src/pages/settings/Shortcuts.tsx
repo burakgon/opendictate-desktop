@@ -44,7 +44,9 @@ function Command() {
       if (v === "off") return;
       if (v === "same") return void (s.hotkeys.command = s.hotkeys.dictate);
       s.hotkeys.command_mode = v;
-      if (sameAccelerator(s.hotkeys.dictate, s.hotkeys.command)) s.hotkeys.command = isMac || isLinux ? "Ctrl+Alt+Space" : "Ctrl+Alt+Shift+Space";
+      if (!sameAccelerator(s.hotkeys.dictate, s.hotkeys.command)) return;
+      const free = ["Ctrl+Alt+Space", "Ctrl+Alt+Shift+Space"].filter((k) => ![s.hotkeys.dictate, s.hotkeys.meeting].some((used) => sameAccelerator(used, k)));
+      s.hotkeys.command = free[isMac || isLinux ? 0 : free.length - 1];
     });
   return (
     <>

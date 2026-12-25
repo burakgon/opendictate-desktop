@@ -177,6 +177,7 @@ async fn replace_and_restart(app: &AppHandle) -> Result<()> {
     // On Windows, that ends OpenDictate at once, and files of programs that run can't be replaced.
     #[cfg(target_os = "windows")]
     crate::local::close().await;
+    crate::tray::have_it_saved(app).await;
     crate::settle(app);
     update.install(new)?;
     log::info!("OpenDictate {} installed; restarting", update.version);
@@ -184,6 +185,7 @@ async fn replace_and_restart(app: &AppHandle) -> Result<()> {
     if may_restart(app).is_err() {
         return Err(anyhow!("Version {} is installed. It takes over when you quit OpenDictate and open it again after the meeting.", update.version));
     }
+    crate::tray::have_it_saved(app).await;
     app.restart();
 }
 

@@ -66,6 +66,8 @@ pub enum News {
     /// Paused or muted, or not any more.
     Switched,
     Stopped(String, Why),
+    /// The transcript is there, and nobody is to write a record.
+    Heard(String),
     /// The record is there.
     Written(String),
     /// There won't be a record without the user's help.
@@ -589,7 +591,13 @@ impl Meetings {
         }
         self.keep_sound(id).await;
         if !book.lines.is_empty() {
-            return self.sum_up(id).await;
+            if !self.settings.read().meetings.llm.is_nobody() {
+                return self.sum_up(id).await;
+            }
+            self.store.change(id, |m| (m.state, m.trouble) = (State::Ready, None))?;
+            self.write_file(id, true);
+            self.tell(News::Heard(id.into()));
+            return Ok(());
         }
         if meeting.secs < MISTAKE && meeting.notes.is_empty() {
             log::info!("meeting {id}: nothing in it");
@@ -606,7 +614,13 @@ impl Meetings {
         let work = move || -> Result<String> {
             let tracks = meeting.kind.tracks();
             let total = samples(meeting.secs) as u64;
-            let levels = if days == Some(0) { sound::listen(&dir, tracks, total)? } else { sound::keep(&dir, tracks, total)? };
+            if days == Some(0) {
+                // It goes, whatever becomes of the picture of it.
+                let levels = sound::listen(&dir, tracks, total);
+                sound::drop_tracks(&dir);
+                return levels;
+            }
+            let levels = sound::keep(&dir, tracks, total)?;
             sound::drop_tracks(&dir);
             Ok(levels)
         };

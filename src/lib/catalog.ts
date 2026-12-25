@@ -93,11 +93,12 @@ const TEXT: Catalog = {
 /** What a model is needed for. */
 export type Job = "dictation" | "polish" | "command" | "meeting_speech" | "meeting_text";
 
-export function suggestions(job: Job, provider: ProviderId): Suggestion[] {
+export function suggestions(job: Job, provider: ProviderId | ""): Suggestion[] {
+  if (!provider) return [];
   return (job === "dictation" ? DICTATION : job === "meeting_speech" ? MEETINGS : TEXT)[provider] ?? [];
 }
 
-export function modelName(job: Job, provider: ProviderId, id: string): string {
+export function modelName(job: Job, provider: ProviderId | "", id: string): string {
   return suggestions(job, provider).find((s) => s.id === id)?.name ?? id;
 }
 
@@ -108,11 +109,12 @@ export function firstModel(job: Job, provider: ProviderId): string {
   return (good ?? all[0])?.id ?? "";
 }
 
-/** Gives every job whose model can't be used to one that can. */
+/** Gives every job whose model can't be used to one that can. What nobody is to do stays that
+ *  way, and what was meant to stay on this computer never leaves it by itself. */
 export function fitModels(s: Settings, usable: (model: Partial<ModelRef>) => boolean, local: Local) {
   const first = (job: Job, p: ProviderId) => (p === "local" ? (local.models.find((m) => m.kind === "speech" && m.state === "here")?.id ?? "") : firstModel(job, p));
   const choose = (job: Job, now: ModelRef, order: ProviderId[]): ModelRef => {
-    if (usable(now)) return now;
+    if (!now.provider || now.provider === "local" || usable(now)) return now;
     const provider = order.find((p) => usable({ provider: p }) && first(job, p));
     return provider ? { provider, model: first(job, provider) } : now;
   };

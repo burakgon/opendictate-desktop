@@ -4,6 +4,7 @@
 //   http://localhost:1420/?scene=empty       before the first meeting
 //   http://localhost:1420/?scene=welcome     the first start
 //   http://localhost:1420/?scene=trouble     what it looks like when things go wrong
+//   http://localhost:1420/?scene=nobody      without a model that writes
 //   http://localhost:1420/?local             with a speech model on this computer
 //   http://localhost:1420/?os=linux#models   another system, another page
 
@@ -126,6 +127,7 @@ const all: Meeting[] =
         }),
       ];
 
+if (scene === "nobody") all.unshift(meeting({ id: "n1", started: NOW - 30 * MINUTE, secs: 2610, title: "", state: "ready", lines, speakers: speakers(lines, ["Tom"]), summary: null }));
 if (scene === "trouble") {
   all.unshift(
     meeting({ id: "t1", started: NOW - 20 * MINUTE, secs: 2210, title: "", state: "failed", summary: null, trouble: { text: "OpenRouter didn’t accept the key.", fix: "models" }, written: 0 }),
@@ -258,6 +260,7 @@ let settings: Settings = {
   general: { show_overlay: true, overlay_position: "bottom", show_tray_icon: true, history_enabled: true, history_limit: 500, start_hidden: false, theme: "system", check_updates: true },
 };
 const first = structuredClone(settings);
+if (scene === "nobody") settings.dictation.polish_model = settings.command.llm = settings.meetings.llm = { provider: "", model: "" };
 
 let chatgpt: ChatGpt = {
   access: scene === "welcome" || scene === "trouble" ? "signed_out" : "ready",
@@ -554,6 +557,10 @@ const commands: Record<string, (a: any) => unknown> = {
     window.clearInterval(coming.get(a.id));
     coming.delete(a.id);
     Object.assign(local.models.find((m) => m.id === a.id)!, { state: "missing", tasks: [] });
+    tellLocal();
+  },
+  local_forget: (a) => {
+    local.models.forEach((x) => (x.tasks = x.tasks.filter((t) => t !== a.task)));
     tellLocal();
   },
   local_delete: (a) => {

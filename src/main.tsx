@@ -1,6 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { Safe } from "./components/Safe";
+import { watchLeaving } from "./lib/leaving";
 import { follow } from "./lib/live";
 import { isMac, os } from "./lib/platform";
 import { setTheme } from "./lib/theme";
@@ -27,9 +29,12 @@ const pretend = import.meta.env.DEV && !("__TAURI_INTERNALS__" in window) ? impo
 
 pretend.then(() => {
   follow();
+  watchLeaving();
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
-      <App />
+      <Safe className="main">
+        <App />
+      </Safe>
     </StrictMode>,
   );
 });

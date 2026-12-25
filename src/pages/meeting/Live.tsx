@@ -42,7 +42,7 @@ export function Live({ meeting, change }: { meeting: Meeting; change: Change }) 
       top={
         <>
           <span />
-          <div className="group">
+          <div className="group" data-tauri-drag-region="false">
             <Glass />
             <button type="button" className="word" onClick={discard}>
               Discard

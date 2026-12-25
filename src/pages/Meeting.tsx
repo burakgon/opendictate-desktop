@@ -62,7 +62,11 @@ function doing(work: Progress, m: Meeting): string {
 function Finished({ meeting: m, change, line }: { meeting: Meeting; change: Change; line?: number }) {
   const say = useSay();
   const player = usePlayer();
-  const [tab, setTab] = useState<Tab>(line !== undefined ? "transcript" : "summary");
+  const { settings } = useStore();
+  const { go } = useNav();
+  // Nobody was to sum it up.
+  const unsummed = m.state === "ready" && !m.summary && !m.work && !m.trouble && m.lines.length > 0;
+  const [tab, setTab] = useState<Tab>(line !== undefined || unsummed ? "transcript" : "summary");
   const [show, setShow] = useState<number | undefined>(line);
   // `null` as long as nobody wants to find anything.
   const [query, setQuery] = useState<string | null>(null);
@@ -91,17 +95,19 @@ function Finished({ meeting: m, change, line }: { meeting: Meeting; change: Chan
     if (sheet.current) sheet.current.scrollTop = 0;
   };
 
+  const seeking = query !== null;
   useEffect(() => {
     const find = (e: Event) => {
-      if (!m.lines.length) return;
+      // The field that is there already takes it.
+      if (!m.lines.length || seeking) return;
       // It stays here, and doesn't reach the sidebar.
       e.preventDefault();
       setTab("transcript");
-      setQuery((q) => q ?? "");
+      setQuery("");
     };
     window.addEventListener(FIND, find, true);
     return () => window.removeEventListener(FIND, find, true);
-  }, [m.lines.length]);
+  }, [m.lines.length, seeking]);
 
   const [hit, setHit] = useState(-1);
   const [hits, setHits] = useState(0);
@@ -183,7 +189,7 @@ function Finished({ meeting: m, change, line }: { meeting: Meeting; change: Chan
           onClose={() => setQuery(null)}
         />
       )}
-      <div className="group">
+      <div className="group" data-tauri-drag-region="false">
         <Glass />
         <IconButton label="Copy" onClick={copy} disabled={tab === "summary" ? !m.summary : tab === "transcript" ? !m.lines.length : !m.notes}>
           <Copy />
@@ -244,6 +250,21 @@ function Finished({ meeting: m, change, line }: { meeting: Meeting; change: Chan
             />
           )}
           {tab === "summary" && (m.summary ? <Record meeting={m} change={change} onShow={open} arriving={arriving} /> : m.work && m.lines.length > 0 && <div className="talk"><Transcript meeting={m} live /></div>)}
+          {tab === "summary" && unsummed && (
+            <Notice
+              className="plain"
+              title="Nobody has summed up this meeting"
+              action={
+                settings.meetings.llm.provider ? (
+                  <Button onClick={() => setDialog("rewrite")}>Write a summary…</Button>
+                ) : (
+                  <Button onClick={() => go({ page: "settings", tab: "models", find: "m_summary" })}>Choose a model</Button>
+                )
+              }
+            >
+              {settings.meetings.llm.provider ? "It was only written down." : "No model is chosen for summaries, so it was only written down."}
+            </Notice>
+          )}
           {tab === "transcript" && (m.lines.length ? <div className="talk"><Transcript meeting={m} query={query ?? ""} show={show} live={m.state === "transcribing"} /></div> : !work && <p className="hint">Nothing was written down.</p>)}
           {tab === "notes" && <Notes meeting={m} change={change} />}
         </article>
@@ -272,7 +293,7 @@ function Menu({ meeting: m, close, open }: { meeting: Meeting; close: () => void
   return (
     <>
       <MenuItem disabled={!m.lines.length || !!m.work} onClick={item(() => open("rewrite"))}>
-        Write the summary again…
+        {m.summary ? "Write the summary again…" : "Write a summary…"}
       </MenuItem>
       <MenuItem disabled={!m.lines.length} onClick={item(() => open("correct"))}>
         Correct a word everywhere…
@@ -301,7 +322,7 @@ function Rewrite({ meeting, onClose }: { meeting: Meeting; onClose: () => void }
   };
   return (
     <Dialog
-      title="Write the summary again"
+      title={meeting.summary ? "Write the summary again" : "Write a summary"}
       onClose={onClose}
       actions={
         <>

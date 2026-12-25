@@ -47,15 +47,19 @@ pub fn on_news(app: &AppHandle, news: &News) {
     }
     let id = match news {
         News::Tick | News::Switched => return,
-        News::Changed(id) | News::Started(id) | News::Stopped(id, _) | News::Written(id) | News::Stuck(id) => id,
+        News::Changed(id) | News::Started(id) | News::Stopped(id, _) | News::Heard(id) | News::Written(id) | News::Stuck(id) => id,
     };
     let _ = app.emit("od://meeting", id);
     let quiet = watched(app);
     let meeting = meetings.store.get(id).ok();
-    let minutes = engine.settings.read().meetings.quiet_minutes;
+    let (minutes, nobody) = {
+        let m = &engine.settings.read().meetings;
+        (m.quiet_minutes, m.llm.is_nobody())
+    };
     let notice = match news {
         News::Started(_) => Notice { text: "Recording the meeting".into(), recording: true, ..Default::default() },
-        News::Stopped(_, Why::Asked) => Notice { text: "Meeting recorded".into(), detail: Some("The summary follows in a moment.".into()), ..Default::default() },
+        News::Stopped(_, Why::Asked) => Notice { text: "Meeting recorded".into(), detail: Some(if nobody { "It is written down in a moment." } else { "The summary follows in a moment." }.into()), ..Default::default() },
+        News::Heard(id) => Notice { text: "The meeting is written down".into(), act: Some(Act::Show(format!("meeting/{id}"))), ..Default::default() },
         News::Stopped(_, Why::Quiet) => {
             Notice { text: "Meeting recorded".into(), detail: Some(format!("Nobody has spoken for {minutes} minutes.")), ..Default::default() }
         }
@@ -179,9 +183,15 @@ pub fn from_args<'a>(app: &AppHandle, mut args: impl Iterator<Item = &'a str>) -
 
 /// Quits, unless a meeting is being recorded and the user would rather go on with it.
 pub fn quit(app: &AppHandle) {
+    let end = |app: AppHandle| {
+        tauri::async_runtime::spawn(async move {
+            tray::have_it_saved(&app).await;
+            app.exit(0);
+        });
+    };
     let recording = app.try_state::<Arc<Meetings>>().is_some_and(|m| m.recording());
     if !recording {
-        return app.exit(0);
+        return end(app.clone());
     }
     let handle = app.clone();
     app.dialog()
@@ -190,7 +200,7 @@ pub fn quit(app: &AppHandle) {
         .buttons(MessageDialogButtons::OkCancelCustom("Quit".into(), "Go On Recording".into()))
         .show(move |quit| {
             if quit {
-                handle.exit(0);
+                end(handle);
             }
         });
 }

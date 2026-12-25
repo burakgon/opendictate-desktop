@@ -168,7 +168,16 @@ export function Seg<T extends string>({
     parts()[next]?.focus();
   };
   return (
-    <div ref={box} role="tablist" aria-label={label} className={cx("seg", held && "held")} onPointerDown={hold} onKeyDown={key}>
+    <div
+      ref={box}
+      role="tablist"
+      aria-label={label}
+      className={cx("seg", held && "held")}
+      // Its rim, in a bar that the window is moved by, is still a part of it.
+      data-tauri-drag-region="false"
+      onPointerDown={hold}
+      onKeyDown={key}
+    >
       {glass && <Glass />}
       <i ref={thumb} className="thumb" />
       {options.map((o) => (
@@ -326,13 +335,17 @@ export function Slide({
  *  `hint`: what could be filled in where there is nothing, shown to those who point at the line. */
 export function Editable({ value, onChange, className, label, hint }: { value: string; onChange: (v: string) => void; className?: string; label: string; hint?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
+  // Only what the user has typed is saved: the text may change while the cursor is in it.
+  const typed = useRef(false);
   useLayoutEffect(() => {
-    if (ref.current && ref.current.textContent !== value && document.activeElement !== ref.current) ref.current.textContent = value;
+    if (ref.current && ref.current.textContent !== value && !(typed.current && document.activeElement === ref.current)) ref.current.textContent = value;
   }, [value]);
   /** `emptied`: nothing in it means that it is to go. */
   const save = (el: HTMLElement, emptied: boolean) => {
     const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
-    if (text !== value && (text || emptied)) onChange(text);
+    if (!typed.current || (!text && !emptied)) return;
+    typed.current = false;
+    if (text !== value) onChange(text);
   };
   // When the page changes under it, it isn't told that it loses the focus.
   const leave = useRef(save);
@@ -361,12 +374,14 @@ export function Editable({ value, onChange, className, label, hint }: { value: s
         el.focus({ preventScroll: true });
         window.getSelection()?.selectAllChildren(el);
       }}
+      onInput={() => void (typed.current = true)}
       onKeyDown={(e) => {
         if (isEnter(e)) {
           e.preventDefault();
           e.currentTarget.blur();
         } else if (e.key === "Escape") {
           e.stopPropagation();
+          typed.current = false;
           e.currentTarget.textContent = value;
           e.currentTarget.blur();
         }
@@ -531,7 +546,8 @@ export function Popover({
               <div>{children(close)}</div>
             </div>
           </div>,
-          document.querySelector(".win") ?? document.body,
+          // Nothing outside a dialog can be reached while it is open.
+          anchor.current?.closest("dialog") ?? document.querySelector(".win") ?? document.body,
         )}
     </>
   );
@@ -555,8 +571,12 @@ export const MenuLine = () => <hr />;
 export function Dialog({ title, children, actions, onClose, wide }: { title: string; children: ReactNode; actions: ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
+    const before = document.activeElement;
     ref.current?.showModal();
     ref.current?.querySelector<HTMLElement>("[data-start]")?.focus();
+    return () => {
+      if (before instanceof HTMLElement) before.focus({ preventScroll: true });
+    };
   }, []);
   return createPortal(
     <dialog

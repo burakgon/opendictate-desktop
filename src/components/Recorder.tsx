@@ -63,7 +63,11 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
           actions={
             <>
               <Button onClick={() => setTrouble(null)}>Close</Button>
-              <Fix trouble={trouble} primary />
+              {trouble.fix && (
+                <span className="control" onClick={() => setTrouble(null)}>
+                  <Fix trouble={trouble} primary />
+                </span>
+              )}
             </>
           }
         >

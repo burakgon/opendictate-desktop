@@ -1,17 +1,18 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ContinueWithChatGpt, Welcome } from "../components/ChatGpt";
+import { ContinueWithChatGpt, letChatGpt, Welcome } from "../components/ChatGpt";
 import { Hello } from "../components/Hello";
 import { Logo, Tick } from "../components/icons";
 import { percent } from "../components/ModelPicker";
 import { Page } from "../components/Page";
 import { Area, Button, cx, Link, Pick, Secret, Text, useSay } from "../components/ui";
-import { api, errorText, useEvent, type Account, type ModelRef } from "../lib/api";
+import { api, errorText, useEvent, type Account, type ModelRef, type Settings } from "../lib/api";
 import { firstModel, localNote, recommended, size } from "../lib/catalog";
 import { isEnter } from "../lib/keys";
 import { useChatGpt, useLocal } from "../lib/live";
 import { computer, isMac, trayName } from "../lib/platform";
 import { useStore, useUsable } from "../lib/store";
+import { writeWith, writing } from "../lib/writers";
 import { HowTo } from "./Dictations";
 import { Meter } from "./settings/Microphone";
 import { Load } from "./settings/Models";
@@ -21,7 +22,7 @@ type Step = "start" | "speech" | "text" | "microphone" | "typing" | "try";
 const NAMES: Record<Step, string> = { start: "Welcome", speech: "Speech", text: "Text", microphone: "Microphone", typing: "Typing", try: "Try it" };
 
 type Speech = "local" | Exclude<Account, "chatgpt" | "anthropic" | "gemini">;
-type Writer = Exclude<Account, "groq" | "mistral"> | "nobody";
+type Writer = Account | "nobody";
 
 const KEYS: Record<Exclude<Account, "chatgpt">, { name: string; hint: string }> = {
   openrouter: { name: "OpenRouter", hint: "One key for nearly all models. An hour of meetings costs about ten cents." },
@@ -31,6 +32,12 @@ const KEYS: Record<Exclude<Account, "chatgpt">, { name: string; hint: string }> 
   anthropic: { name: "Anthropic", hint: "Claude, with a key from console.anthropic.com." },
   gemini: { name: "Gemini", hint: "With a key from Google AI Studio." },
   custom: { name: "My own server", hint: "Ollama, LM Studio, LocalAI, speaches: anything that speaks OpenAI’s protocol." },
+};
+
+/** Of those that are mostly there for speech: what they write with. */
+const WRITES: Partial<typeof KEYS> = {
+  groq: { name: "Groq", hint: "With the key you have given. Open models, and very quick." },
+  mistral: { name: "Mistral", hint: "With the key you have given." },
 };
 
 /** One of several ways, with what it needs below it. */
@@ -104,34 +111,30 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const [checking, setChecking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
-  // Who turns speech into text: a model on this computer, or a provider and its key.
-  const [speech, setSpeech] = useState<Speech>("local");
+  // Who turns speech into text: a model on this computer, or a provider and its key. Whoever
+  // closed the window halfway finds what they had chosen.
+  const [speech, setSpeech] = useState<Speech>(() => {
+    const now = settings.dictation.stt;
+    return usable(now) && KEYS[now.provider as "groq"] ? (now.provider as Speech) : "local";
+  });
   const best = recommended(local, settings.dictation.language);
-  const [other, setOther] = useState<string | null>(null);
+  const [other, setOther] = useState<string | null>(settings.dictation.stt.provider === "local" ? settings.dictation.stt.model : null);
   const model = local.find(other ?? best?.id ?? "");
-  // Who writes: the user's ChatGPT plan is the first choice of whoever has one.
+  // Who writes: the user's ChatGPT plan is the first choice of whoever has one, and otherwise the
+  // provider whose key is there already.
   const signedIn = chatgpt?.access === "ready";
-  const [writer, setWriter] = useState<Writer>("chatgpt");
+  const [picked, setWriter] = useState<Writer | null>(() => {
+    const now = settings.meetings.llm;
+    return !now.provider ? "nobody" : usable(now) ? (now.provider as Writer) : null;
+  });
+  const writer: Writer = picked ?? (signedIn || speech === "local" ? "chatgpt" : speech);
   const setUp = (id: Speech | Writer) => id === "nobody" || (id === "local" ? !!model : id === "chatgpt" ? signedIn : usable({ provider: id }));
 
-  /** Lets a provider do what it can, once its key has been tried. */
-  const connect = async (id: Exclude<Account, "chatgpt">, jobs: { speech?: boolean; text?: boolean }) => {
+  /** Tries out the key of a provider, and then gives it something to do. */
+  const connect = async (id: Exclude<Account, "chatgpt">, use: () => Promise<(s: Settings) => void>) => {
     const own = settings.providers[id];
     await api.testProvider(id, own.api_key, own.base_url);
-    const known = jobs.text && !firstModel("command", id) ? await api.listModels(id, "llm").catch(() => []) : [];
-    const good = [/gpt-oss-120b/, /llama-3\.3-70b/, /gpt-oss/, /llama|qwen|mistral|gemma|kimi/];
-    const some = good.map((g) => known.find((m) => g.test(m.id))).find(Boolean)?.id ?? known[0]?.id;
-    update((s) => {
-      if (jobs.speech) {
-        s.dictation.stt = { provider: id, model: firstModel("dictation", id) };
-        s.meetings.stt = { provider: id, model: firstModel("meeting_speech", id) };
-      }
-      if (!jobs.text) return;
-      const quick = firstModel("command", id) || some;
-      const thorough = firstModel("meeting_text", id) || some;
-      if (quick) s.dictation.polish_model = s.command.llm = { provider: id, model: quick };
-      if (thorough) s.meetings.llm = { provider: id, model: thorough };
-    });
+    update(await use());
   };
   const attempt = async (f: () => Promise<void>) => {
     setChecking(true);
@@ -146,12 +149,13 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     }
   };
   const speechDone = () => {
-    if (speech !== "local") {
-      // It can write as well, until the user chooses somebody else on the next page.
-      const writes = !signedIn;
-      if (writes) setWriter(speech === "groq" || speech === "mistral" ? "nobody" : speech);
-      return attempt(() => connect(speech, { speech: true, text: writes }));
-    }
+    if (speech !== "local")
+      return attempt(() =>
+        connect(speech, async () => (s) => {
+          s.dictation.stt = { provider: speech, model: firstModel("dictation", speech) };
+          s.meetings.stt = { provider: speech, model: firstModel("meeting_speech", speech) };
+        }),
+      );
     if (!model) return;
     const chosen: ModelRef = { provider: "local", model: model.id };
     update((s) => {
@@ -162,8 +166,11 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     next();
   };
   const textDone = () => {
-    if (writer === "nobody" || writer === "chatgpt") return next();
-    return attempt(() => connect(writer, { text: true }));
+    if (writer === "nobody") update((s) => void (s.dictation.polish_model = s.command.llm = s.meetings.llm = { provider: "", model: "" }));
+    // Whoever has just signed in has chosen there what the plan is used for.
+    else if (writer === "chatgpt") !writing(settings).some((m) => m.provider === "chatgpt") && update(letChatGpt());
+    else return attempt(() => connect(writer, () => writeWith(writer)));
+    next();
   };
 
   // The permission to type is given elsewhere.
@@ -199,10 +206,10 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     set(v);
     setProblem(null);
   };
-  const [bySpeech, byWriter] = [change(setSpeech), change(setWriter)];
-  const keys = <T extends string>(ids: (Exclude<Account, "chatgpt"> & T)[], now: T, choose: (v: T) => () => void) =>
+  const [bySpeech, byWriter] = [change(setSpeech), change<Writer>(setWriter)];
+  const keys = <T extends string>(ids: (Exclude<Account, "chatgpt"> & T)[], now: T, choose: (v: T) => () => void, about: Partial<typeof KEYS> = {}) =>
     ids.map((id) => (
-      <Way key={id} name={KEYS[id].name} hint={KEYS[id].hint} on={now === id} choose={choose(id)}>
+      <Way key={id} name={KEYS[id].name} hint={(about[id] ?? KEYS[id]).hint} on={now === id} choose={choose(id)}>
         <KeyOf id={id} problem={problem} onChange={() => setProblem(null)} />
       </Way>
     ));
@@ -263,14 +270,15 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               )}
             </div>
           </Way>
-          {keys<Writer>(["openrouter", "anthropic", "openai", "gemini", "custom"], writer, byWriter)}
+          {/* These two are here for whoever has their key already. */}
+          {keys<Writer>([...(["groq", "mistral"] as const).filter((id) => id === speech || id === writer), "openrouter", "anthropic", "openai", "gemini", "custom"], writer, byWriter, WRITES)}
           <Way name="Nobody for now" hint="You get exactly what was heard, and meetings are written down but not summed up. You can change that at any time." on={writer === "nobody"} choose={byWriter("nobody")} />
         </div>
       ),
       go: "Go on",
       act: textDone,
       ready: setUp(writer),
-      later: writer !== "nobody",
+      later: !setUp(writer) || !!problem,
     },
     microphone: { title: "Say something", lead: "OpenDictate only listens while you dictate or record.", body: <Meter auto />, go: "Go on" },
     typing: {
@@ -334,7 +342,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       case "speech":
         return coming ? `${coming.name}, ${coming.state === "coming" ? percent(coming) : coming.state === "trying" ? "nearly there" : "not here yet"}` : usable(stt) ? (awaited?.name ?? KEYS[stt.provider as "openrouter"]?.name ?? "") : "Not set up";
       case "text":
-        return usable(settings.command.llm) ? (settings.command.llm.provider === "chatgpt" ? "ChatGPT" : (KEYS[settings.command.llm.provider as "openrouter"]?.name ?? "")) : "Nobody for now";
+        return !settings.meetings.llm.provider ? "Nobody for now" : !usable(settings.meetings.llm) ? "Not set up" : settings.meetings.llm.provider === "chatgpt" ? "ChatGPT" : (KEYS[settings.meetings.llm.provider as "openrouter"]?.name ?? "");
       case "microphone":
         return env?.microphone === "granted" || !isMac ? "Allowed" : "Not allowed yet";
       case "typing":
