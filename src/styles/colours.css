@@ -1,0 +1,174 @@
+/*
+ * Every colour of the app. Two rules: colour comes from voices, and red from recording; nothing
+ * else has any. `data-theme` on the root says light or dark, `data-os` which system it is for.
+ */
+
+:root {
+  color-scheme: light;
+  --paper: #fff;
+  --ink: #1d1d1f;
+  --ink-2: #5f5f64;
+  --ink-3: #6d6d73;
+  --line: rgb(0 0 0 / 0.09);
+  --fill: rgb(0 0 0 / 0.045);
+  --fill-2: rgb(0 0 0 / 0.085);
+  --side: rgb(244 245 247 / 0.74);
+  --rec: #e8291f;
+  --rec-ink: #c4180f;
+  --rec-fill: #da2219;
+  --dot: #c9c9ce;
+
+  /* Voices: v for bars, t for text. The user is the colour of ink. */
+  --v0: #1d1d1f; --t0: #1d1d1f;
+  --v1: #f58220; --t1: #a34c00;
+  --v2: #0ca88c; --t2: #04755f;
+  --v3: #3e63f3; --t3: #2f4fd4;
+  --v4: #dd4098; --t4: #b3256f;
+  --v5: #8d5cf2; --t5: #6d3ed1;
+  --v6: #1c9ddb; --t6: #0b6d9e;
+  --v7: #a87f2e; --t7: #7c5a14;
+  --v8: #5f7487; --t8: #4c6072;
+
+  --glass-fill: linear-gradient(rgb(255 255 255 / 0.76), rgb(249 249 251 / 0.7));
+  --glass-rim: inset 0 0 0 0.5px rgb(255 255 255 / 0.9), inset 0 1px 0.5px rgb(255 255 255 / 0.95), inset 0 -8px 12px -8px rgb(0 0 0 / 0.07), inset 0 0 10px rgb(255 255 255 / 0.55);
+  --glass-drop: 0 0 0 0.5px rgb(0 0 0 / 0.17), 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 20px rgb(0 0 0 / 0.1);
+  --thumb: #fff;
+  --thumb-drop: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 1px 4px rgb(0 0 0 / 0.14);
+  --key: #fff;
+  --field: #fff;
+  --field-ring: inset 0 0 0 0.5px rgb(0 0 0 / 0.14);
+
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --glide: cubic-bezier(0.22, 1.1, 0.36, 1);
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1);
+    --glide: linear(0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%, 0.849 31.5%, 0.937 38.1%, 0.968 41.8%, 0.991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001 85.7%, 1);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #18181a;
+  --ink: #f4f4f6;
+  --ink-2: #afafb5;
+  --ink-3: #909097;
+  --line: rgb(255 255 255 / 0.1);
+  --fill: rgb(255 255 255 / 0.065);
+  --fill-2: rgb(255 255 255 / 0.12);
+  --side: rgb(30 31 35 / 0.7);
+  --rec: #ff453a;
+  --rec-ink: #ff8178;
+  --rec-fill: #d92d23;
+  --dot: #48484c;
+  --v0: #f4f4f6; --t0: #f4f4f6;
+  --v1: #ff9a40; --t1: #ffab61;
+  --v2: #2cc9a9; --t2: #43d6b8;
+  --v3: #6f8dff; --t3: #94aaff;
+  --v4: #f46bb5; --t4: #ff8cc8;
+  --v5: #a989ff; --t5: #bda3ff;
+  --v6: #4bb9f0; --t6: #72caf5;
+  --v7: #d2a44d; --t7: #deb565;
+  --v8: #94a9bb; --t8: #a9bccc;
+
+  --glass-fill: linear-gradient(rgb(78 78 82 / 0.66), rgb(58 58 62 / 0.62));
+  --glass-rim: inset 0 0 0 0.5px rgb(255 255 255 / 0.2), inset 0 1px 0.5px rgb(255 255 255 / 0.3), inset 0 -1px 0.5px rgb(255 255 255 / 0.1);
+  --glass-drop: 0 0 0 0.5px rgb(0 0 0 / 0.5), 0 10px 28px rgb(0 0 0 / 0.38);
+  --thumb: rgb(255 255 255 / 0.2);
+  --thumb-drop: inset 0 0.5px 0.5px rgb(255 255 255 / 0.25);
+  --key: #3a3a3e;
+  --field: rgb(0 0 0 / 0.26);
+  --field-ring: inset 0 0 0 0.5px rgb(255 255 255 / 0.18);
+}
+
+/* ---- Linux: the colours of GNOME. Windows: those of Windows 11 ---- */
+
+:root[data-os="linux"] {
+  --paper: #fafafb;
+  --ink: #2e2e33;
+  --ink-2: #5f5f66;
+  --ink-3: #65656c;
+  --line: rgb(0 0 6 / 0.1);
+  --fill: rgb(0 0 6 / 0.055);
+  --fill-2: rgb(0 0 6 / 0.09);
+  --side: #ebebed;
+  --solid: #fff;
+  --card: #fff;
+  --card-edge: 0 0 0 1px rgb(0 0 6 / 0.04), 0 1px 3px 1px rgb(0 0 6 / 0.06), 0 2px 6px 2px rgb(0 0 6 / 0.025);
+  --float: 0 0 0 1px rgb(0 0 6 / 0.07), 0 1px 5px 1px rgb(0 0 6 / 0.09), 0 4px 16px 4px rgb(0 0 6 / 0.07);
+  --thumb: #fff;
+  --thumb-drop: 0 1px 2px rgb(0 0 6 / 0.16), 0 0 0 1px rgb(0 0 6 / 0.03);
+  --field: rgb(0 0 6 / 0.055);
+  --field-ring: none;
+  --v0: #2a2a2f; --t0: #2a2a2f;
+  --r: 9px;
+  --r-pop: 15px;
+  --font: "Adwaita Sans", Inter, Cantarell, system-ui, sans-serif;
+}
+:root[data-os="linux"][data-theme="dark"] {
+  --paper: #222226;
+  --ink: #fff;
+  --ink-2: #b9b9bf;
+  --ink-3: #9b9ba2;
+  --line: rgb(255 255 255 / 0.1);
+  --fill: rgb(255 255 255 / 0.07);
+  --fill-2: rgb(255 255 255 / 0.11);
+  --side: #2e2e32;
+  --solid: #36363a;
+  --card: rgb(255 255 255 / 0.07);
+  --card-edge: 0 0 0 1px rgb(0 0 6 / 0.12);
+  --float: 0 0 0 1px rgb(0 0 6 / 0.5), inset 0 0 0 1px rgb(255 255 255 / 0.06), 0 4px 18px 4px rgb(0 0 6 / 0.3);
+  --thumb: rgb(255 255 255 / 0.17);
+  --thumb-drop: none;
+  --field: rgb(255 255 255 / 0.08);
+  --v0: #fff; --t0: #fff;
+}
+:root[data-os="windows"] {
+  --paper: #fbfbfb;
+  --ink: #1b1b1b;
+  --ink-2: #5b5b5b;
+  --ink-3: #666;
+  --line: rgb(0 0 0 / 0.08);
+  --fill: rgb(0 0 0 / 0.038);
+  --fill-2: rgb(0 0 0 / 0.062);
+  --ground: #f3f3f3;
+  --layer: rgb(255 255 255 / 0.62);
+  --solid: rgb(249 249 249 / 0.96);
+  --card: rgb(255 255 255 / 0.72);
+  --stroke: rgb(0 0 0 / 0.075);
+  --card-edge: inset 0 0 0 1px var(--stroke);
+  --float: 0 0 0 1px rgb(0 0 0 / 0.09), 0 8px 18px rgb(0 0 0 / 0.15);
+  --control: rgb(255 255 255 / 0.75);
+  --control-edge: inset 0 0 0 1px rgb(0 0 0 / 0.075), inset 0 -1px 0 rgb(0 0 0 / 0.14);
+  --thumb: #fff;
+  --thumb-drop: var(--control-edge);
+  --field: rgb(255 255 255 / 0.75);
+  --field-ring: inset 0 0 0 1px rgb(0 0 0 / 0.075), inset 0 -1px 0 rgb(0 0 0 / 0.5);
+  --v0: #1b1b1b; --t0: #1b1b1b;
+  --r: 4px;
+  --r-pop: 8px;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+:root[data-os="windows"][data-theme="dark"] {
+  --paper: #282828;
+  --ink: #fff;
+  --ink-2: #c8c8c8;
+  --ink-3: #a0a0a0;
+  --line: rgb(255 255 255 / 0.08);
+  --fill: rgb(255 255 255 / 0.05);
+  --fill-2: rgb(255 255 255 / 0.085);
+  --ground: #202020;
+  --layer: rgb(58 58 58 / 0.3);
+  --solid: rgb(44 44 44 / 0.965);
+  --card: rgb(255 255 255 / 0.05);
+  --stroke: rgb(0 0 0 / 0.22);
+  --float: 0 0 0 1px rgb(0 0 0 / 0.4), inset 0 0 0 1px rgb(255 255 255 / 0.07), 0 8px 18px rgb(0 0 0 / 0.34);
+  --control: rgb(255 255 255 / 0.065);
+  --control-edge: inset 0 0 0 1px rgb(255 255 255 / 0.07), inset 0 1px 0 rgb(255 255 255 / 0.03);
+  --thumb: rgb(255 255 255 / 0.12);
+  --field: rgb(255 255 255 / 0.05);
+  --field-ring: inset 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 -1px 0 rgb(255 255 255 / 0.55);
+  --v0: #fff; --t0: #fff;
+}

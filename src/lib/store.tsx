@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { api, errorText, useEvent, type ProviderId, type ProviderInfo, type Settings, type SystemStatus } from "./api";
-import { useChatGpt } from "./live";
+import { api, errorText, useEvent, type LocalTask, type ModelRef, type ProviderInfo, type Settings, type SystemStatus } from "./api";
+import { useChatGpt, useLocal } from "./live";
+import { setTheme } from "./theme";
 
 interface Store {
   settings: Settings;
@@ -49,6 +50,17 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
     }
   });
 
+  // A model has arrived on this computer and is used from now on. The backend has saved that; what
+  // waits here to be saved must not undo it.
+  useEvent<[LocalTask[], ModelRef]>("od://chosen", ([tasks, model]) => {
+    if (!latest.current) return;
+    const draft = structuredClone(latest.current);
+    if (tasks.includes("dictation")) draft.dictation.stt = model;
+    if (tasks.includes("meetings")) draft.meetings.stt = model;
+    latest.current = draft;
+    setSettings(draft);
+  });
+
   const update = useCallback(
     (fn: (draft: Settings) => void) => {
       const base = latest.current;
@@ -74,7 +86,7 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
 
   const theme = settings?.general.theme;
   useLayoutEffect(() => {
-    if (theme) document.documentElement.dataset.theme = theme;
+    if (theme) setTheme(theme);
   }, [theme]);
 
   if (!settings) return <>{fallback}</>;
@@ -91,11 +103,14 @@ export function providerName(providers: ProviderInfo[], id: string) {
   return providers.find((p) => p.id === id)?.name ?? id;
 }
 
-/** Whether there is a key, a sign-in or a server to use this provider with. */
-export function useUsable(): (id: ProviderId) => boolean {
+/** Whether a model can be used: there is a key, a sign-in or a server for it, or it is on this computer. */
+export function useUsable(): (model: Partial<ModelRef>) => boolean {
   const { settings, providers } = useStore();
   const chatgpt = useChatGpt();
-  return (id) => {
+  const local = useLocal();
+  return ({ provider: id, model }) => {
+    if (!id) return false;
+    if (id === "local") return model ? local.find(model)?.state === "here" : local.models.some((m) => m.kind === "speech" && m.state === "here");
     if (id === "chatgpt") return chatgpt?.access === "ready";
     const own = settings.providers[id];
     if (id === "custom") return own.base_url.trim().length > 0;

@@ -1,23 +1,22 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, useEvent, type ProviderId, type Status } from "../lib/api";
-import { useUpdate } from "../lib/live";
+import { api, useEvent, type ModelRef, type Status } from "../lib/api";
+import { useLocal, useUpdate } from "../lib/live";
 import { useNav } from "../lib/nav";
+import { computer } from "../lib/platform";
 import { useStore, useUsable } from "../lib/store";
-import { Button, Entry, Notice } from "./ui";
+import { Button, Link, Notice } from "./ui";
 
-function UpdateNotice() {
+/** At the top of the sidebar, when there is a newer version. */
+export function UpdateNews() {
   const { update, installing, percent, install, failure } = useUpdate();
   if (!update) return null;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <div className="flex-1">
-        {installing ? `Downloading OpenDictate ${update.version}${percent === null ? "…" : `, ${percent}%`}` : `OpenDictate ${update.version} is available.`}
-        {failure && <div className="text-amber">{failure}</div>}
-      </div>
-      <Button onClick={() => openUrl(update.url)}>What’s new</Button>
+    <div className="news" role="status">
+      <b>OpenDictate {update.version} is here</b>
+      <p>{failure ?? (installing ? (percent === null ? "Downloading…" : `Downloading, ${percent} %`) : <Link onClick={() => openUrl(update.url)}>What’s new</Link>)}</p>
       {update.can_install && (
-        <Button primary busy={installing} onClick={install}>
+        <Button busy={installing} onClick={install}>
           Update and restart
         </Button>
       )}
@@ -30,52 +29,56 @@ export function Issues({ page }: { page: "meetings" | "dictations" }) {
   const { settings, system, providers, refreshSystem, saveError } = useStore();
   const { go } = useNav();
   const usable = useUsable();
+  const local = useLocal();
   const [last, setLast] = useState<Status | null>(null);
   useEffect(() => void api.lastStatus().then(setLast), []);
   useEvent<Status>("od://status", setLast);
 
-  const name = (id: ProviderId) => providers.find((p) => p.id === id)?.name ?? id;
   const models = <Button onClick={() => go({ page: "settings", tab: "models" })}>Open Models</Button>;
-  const list: { text: ReactNode; action?: ReactNode }[] = [];
+  const list: { title: string; text?: ReactNode; action?: ReactNode }[] = [];
+  /** Why a model can't be used, if it can't. */
+  const missing = ({ provider, model }: ModelRef): string | null => {
+    if (usable({ provider, model })) return null;
+    if (provider !== "local") return `${providers.find((p) => p.id === provider)?.name ?? provider} isn’t set up.`;
+    const m = local.find(model);
+    if (!m) return "Its model isn’t known any more.";
+    if (m.state === "missing") return m.problem ?? `${m.name} isn’t on this ${computer} yet.`;
+    return m.state === "trying" ? `${m.name} is being tried out.` : `${m.name} is still being downloaded: ${Math.floor((m.done / m.size) * 100)} %.`;
+  };
+  const about = (title: string, model: ModelRef) => {
+    const text = missing(model);
+    if (text) list.push({ title, text, action: models });
+    return !!text;
+  };
 
-  if (saveError) list.push({ text: `Your settings could not be saved: ${saveError}` });
+  if (saveError) list.push({ title: "Your settings could not be saved", text: saveError });
   if (providers.length > 0) {
     if (page === "meetings") {
       const { stt, llm } = settings.meetings;
-      if (!usable(stt.provider)) list.push({ text: `Meetings can be recorded, but not written down: ${name(stt.provider)} isn’t set up.`, action: models });
-      else if (!usable(llm.provider)) list.push({ text: `Meetings are written down, but not summed up: ${name(llm.provider)} isn’t set up.`, action: models });
+      if (!about("Meetings can be recorded, but not written down", stt)) about("Meetings are written down, but not summed up", llm);
     } else {
       const d = settings.dictation;
-      if (!usable(d.stt.provider)) list.push({ text: `OpenDictate can’t write down what you say yet: ${name(d.stt.provider)} isn’t set up.`, action: models });
-      else if (d.polish && !usable(d.polish_model.provider))
-        list.push({ text: `What you say isn’t cleaned up: ${name(d.polish_model.provider)} isn’t set up.`, action: models });
+      if (!about("OpenDictate can’t write down what you say yet", d.stt) && d.polish) about("What you say isn’t cleaned up", d.polish_model);
     }
   }
   if (page === "dictations" && system) {
     const env = system.environment;
+    const general = <Button onClick={() => go({ page: "settings", tab: "general" })}>Open settings</Button>;
     if (env.os === "macos" && !env.accessibility)
       list.push({
-        text: "OpenDictate may not type into other apps yet, so what you say is only copied.",
+        title: "OpenDictate may not type into other apps yet",
+        text: "What you say is only copied.",
         action: <Button onClick={() => api.requestPermission("accessibility").then(refreshSystem)}>Allow…</Button>,
       });
-    else if (!system.injection_ok)
-      list.push({ text: "OpenDictate can’t type into other apps yet.", action: <Button onClick={() => go({ page: "settings", tab: "general" })}>Open settings</Button> });
-    if (!system.hotkeys.ok)
-      list.push({ text: `The shortcuts don’t work: ${system.hotkeys.message}`, action: <Button onClick={() => go({ page: "settings", tab: "general" })}>Open settings</Button> });
+    else if (!system.injection_ok) list.push({ title: "OpenDictate can’t type into other apps yet", action: general });
+    if (!system.hotkeys.ok) list.push({ title: "The shortcuts don’t work", text: system.hotkeys.message, action: general });
     if (last?.phase === "error" && last.retryable)
-      list.push({ text: `Your last recording was kept, but not written down: ${last.message}`, action: <Button onClick={() => api.trigger("retry")}>Try again</Button> });
+      list.push({ title: "Your last recording was kept, but not written down", text: last.message, action: <Button onClick={() => api.trigger("retry")}>Try again</Button> });
   }
 
-  return (
-    <Entry>
-      <div className="flex flex-col gap-3 pb-5 empty:hidden">
-        <UpdateNotice />
-        {list.map((i, n) => (
-          <Notice key={n} action={i.action}>
-            {i.text}
-          </Notice>
-        ))}
-      </div>
-    </Entry>
-  );
+  return list.map((i) => (
+    <Notice key={i.title} title={i.title} action={i.action}>
+      {i.text}
+    </Notice>
+  ));
 }

@@ -1,32 +1,96 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ContinueWithChatGpt, Welcome } from "../components/ChatGpt";
-import { Wave } from "../components/Wave";
-import { Area, Button, Choice, Entry, Link, Secret, Text, cx, useSay } from "../components/ui";
-import { WindowButtons } from "../components/WindowButtons";
-import { api, errorText, useEvent, type ModelRef, type ProviderId } from "../lib/api";
-import { firstModel } from "../lib/catalog";
+import { Hello } from "../components/Hello";
+import { Logo, Tick } from "../components/icons";
+import { percent } from "../components/ModelPicker";
+import { Page } from "../components/Page";
+import { Area, Button, cx, Link, Pick, Secret, Text, useSay } from "../components/ui";
+import { api, errorText, useEvent, type Account, type ModelRef } from "../lib/api";
+import { firstModel, localNote, recommended, size } from "../lib/catalog";
 import { isEnter } from "../lib/keys";
-import { useChatGpt } from "../lib/live";
+import { useChatGpt, useLocal } from "../lib/live";
 import { computer, isMac, trayName } from "../lib/platform";
-import { useStore } from "../lib/store";
+import { useStore, useUsable } from "../lib/store";
 import { HowTo } from "./Dictations";
+import { Meter } from "./settings/Microphone";
+import { Load } from "./settings/Models";
+import { Below } from "./settings/parts";
 
 type Step = "start" | "speech" | "text" | "microphone" | "typing" | "try";
-
 const NAMES: Record<Step, string> = { start: "Welcome", speech: "Speech", text: "Text", microphone: "Microphone", typing: "Typing", try: "Try it" };
 
-const SPEECH: { value: ProviderId; label: string; hint: string }[] = [
-  { value: "openrouter", label: "OpenRouter", hint: "One key for nearly all models. An hour of meetings costs about ten cents" },
-  { value: "groq", label: "Groq", hint: "Very quick, with a free allowance, but doesn’t tell voices apart" },
-  { value: "openai", label: "OpenAI", hint: "With a key from platform.openai.com" },
-  { value: "mistral", label: "Mistral", hint: "Voxtral, from Europe" },
-  { value: "custom", label: "My own server", hint: "Anything that speaks OpenAI’s protocol" },
-];
+type Speech = "local" | Exclude<Account, "chatgpt" | "anthropic" | "gemini">;
+type Writer = Exclude<Account, "groq" | "mistral"> | "nobody";
+
+const KEYS: Record<Exclude<Account, "chatgpt">, { name: string; hint: string }> = {
+  openrouter: { name: "OpenRouter", hint: "One key for nearly all models. An hour of meetings costs about ten cents." },
+  groq: { name: "Groq", hint: "Very quick, with a free allowance, but doesn’t tell voices apart." },
+  openai: { name: "OpenAI", hint: "With a key from platform.openai.com." },
+  mistral: { name: "Mistral", hint: "Voxtral, from Europe." },
+  anthropic: { name: "Anthropic", hint: "Claude, with a key from console.anthropic.com." },
+  gemini: { name: "Gemini", hint: "With a key from Google AI Studio." },
+  custom: { name: "My own server", hint: "Ollama, LM Studio, LocalAI, speaches: anything that speaks OpenAI’s protocol." },
+};
+
+/** One of several ways, with what it needs below it. */
+function Way({ name, hint, on, choose, children }: { name: string; hint: ReactNode; on: boolean; choose: () => void; children?: ReactNode }) {
+  return (
+    <div className="set way">
+      <button type="button" role="radio" aria-checked={on} className="opener" onClick={choose}>
+        <div>
+          <b>{name}</b>
+          <p>{hint}</p>
+        </div>
+        <span className="box">
+          <Tick />
+        </span>
+      </button>
+      {children && <Below open={on}>{children}</Below>}
+    </div>
+  );
+}
+
+/** The key of a provider, or the address of a server. */
+function KeyOf({ id, problem, onChange }: { id: Exclude<Account, "chatgpt">; problem: string | null; onChange: () => void }) {
+  const { settings, update, providers } = useStore();
+  const info = providers.find((p) => p.id === id);
+  const own = settings.providers[id];
+  return (
+    <>
+      <div className="fields">
+        {id === "custom" && (
+          <Text
+            aria-label="Address"
+            value={own.base_url}
+            placeholder={info?.base_url}
+            onChange={(e) => {
+              onChange();
+              update((s) => void (s.providers.custom.base_url = e.target.value));
+            }}
+          />
+        )}
+        <Secret
+          label="Key"
+          value={own.api_key}
+          placeholder={id === "custom" ? "Key, if it needs one" : `Paste the key${info?.key_hint ? `, ${info.key_hint}` : ""}`}
+          onChange={(v) => {
+            onChange();
+            update((s) => void (s.providers[id].api_key = v));
+          }}
+        />
+        {info?.key_url && !own.api_key && <Button onClick={() => openUrl(info.key_url)}>Get a key</Button>}
+      </div>
+      {problem && <p className="rec">{problem}</p>}
+    </>
+  );
+}
 
 export function Onboarding({ onDone }: { onDone: () => void }) {
-  const { settings, update, providers, system, refreshSystem } = useStore();
+  const { settings, update, system, refreshSystem } = useStore();
+  const usable = useUsable();
   const chatgpt = useChatGpt();
+  const local = useLocal();
   const say = useSay();
   const env = system?.environment;
   // Once shown, the step stays: granting the permission must not make it vanish.
@@ -37,32 +101,43 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState<Step>("start");
   const at = steps.indexOf(step);
   const next = () => (at === steps.length - 1 ? onDone() : setStep(steps[at + 1]));
-
-  // Speech: a provider and its key.
-  const [provider, setProvider] = useState<ProviderId>(settings.dictation.stt.provider);
-  const info = providers.find((p) => p.id === provider);
-  const own = settings.providers[provider];
   const [checking, setChecking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const connect = async () => {
+
+  // Who turns speech into text: a model on this computer, or a provider and its key.
+  const [speech, setSpeech] = useState<Speech>("local");
+  const best = recommended(local, settings.dictation.language);
+  const [other, setOther] = useState<string | null>(null);
+  const model = local.find(other ?? best?.id ?? "");
+  // Who writes: the user's ChatGPT plan is the first choice of whoever has one.
+  const signedIn = chatgpt?.access === "ready";
+  const [writer, setWriter] = useState<Writer>("chatgpt");
+  const setUp = (id: Speech | Writer) => id === "nobody" || (id === "local" ? !!model : id === "chatgpt" ? signedIn : usable({ provider: id }));
+
+  /** Lets a provider do what it can, once its key has been tried. */
+  const connect = async (id: Exclude<Account, "chatgpt">, jobs: { speech?: boolean; text?: boolean }) => {
+    const own = settings.providers[id];
+    await api.testProvider(id, own.api_key, own.base_url);
+    const known = jobs.text && !firstModel("command", id) ? await api.listModels(id, "llm").catch(() => []) : [];
+    const good = [/gpt-oss-120b/, /llama-3\.3-70b/, /gpt-oss/, /llama|qwen|mistral|gemma|kimi/];
+    const some = good.map((g) => known.find((m) => g.test(m.id))).find(Boolean)?.id ?? known[0]?.id;
+    update((s) => {
+      if (jobs.speech) {
+        s.dictation.stt = { provider: id, model: firstModel("dictation", id) };
+        s.meetings.stt = { provider: id, model: firstModel("meeting_speech", id) };
+      }
+      if (!jobs.text) return;
+      const quick = firstModel("command", id) || some;
+      const thorough = firstModel("meeting_text", id) || some;
+      if (quick) s.dictation.polish_model = s.command.llm = { provider: id, model: quick };
+      if (thorough) s.meetings.llm = { provider: id, model: thorough };
+    });
+  };
+  const attempt = async (f: () => Promise<void>) => {
     setChecking(true);
     setProblem(null);
     try {
-      await api.testProvider(provider, own.api_key, own.base_url);
-      const list = provider === "groq" || provider === "custom" ? await api.listModels(provider, "llm").catch(() => []) : [];
-      const good = [/gpt-oss-120b/, /llama-3\.3-70b/, /gpt-oss/, /llama|qwen|mistral|gemma|kimi/];
-      const some = good.map((g) => list.find((m) => g.test(m.id))).find(Boolean)?.id ?? list[0]?.id;
-      update((s) => {
-        s.dictation.stt = { provider, model: firstModel("dictation", provider) };
-        s.meetings.stt = { provider, model: firstModel("meeting_speech", provider) };
-        // Texts, too, unless the user's ChatGPT plan takes care of them.
-        const quick = firstModel("command", provider) || some;
-        const thorough = firstModel("meeting_text", provider) || some;
-        const free = (now: ModelRef) => !(signedIn && now.provider === "chatgpt");
-        if (quick && free(s.dictation.polish_model)) s.dictation.polish_model = { provider, model: quick };
-        if (quick && free(s.command.llm)) s.command.llm = { provider, model: quick };
-        if (thorough && free(s.meetings.llm)) s.meetings.llm = { provider, model: thorough };
-      });
+      await f();
       next();
     } catch (e) {
       setProblem(errorText(e));
@@ -70,201 +145,179 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       setChecking(false);
     }
   };
+  const speechDone = () => {
+    if (speech !== "local") {
+      // It can write as well, until the user chooses somebody else on the next page.
+      const writes = !signedIn;
+      if (writes) setWriter(speech === "groq" || speech === "mistral" ? "nobody" : speech);
+      return attempt(() => connect(speech, { speech: true, text: writes }));
+    }
+    if (!model) return;
+    const chosen: ModelRef = { provider: "local", model: model.id };
+    update((s) => {
+      s.dictation.stt = chosen;
+      s.meetings.stt = chosen;
+    });
+    api.localFetch(model.id, ["dictation", "meetings"]).catch((e) => say(errorText(e), true));
+    next();
+  };
+  const textDone = () => {
+    if (writer === "nobody" || writer === "chatgpt") return next();
+    return attempt(() => connect(writer, { text: true }));
+  };
 
-  // The microphone: on macOS the first look shows the system's question.
-  const [listening, setListening] = useState<boolean | "over">(false);
-  const [deaf, setDeaf] = useState<string | null>(null);
-  const [turn, setTurn] = useState(0);
-  const allowed = isMac ? env?.microphone : "granted";
-  // After a minute it ends by itself.
-  useEvent("od://mic-test-over", () => setListening("over"));
+  // The permission to type is given elsewhere.
   useEffect(() => {
-    if (step !== "microphone") return;
-    setDeaf(null);
-    api.micTest(true).then(
-      () => setListening(true),
-      (e) => setDeaf(errorText(e)),
-    );
-    return () => {
-      setListening(false);
-      api.micTest(false).catch(() => {});
-    };
-  }, [step, allowed, turn]);
-  useEffect(() => {
-    if ((step !== "microphone" || allowed === "granted") && step !== "typing") return;
+    if (step !== "typing") return;
     const id = window.setInterval(refreshSystem, 1000);
     return () => window.clearInterval(id);
-  }, [step, allowed, refreshSystem]);
-
+  }, [step, refreshSystem]);
   const [granting, setGranting] = useState(false);
+  const typing = isMac ? !!env?.accessibility : !!env?.uinput_access && !!env?.input_access;
+  const allow = async () => {
+    setGranting(true);
+    try {
+      if (isMac) await api.requestPermission("accessibility");
+      else say(await api.fixPermissions(true));
+      await refreshSystem();
+    } catch (e) {
+      say(errorText(e), true);
+    } finally {
+      setGranting(false);
+    }
+  };
+
   const [tried, setTried] = useState(false);
   const [text, setText] = useState("");
   useEvent("od://history", () => step === "try" && setTried(true));
+  // What the user has chosen may still be on its way.
+  const stt = settings.dictation.stt;
+  const awaited = stt.provider === "local" ? local.find(stt.model) : undefined;
+  const coming = awaited && awaited.state !== "here" ? awaited : undefined;
 
-  const ready = info ? (info.needs_key ? own.api_key.trim() : own.base_url.trim()) : "";
-  const signedIn = chatgpt?.access === "ready";
-  const typing = isMac ? !!env?.accessibility : !!env?.uinput_access;
+  const change = <T,>(set: (v: T) => void) => (v: T) => () => {
+    set(v);
+    setProblem(null);
+  };
+  const [bySpeech, byWriter] = [change(setSpeech), change(setWriter)];
+  const keys = <T extends string>(ids: (Exclude<Account, "chatgpt"> & T)[], now: T, choose: (v: T) => () => void) =>
+    ids.map((id) => (
+      <Way key={id} name={KEYS[id].name} hint={KEYS[id].hint} on={now === id} choose={choose(id)}>
+        <KeyOf id={id} problem={problem} onChange={() => setProblem(null)} />
+      </Way>
+    ));
 
-  const page: Record<Step, { title: string; body: ReactNode; go?: ReactNode; skip?: boolean }> = {
+  const page: Record<Step, { title: string; lead: ReactNode; body?: ReactNode; go: string; act?: () => void; ready?: boolean; later?: boolean }> = {
     start: {
       title: "OpenDictate writes down what is said",
-      body: (
-        <>
-          <p>What you say, typed into any app. What you want done with a text, spoken instead of typed. And meetings: who said what, what was decided, and who does what by when.</p>
-          <p className="mt-3">It works with AI models of your choice. Setting them up takes about two minutes.</p>
-        </>
-      ),
+      lead: "What you say, typed into any app. What you want done with a text, spoken instead of typed. And meetings: who said what, what was decided, and who does what by when.",
+      body: <Hello />,
       go: "Set it up",
     },
     speech: {
       title: "Who should turn speech into text?",
+      lead: `A model on this ${computer} costs nothing, works without the internet, and what you say stays here. A provider spares you the download.`,
       body: (
-        <>
-          <p>You need a key from one of these providers. It is kept on this {computer} and only sent to that provider.</p>
-          <div className="mt-4 text-base">
-            <Choice
-              value={provider}
-              onChange={(v) => {
-                setProvider(v);
-                setProblem(null);
-              }}
-              options={SPEECH}
-            />
-          </div>
-          <div className="mt-4 flex max-w-[480px] flex-col gap-2 text-base">
-            {provider === "custom" && (
-              <Text className="font-mono text-small" aria-label="Address" value={own.base_url} placeholder={info?.base_url} onChange={(e) => update((s) => void (s.providers.custom.base_url = e.target.value))} />
+        <div className="card" role="radiogroup" aria-label="Who should turn speech into text?">
+          <Way
+            name={`This ${computer}`}
+            hint={model ? `${model.name}${model.state === "here" ? "" : `, ${size(model.size)} to download`}. No account, no key.` : "No account, no key."}
+            on={speech === "local"}
+            choose={bySpeech("local")}
+          >
+            {model && (
+              <div className="fields">
+                <Pick
+                  label="Model"
+                  value={model.id}
+                  onChange={setOther}
+                  options={local.models
+                    .filter((m) => m.kind === "speech")
+                    .map((m) => ({ value: m.id, label: m.name, note: `${m === best ? "Recommended here. " : ""}${localNote(m.id) ?? m.by}. ${m.state === "here" ? "Here already" : size(m.size)}` }))}
+                />
+              </div>
             )}
-            <div className="flex items-center gap-3">
-              <Secret
-                label="Key"
-                value={own.api_key}
-                placeholder={provider === "custom" ? "Key, if it needs one" : `Key${info?.key_hint ? `, ${info.key_hint}` : ""}`}
-                onChange={(v) => {
-                  setProblem(null);
-                  update((s) => void (s.providers[provider].api_key = v));
-                }}
-              />
-              {info?.key_url && (
-                <Link className="shrink-0" onClick={() => openUrl(info.key_url)}>
-                  Get a key
-                </Link>
-              )}
-            </div>
-            {problem && <p className="text-amber">{problem}</p>}
-          </div>
-        </>
+          </Way>
+          {keys<Speech>(["openrouter", "groq", "openai", "mistral", "custom"], speech, bySpeech)}
+        </div>
       ),
-      go: "Continue",
-      skip: true,
+      go: speech === "local" && model && model.state === "missing" ? "Download and go on" : "Go on",
+      act: speechDone,
+      ready: setUp(speech),
+      later: true,
     },
     text: {
       title: "Who should write?",
+      lead: "Cleaning up what you say, changing texts and summing up meetings is a job for a language model.",
       body: (
-        <>
-          <p>
-            Cleaning up what you say, changing texts and summing up meetings is a job for a language model. If you have a ChatGPT plan, OpenDictate can use the usage that is included in it, at no
-            extra cost.
-          </p>
-          <div className="mt-5 text-base">
-            {signedIn ? (
-              <p>
-                Signed in{chatgpt?.email && ` as ${chatgpt.email}`}. <span className="text-ink-2">You can change what it is used for under Settings, Models.</span>
-              </p>
-            ) : (
-              <ContinueWithChatGpt />
-            )}
-          </div>
-          {!signedIn && ready && <p className="mt-4 text-base text-ink-2">Or go on without: then {info?.name} does this, too.</p>}
-        </>
+        <div className="card" role="radiogroup" aria-label="Who should write?">
+          <Way name="My ChatGPT plan" hint="With the usage that is included in it, at no extra cost." on={writer === "chatgpt"} choose={byWriter("chatgpt")}>
+            <div className="fields">
+              {signedIn ? (
+                <span className="fine">
+                  <Tick />
+                  Signed in{chatgpt?.email && ` as ${chatgpt.email}`}
+                </span>
+              ) : (
+                <ContinueWithChatGpt />
+              )}
+            </div>
+          </Way>
+          {keys<Writer>(["openrouter", "anthropic", "openai", "gemini", "custom"], writer, byWriter)}
+          <Way name="Nobody for now" hint="You get exactly what was heard, and meetings are written down but not summed up. You can change that at any time." on={writer === "nobody"} choose={byWriter("nobody")} />
+        </div>
       ),
-      go: "Continue",
+      go: "Go on",
+      act: textDone,
+      ready: setUp(writer),
+      later: writer !== "nobody",
     },
-    microphone: {
-      title: "Say something",
-      body: (
-        <>
-          <p>The line should move while you speak.</p>
-          <div className="mt-5 flex h-10 items-center">
-            {deaf ? (
-              <p className="text-base text-amber">
-                {deaf} {isMac && allowed !== "undetermined" && <Link onClick={() => api.openPrivacySettings("microphone")}>Open System Settings</Link>}
-              </p>
-            ) : listening === "over" ? (
-              <Link className="text-base" onClick={() => setTurn(turn + 1)}>
-                Listen again
-              </Link>
-            ) : (
-              listening && <Wave event="od://mic-level" bars={60} height={36} />
-            )}
-          </div>
-        </>
-      ),
-      go: "Continue",
-    },
+    microphone: { title: "Say something", lead: "The line should move while you speak.", body: <Meter auto />, go: "Go on" },
     typing: {
       title: "Let OpenDictate type for you",
-      body: isMac ? (
-        <>
-          <p>
-            To put your words into other apps, to read the text you select, and to use a single key such as Right ⌘, OpenDictate has to be allowed in System Settings under Privacy & Security,
-            Accessibility.
-          </p>
-          <div className="mt-5 flex items-center gap-4 text-base">
-            {typing ? (
-              <p>Allowed. Everything is ready.</p>
-            ) : (
-              <>
-                <Button primary onClick={() => api.requestPermission("accessibility").catch((e) => say(errorText(e), true))}>
-                  Allow…
-                </Button>
-                <Link onClick={() => api.openPrivacySettings("accessibility")}>Open System Settings</Link>
-              </>
-            )}
-          </div>
-        </>
+      lead: isMac
+        ? "To put your words into other apps, to read the text you select, and to use a single key such as Right ⌘, OpenDictate has to be allowed in System Settings under Privacy & Security, Accessibility."
+        : "To put your words into other apps, OpenDictate acts as a keyboard. To use a single key such as Right Ctrl, it has to read yours. You will be asked for your password once.",
+      body: typing ? (
+        <p className="fine">
+          <Tick />
+          Allowed. Everything is ready.
+        </p>
       ) : (
-        <>
-          <p>To put your words into other apps, OpenDictate acts as a keyboard. To use a single key such as Right Ctrl, it has to read yours. You will be asked for your password once.</p>
-          <div className="mt-5 text-base">
-            {typing && env?.input_access ? (
-              <p>Allowed. Everything is ready.</p>
-            ) : (
-              <Button
-                primary
-                busy={granting}
-                onClick={async () => {
-                  setGranting(true);
-                  try {
-                    say(await api.fixPermissions(true));
-                    await refreshSystem();
-                  } catch (e) {
-                    say(errorText(e), true);
-                  } finally {
-                    setGranting(false);
-                  }
-                }}
-              >
-                Allow…
-              </Button>
-            )}
-          </div>
-        </>
+        <p className="control">
+          <Button primary busy={granting} onClick={allow}>
+            Allow…
+          </Button>
+          {isMac && <Button onClick={() => api.openPrivacySettings("accessibility")}>Open System Settings</Button>}
+        </p>
       ),
-      go: typing ? "Continue" : "Not now",
+      go: typing ? "Go on" : "Not now",
     },
     try: {
-      title: "Try it",
+      title: coming ? "Nearly there" : "Try it",
+      lead: coming ? (
+        coming.state === "missing" ? (
+          <>
+            {coming.name} isn’t here yet. {coming.problem} <Link onClick={() => api.localFetch(coming.id, ["dictation", "meetings"])}>Try again</Link>
+          </>
+        ) : (
+          `${coming.name} is ${coming.state === "trying" ? "being tried out" : "on its way"}. You can close this and go on with something else: it is downloaded all the same.`
+        )
+      ) : (
+        <HowTo />
+      ),
       body: (
         <>
-          <HowTo />
-          <div className="mt-4">
-            <Area autoFocus minRows={5} className="text-read" value={text} placeholder="Your words appear here." aria-label="Try it here" onChange={(e) => setText(e.target.value)} />
-          </div>
-          <p className="mt-3 text-base text-ink-2">
-            {tried ? "That’s it. " : ""}
-            {isMac ? "OpenDictate stays in the menu bar when you close this window" : `OpenDictate stays in the ${trayName} when you close this window`}, and the shortcut works everywhere. Meetings are recorded from
-            there, or from the button at the top right.
+          {coming && coming.state !== "missing" && (
+            <p className="coming">
+              <Load model={coming} />
+              {coming.state === "trying" ? "Trying it out" : `${size(coming.done)} of ${size(coming.size)}`}
+            </p>
+          )}
+          {!coming && <Area autoFocus minRows={5} value={text} placeholder="Your words appear here." aria-label="Try it here" onChange={(e) => setText(e.target.value)} />}
+          <p className="hint">
+            {tried ? "That’s it. " : ""}OpenDictate stays in the {trayName} when you close this window, and the shortcut works everywhere. Meetings are recorded from there, or with the button at the
+            bottom left.
           </p>
         </>
       ),
@@ -272,16 +325,32 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     },
   };
   const p = page[step];
+  const act = p.act ?? next;
+  const can = p.ready !== false && !checking;
+
+  /** What has come out of the steps. */
+  const result = (s: Step): string => {
+    switch (s) {
+      case "speech":
+        return coming ? `${coming.name}, ${coming.state === "coming" ? percent(coming) : coming.state === "trying" ? "nearly there" : "not here yet"}` : usable(stt) ? (awaited?.name ?? KEYS[stt.provider as "openrouter"]?.name ?? "") : "Not set up";
+      case "text":
+        return usable(settings.command.llm) ? (settings.command.llm.provider === "chatgpt" ? "ChatGPT" : (KEYS[settings.command.llm.provider as "openrouter"]?.name ?? "")) : "Nobody for now";
+      case "microphone":
+        return env?.microphone === "granted" || !isMac ? "Allowed" : "Not allowed yet";
+      case "typing":
+        return typing ? "Allowed" : "Not allowed yet";
+      default:
+        return "";
+    }
+  };
 
   // Return does what the button does.
-  const act = step === "speech" ? connect : next;
   const enter = useRef(act);
   enter.current = act;
-  const can = step !== "speech" || (!!ready && !checking);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!isEnter(e) || e.shiftKey || !can) return;
-      if ((e.target as HTMLElement).closest("textarea, button")) return;
+      if ((e.target as HTMLElement).closest("textarea, button, .menu, dialog")) return;
       e.preventDefault();
       enter.current();
     };
@@ -290,36 +359,41 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   }, [can]);
 
   return (
-    <div className="frame">
+    <>
       <Welcome />
-      <header data-tauri-drag-region className="flex h-[52px] shrink-0 items-center justify-end pr-2">
-        {!isMac && <WindowButtons />}
-      </header>
-      <main className="min-h-0 flex-1 overflow-y-auto pb-10">
-        <Entry
-          className="pt-[10vh]"
-          aside={
-            <ol className="flex flex-col gap-1.5 pt-[5px]">
-              {steps.map((s, i) => (
-                <li key={s}>
-                  <button type="button" disabled={i >= at} aria-current={i === at ? "step" : undefined} className={cx(i === at ? "font-medium" : i < at ? "text-ink-2 hover:text-ink" : "text-ink-3")} onClick={() => setStep(s)}>
-                    {NAMES[s]}
-                  </button>
-                </li>
-              ))}
-            </ol>
-          }
-        >
-          <h1 className="text-title font-semibold">{p.title}</h1>
-          <div className="mt-3 max-w-[60ch] text-read">{p.body}</div>
-          <div className="mt-8 flex items-center gap-4">
+      <div className="side" data-view="welcome">
+        <div className="bar" data-tauri-drag-region>
+          {!isMac && (
+            <span className="brand" data-tauri-drag-region>
+              <Logo />
+              OpenDictate
+            </span>
+          )}
+        </div>
+        <nav className="list" aria-label="Steps">
+          {steps.map((s, i) => (
+            <button key={s} type="button" className={cx("row", i > at && "ahead")} disabled={i > at} aria-current={i === at ? "step" : undefined} onClick={() => setStep(s)}>
+              <b>{NAMES[s]}</b>
+              {i < at && result(s) && <span className="sub">{result(s)}</span>}
+            </button>
+          ))}
+        </nav>
+      </div>
+      <Page key={step} view="welcome" top={<b className="small">{NAMES[step]}</b>}>
+        <article className="doc narrow settings welcome">
+          <header>
+            <h1>{p.title}</h1>
+          </header>
+          <div className="lead">{p.lead}</div>
+          {p.body}
+          <div className="go-on">
             <Button primary={step !== "typing" || typing} busy={checking} disabled={!can} onClick={act}>
               {checking ? "Checking…" : p.go}
             </Button>
-            {p.skip && <Link onClick={next}>Later</Link>}
+            {p.later && <Button onClick={next}>Later</Button>}
           </div>
-        </Entry>
-      </main>
-    </div>
+        </article>
+      </Page>
+    </>
   );
 }

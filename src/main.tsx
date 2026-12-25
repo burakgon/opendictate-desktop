@@ -2,11 +2,17 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { follow } from "./lib/live";
-import { isMac } from "./lib/platform";
-import "./styles.css";
+import { isMac, os } from "./lib/platform";
+import { setTheme } from "./lib/theme";
+import "./styles/index.css";
 
-// macOS draws the frame of the window and its buttons itself.
-if (isMac) document.documentElement.classList.add("mac");
+// What the window is made of: glass on macOS, the system's own where there is some, and solid
+// surfaces elsewhere. See src/styles.
+const root = document.documentElement;
+root.dataset.os = os;
+if (!isMac) root.dataset.matt = "";
+else root.dataset.glass = CSS.supports("-apple-visual-effect", "-apple-system-glass-material") ? "sys" : "blur";
+setTheme("system");
 
 // The web view's own menu only makes sense where there is text to work with.
 window.addEventListener("contextmenu", (e) => {

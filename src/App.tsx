@@ -1,71 +1,24 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef } from "react";
 import { Welcome } from "./components/ChatGpt";
-import { Back } from "./components/icons";
-import { Recorder, RecordingProvider, useRecording } from "./components/Recorder";
-import { FIND } from "./components/Sheet";
-import { IconButton, Messages, cx } from "./components/ui";
+import { askToFind } from "./components/Find";
+import { RecordingProvider, useRecording } from "./components/Recorder";
+import { Side } from "./components/Side";
+import { Messages } from "./components/ui";
 import { WindowButtons } from "./components/WindowButtons";
 import { useEvent } from "./lib/api";
-import { useNow } from "./lib/live";
-import { NavProvider, routeOf, useNav, type Route } from "./lib/nav";
+import { useBriefs, useNow } from "./lib/live";
+import { NavProvider, routeOf, useNav } from "./lib/nav";
 import { isMac } from "./lib/platform";
 import { StoreProvider, useStore } from "./lib/store";
 import { Dictations } from "./pages/Dictations";
 import { MeetingPage } from "./pages/Meeting";
-import { Meetings } from "./pages/Meetings";
+import { Nothing } from "./pages/Nothing";
 import { Onboarding } from "./pages/Onboarding";
 import { SettingsPage } from "./pages/Settings";
 
-const PAGES: { name: string; to: Route; is: (r: Route) => boolean }[] = [
-  { name: "Meetings", to: { page: "meetings" }, is: (r) => r.page === "meetings" || r.page === "meeting" },
-  { name: "Dictations", to: { page: "dictations" }, is: (r) => r.page === "dictations" },
-  { name: "Settings", to: { page: "settings", tab: "dictation" }, is: (r) => r.page === "settings" },
-];
-
-function Bar() {
-  const { route, go, back } = useNav();
-  return (
-    <header
-      data-tauri-drag-region
-      className="entry relative z-10 h-[52px] shrink-0 items-center"
-      // Double-clicking a drag region already zooms the window on macOS.
-      onDoubleClick={isMac ? undefined : (e) => e.target === e.currentTarget && getCurrentWindow().toggleMaximize()}
-    >
-      <div data-tauri-drag-region className="flex justify-end pr-3">
-        {route.page === "meeting" && (
-          <IconButton label="Back" onClick={back}>
-            <Back />
-          </IconButton>
-        )}
-      </div>
-      <div data-tauri-drag-region className={cx("flex items-center pl-[18px]", isMac ? "pr-4" : "pr-2")}>
-        <nav className="flex gap-1">
-          {PAGES.map((p) => {
-            const here = p.is(route);
-            return (
-              <button
-                key={p.name}
-                type="button"
-                aria-current={here ? "page" : undefined}
-                className={cx("rounded-md px-2.5 py-1", here ? "font-medium text-ink" : "text-ink-2 hover:text-ink")}
-                onClick={() => go(p.to)}
-              >
-                {p.name}
-              </button>
-            );
-          })}
-        </nav>
-        <div data-tauri-drag-region className="h-8 flex-1" />
-        <Recorder />
-        {!isMac && <WindowButtons />}
-      </div>
-    </header>
-  );
-}
-
+/** What the menus, the command line and the shortcuts of this window ask for. */
 function Commands() {
-  const { route, go, back } = useNav();
+  const { route, go, back, leave } = useNav();
   const { record, stop, open } = useRecording();
   const running = useNow((n) => !!n);
 
@@ -74,11 +27,7 @@ function Commands() {
     if (name === "record-room") return void (running || record("room"));
     if (name === "record-stop") return void (running && stop());
     if (name === "import") return void open();
-    if (name === "find") {
-      if (route.page === "settings") go({ page: "meetings" });
-      window.setTimeout(() => window.dispatchEvent(new Event(FIND)), 30);
-      return;
-    }
+    if (name === "find") return void askToFind();
     const to = routeOf(name);
     if (to) go(to);
   };
@@ -89,7 +38,7 @@ function Commands() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement).closest?.("input, textarea, [contenteditable]");
-      if (e.key === "Escape" && !typing && route.page === "meeting" && !document.querySelector("dialog")) return back();
+      if (e.key === "Escape" && !typing && route.page === "settings" && !document.querySelector("dialog, .menu")) return leave();
       if ((isMac ? e.metaKey : e.ctrlKey) && e.key === "[") return back();
       // On a Mac the rest is in the menu bar.
       if (isMac || !e.ctrlKey || e.altKey) return;
@@ -101,37 +50,48 @@ function Commands() {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [route, back]);
+  }, [route, back, leave]);
   return null;
 }
 
 function Shell() {
   const { settings, update } = useStore();
   const { route } = useNav();
+  const briefs = useBriefs();
+  // The meeting that was looked at last is still there after a visit to the settings.
+  const last = useRef<string | null>(null);
+  if (route.page === "meeting") last.current = route.id;
   if (!settings.onboarded) return <Onboarding onDone={() => update((s) => void (s.onboarded = true))} />;
+
+  const known = briefs?.find((b) => b.id === last.current) ?? briefs?.[0];
+  const current = route.page === "meeting" ? route.id : (known?.id ?? null);
+  const page = () => {
+    if (route.page === "dictations") return <Dictations />;
+    if (route.page === "settings") return <SettingsPage key={route.tab} tab={route.tab} find={route.find} />;
+    if (current) return <MeetingPage key={current} id={current} line={route.page === "meeting" ? route.line : undefined} />;
+    return briefs ? <Nothing /> : <div className="main" />;
+  };
   return (
     <RecordingProvider>
       <Commands />
       <Welcome />
-      <div className="frame">
-        <Bar />
-        {route.page === "meetings" && <Meetings />}
-        {route.page === "meeting" && <MeetingPage key={route.id} id={route.id} line={route.line} />}
-        {route.page === "dictations" && <Dictations />}
-        {route.page === "settings" && <SettingsPage tab={route.tab} />}
-      </div>
+      <Side current={current} />
+      {page()}
     </RecordingProvider>
   );
 }
 
 export default function App() {
   return (
-    <Messages>
-      <StoreProvider fallback={<div className="frame" />}>
-        <NavProvider>
-          <Shell />
-        </NavProvider>
-      </StoreProvider>
-    </Messages>
+    <div className="win">
+      <Messages>
+        <StoreProvider fallback={<div className="main" />}>
+          <NavProvider>
+            <Shell />
+          </NavProvider>
+          {!isMac && <WindowButtons />}
+        </StoreProvider>
+      </Messages>
+    </div>
   );
 }

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Marked } from "../../components/Sheet";
-import { Popover, cx } from "../../components/ui";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Marked } from "../../components/Find";
+import { cx, Mark, Popover } from "../../components/ui";
 import type { Line, Meeting } from "../../lib/api";
 import { clock } from "../../lib/format";
+import { colour, coloursOf } from "../../lib/voices";
 import { PersonMenu } from "./People";
 import { usePlayer, usePosition } from "./player";
 
@@ -24,11 +25,13 @@ function turns(lines: Line[]): Turn[] {
   return out;
 }
 
+/** `live`: more of it is still to come. */
 export function Transcript({ meeting, query = "", show, live }: { meeting: Meeting; query?: string; show?: number; live?: boolean }) {
   const { lines, speakers } = meeting;
   const player = usePlayer();
   const all = useMemo(() => turns(lines), [lines]);
   const people = useMemo(() => new Map(speakers.map((s) => [s.id, s])), [speakers]);
+  const colours = useMemo(() => coloursOf(speakers), [speakers]);
   const current = usePosition((secs) => {
     if (!player.ready || secs === 0) return -1;
     return lines.findIndex((l) => secs >= l.start - 0.05 && secs < l.end + 0.3);
@@ -50,60 +53,51 @@ export function Transcript({ meeting, query = "", show, live }: { meeting: Meeti
     if (current < 0 || !player.playing) return;
     const el = root.current?.querySelector(`[data-line="${current}"]`);
     const box = el?.getBoundingClientRect();
-    if (box && box.top > window.innerHeight - 140 && box.top < window.innerHeight + 260) el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (box && box.top > window.innerHeight - 190 && box.top < window.innerHeight + 260) el?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [current, player.playing]);
 
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return (
-    <div ref={root} className="text-read">
+    <div ref={root}>
       {all.map((t, n) => {
         const person = t.speaker === null ? null : (people.get(t.speaker) ?? null);
+        const who = person ? colours.get(person.id) : undefined;
         const said = lines.slice(t.from, t.to);
+        // The name is there already, but this passage may still be someone else's.
         const same = n > 0 && all[n - 1].speaker === t.speaker;
         return (
-          <div key={t.from} className={cx("entry group", same ? "pt-1" : "pt-3.5 first:pt-0")}>
-            <div className="aside flex items-baseline justify-end gap-2 text-base leading-[24px]">
+          <div key={t.from} className={cx("turn", same && "same")} style={{ "--c": colour(who) } as CSSProperties}>
+            <p className="name">
               <Popover
-                className="w-[290px]"
+                className="person"
+                most={640}
                 button={(props) => (
-                  <button
-                    {...props}
-                    type="button"
-                    className={cx(
-                      "min-w-0 truncate font-medium hover:text-link",
-                      person && !person.known && !person.me && "text-ink-2",
-                      // The name is there already, but this passage may still be someone else's.
-                      same && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100",
-                    )}
-                  >
-                    {person ? (person.me ? "You" : person.label) : "Unclear"}
+                  <button {...props} type="button" className={cx("of", person && !person.known && !person.me && "asks")}>
+                    <Mark who={who} />
+                    <b style={{ color: colour(who, "t") }}>{person ? (person.me ? "You" : person.label) : "Unclear"}</b>
                   </button>
                 )}
               >
                 {(close) => <PersonMenu meeting={meeting} person={person} turn={[t.from, t.to]} close={close} />}
               </Popover>
-              <button
-                type="button"
-                className="shrink-0 tabular-nums text-ink-3 enabled:hover:text-link"
-                disabled={!player.ready}
-                title={player.ready ? "Play from here" : undefined}
-                onClick={() => player.play(said[0].start)}
-              >
+              <button type="button" className="at" disabled={!player.ready} title={player.ready ? "Play from here" : undefined} onClick={() => player.play(said[0].start)}>
                 {clock(said[0].start)}
               </button>
-            </div>
-            <div className="main selectable">
+            </p>
+            <p className="selectable">
               {said.map((l, i) => {
                 const at = t.from + i;
                 const hit = words.some((w) => l.text.toLowerCase().includes(w));
                 return (
-                  <span key={at} data-line={at} data-hit={hit ? "" : undefined} className={cx("rounded-[2px]", (at === current || at === lit) && "bg-accent/15")}>
-                    {words.length ? <Marked text={l.text} query={query} /> : l.text}{" "}
+                  <span key={at}>
+                    <span data-line={at} data-hit={hit ? "" : undefined} className={cx("line", (at === current || at === lit) && "on")}>
+                      {words.length ? <Marked text={l.text} query={query} /> : l.text}
+                    </span>
+                    {live && at === lines.length - 1 && <i className="caret" />}{" "}
                   </span>
                 );
               })}
-              {live && t.to === lines.length && <span className="caret" />}
-            </div>
+            </p>
           </div>
         );
       })}
