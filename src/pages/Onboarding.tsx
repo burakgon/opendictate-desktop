@@ -272,7 +272,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       ready: setUp(writer),
       later: writer !== "nobody",
     },
-    microphone: { title: "Say something", lead: "The line should move while you speak.", body: <Meter auto />, go: "Go on" },
+    microphone: { title: "Say something", lead: "OpenDictate only listens while you dictate or record.", body: <Meter auto />, go: "Go on" },
     typing: {
       title: "Let OpenDictate type for you",
       lead: isMac
