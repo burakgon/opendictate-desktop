@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use crate::meetings::summary::Template;
+use crate::{meetings::summary::Template, providers::Reasoning};
 
 pub const DEFAULT_COMMAND_PROMPT_SELECTION: &str = "You are OpenDictate, a voice-driven text assistant built into the user's desktop. \
 The user has selected some text and spoken an instruction about it. Apply the instruction to the selected text and return ONLY the text that should replace the selection. \
@@ -106,6 +106,8 @@ pub struct DictationSettings {
     /// Run the transcript through an LLM to fix punctuation and remove filler words.
     pub polish: bool,
     pub polish_model: ModelRef,
+    /// How much that model may think.
+    pub polish_reasoning: Reasoning,
     /// Empty = the built-in prompt (so improvements reach everyone who didn't customise it).
     pub polish_prompt: String,
     pub replacements: Vec<Replacement>,
@@ -121,6 +123,7 @@ impl Default for DictationSettings {
             vocabulary: String::new(),
             polish: false,
             polish_model: ModelRef::new("openrouter", "anthropic/claude-haiku-5.5"),
+            polish_reasoning: Reasoning::Off,
             polish_prompt: String::new(),
             replacements: vec![],
             trailing_space: true,
@@ -163,8 +166,8 @@ fn qa(id: &str, name: &str, prompt: &str, icon: &str) -> QuickAction {
 pub struct CommandSettings {
     pub enabled: bool,
     pub llm: ModelRef,
-    /// How much the language model may "think" (applies to commands and smart formatting).
-    pub reasoning: crate::providers::Reasoning,
+    /// How much that model may think.
+    pub reasoning: Reasoning,
     /// Start a dictation with this word ("Jarvis, make this formal") to run it as a command.
     pub trigger_word: String,
     pub selection_method: SelectionMethod,
@@ -179,7 +182,7 @@ impl Default for CommandSettings {
         Self {
             enabled: true,
             llm: ModelRef::new("openrouter", "anthropic/claude-haiku-5.5"),
-            reasoning: crate::providers::Reasoning::Off,
+            reasoning: Reasoning::Off,
             trigger_word: String::new(),
             selection_method: SelectionMethod::Copy,
             prompt_selection: String::new(),
@@ -219,7 +222,9 @@ pub struct MeetingSettings {
     pub stt: ModelRef,
     /// Writes the record and answers questions about it.
     pub llm: ModelRef,
-    /// The language people speak: ISO-639-1 code, or "auto".
+    /// How much that model may think about a record.
+    pub reasoning: Reasoning,
+    /// The language people speak: ISO-639-1 code, or "auto"; empty = the same as in dictations.
     pub language: String,
     /// The language of the record, by its English name; empty = the one people spoke.
     pub record_language: String,
@@ -248,7 +253,8 @@ impl Default for MeetingSettings {
         Self {
             stt: ModelRef::new(MEETING_STT[0].0, MEETING_STT[0].1),
             llm: ModelRef::new(MEETING_LLM[0].0, MEETING_LLM[0].1),
-            language: "auto".into(),
+            reasoning: Reasoning::Medium,
+            language: String::new(),
             record_language: String::new(),
             my_name: String::new(),
             template: "auto".into(),
@@ -427,7 +433,7 @@ fn or_default<'a>(value: &'a str, default: &'a str) -> &'a str {
 }
 
 /// Bumped when settings need migrating; see [`Settings::migrate`].
-pub const SETTINGS_VERSION: u32 = 3;
+pub const SETTINGS_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -494,8 +500,21 @@ impl Settings {
             // There was only a dark theme, whatever was stored.
             self.general.theme = "system".into();
         }
+        if self.version < 4 {
+            // One level used to be for both, and each had a language of its own.
+            self.dictation.polish_reasoning = self.command.reasoning;
+            if self.meetings.language == self.dictation.language {
+                self.meetings.language.clear();
+            }
+        }
         self.version = SETTINGS_VERSION;
         self
+    }
+
+    /// The language people speak in dictations or in meetings; `None` = whatever it is.
+    pub fn language(&self, meetings: bool) -> Option<&str> {
+        let own = Some(self.meetings.language.as_str()).filter(|l| meetings && !l.is_empty());
+        own.or(Some(&self.dictation.language)).filter(|l| !l.is_empty() && *l != "auto")
     }
 
     pub fn polish_prompt(&self) -> &str {
@@ -608,6 +627,28 @@ mod tests {
         // Chosen later: kept.
         let m = load(r#"{"version": 3, "providers": {"groq": {"api_key": "k"}}, "meetings": {"keep_audio_days": null}}"#);
         assert_eq!((m.stt.provider.as_str(), m.keep_audio_days), ("openrouter", None));
+    }
+
+    #[test]
+    fn every_job_thinks_for_itself() {
+        let dir = std::env::temp_dir().join(format!("od-thinking-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let load = |text: &str| {
+            fs::write(dir.join("s.json"), text).unwrap();
+            Settings::load(&dir.join("s.json"))
+        };
+        // There used to be one level for clean-up and commands.
+        let s = load(r#"{"version": 3, "command": {"reasoning": "high"}, "dictation": {"language": "tr"}, "meetings": {"language": "tr"}}"#);
+        assert_eq!((s.dictation.polish_reasoning, s.command.reasoning, s.meetings.reasoning), (Reasoning::High, Reasoning::High, Reasoning::Medium));
+        assert_eq!((s.meetings.language.as_str(), s.language(true), s.language(false)), ("", Some("tr"), Some("tr")));
+        // From then on each has its own.
+        let s = load(r#"{"version": 4, "command": {"reasoning": "high"}, "dictation": {"language": "tr"}, "meetings": {"language": "auto"}}"#);
+        assert_eq!(s.dictation.polish_reasoning, Reasoning::Off);
+        assert_eq!((s.language(true), s.language(false)), (None, Some("tr")));
+        // Meetings in another language stay that way.
+        let s = load(r#"{"version": 3, "dictation": {"language": "de"}, "meetings": {"language": "auto"}}"#);
+        assert_eq!((s.language(true), s.language(false)), (None, Some("de")));
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

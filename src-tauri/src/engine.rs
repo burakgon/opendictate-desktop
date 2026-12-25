@@ -35,7 +35,7 @@ use crate::{
     meetings::{self, Meetings},
     output::{InsertOutcome, Output},
     overlay,
-    providers::{self, msg, ChatOptions, Endpoint, SttRequest},
+    providers::{self, msg, ChatOptions, Endpoint, Reasoning, SttRequest},
     settings::{HotkeyMode, ModelRef, SelectionMethod, Settings},
     tray,
 };
@@ -186,6 +186,8 @@ pub enum Act {
     RecordCall,
     /// Opens a page of the window.
     Show(String),
+    /// Transcribes the recording that was kept.
+    Retry,
 }
 
 /// Something to say that isn't about dictating.
@@ -789,6 +791,7 @@ impl Engine {
         let mut st = self.status("error", mode, id);
         st.message = Some(message);
         st.retryable = self.failed.lock().is_some();
+        st.act = st.retryable.then_some(Act::Retry);
         self.emit_status(st);
         let settings = self.settings.read().clone();
         if settings.general.show_overlay {
@@ -948,7 +951,6 @@ impl Engine {
         let started = Instant::now();
         let result = async {
             let ep = Endpoint::resolve(&settings.providers, &d.stt.provider)?;
-            let language = if d.language.is_empty() || d.language == "auto" { None } else { Some(d.language.as_str()) };
             let terms = settings.terms();
             providers::transcribe(
                 &self.llm.http,
@@ -956,7 +958,7 @@ impl Engine {
                 SttRequest {
                     model: &d.stt.model,
                     wav: wav.as_ref().clone(),
-                    language,
+                    language: settings.language(false),
                     terms: &terms,
                 },
             )
@@ -976,10 +978,10 @@ impl Engine {
         }
     }
 
-    async fn ask(&self, settings: &Settings, model: &ModelRef, system: &str, user: String, temperature: f32) -> Result<String> {
+    async fn ask(&self, settings: &Settings, model: &ModelRef, reasoning: Reasoning, system: &str, user: String, temperature: f32) -> Result<String> {
         let options = ChatOptions {
             temperature: Some(temperature),
-            reasoning: settings.command.reasoning,
+            reasoning,
             schema: None,
             timeout: Duration::from_secs(90),
         };
@@ -1025,7 +1027,7 @@ impl Engine {
             Prepared::Speech(wav, secs) => (wav, secs),
             Prepared::Silent => return Ok(Outcome::Nothing("No speech detected".into())),
             Prepared::Muted => {
-                return Err(anyhow!("No sound from the microphone. Is it muted, or is another input selected? Check Settings → Microphone."))
+                return Err(anyhow!("No sound from the microphone. Is it muted, or is another one chosen in the settings, under Microphone and language?"))
             }
         };
         self.process_wav(id, mode, wav, secs, turn).await
@@ -1067,7 +1069,7 @@ impl Engine {
             self.step(id, mode, "polishing", None);
             // Formatting is a refinement: if it's slow or fails, insert the raw transcript.
             let budget = Duration::from_secs(6 + history::count_words(&text) as u64 / 40);
-            let polish = self.ask(&settings, &d.polish_model, settings.polish_prompt(), format!("<transcript>\n{text}\n</transcript>"), 0.0);
+            let polish = self.ask(&settings, &d.polish_model, d.polish_reasoning, settings.polish_prompt(), format!("<transcript>\n{text}\n</transcript>"), 0.0);
             match tokio::time::timeout(budget, polish).await {
                 Ok(Ok(t)) if !t.trim().is_empty() => {
                     text = t;
@@ -1135,7 +1137,7 @@ impl Engine {
             ),
             None => (settings.generate_prompt().to_string(), instruction.clone()),
         };
-        let result = self.ask(settings, &c.llm, &system, user, c.temperature).await?;
+        let result = self.ask(settings, &c.llm, c.reasoning, &system, user, c.temperature).await?;
         if result.trim().is_empty() {
             return Err(anyhow!("The model returned an empty answer."));
         }
@@ -1205,7 +1207,7 @@ impl Engine {
             };
             let c = &settings.command;
             let user = format!("<instruction>\n{}\n</instruction>\n\n<selected_text>\n{selection}\n</selected_text>", action.prompt);
-            let result = engine.ask(&settings, &c.llm, settings.selection_prompt(), user, c.temperature).await?;
+            let result = engine.ask(&settings, &c.llm, c.reasoning, settings.selection_prompt(), user, c.temperature).await?;
             if result.trim().is_empty() {
                 return Err(anyhow!("The model returned an empty answer."));
             }

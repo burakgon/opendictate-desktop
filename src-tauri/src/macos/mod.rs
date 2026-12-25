@@ -14,6 +14,7 @@ pub mod permissions;
 pub mod sound;
 pub mod system;
 pub mod system_audio;
+pub mod window;
 
 use std::ffi::c_void;
 

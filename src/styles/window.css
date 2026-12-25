@@ -97,6 +97,8 @@
   -webkit-backdrop-filter: blur(48px) saturate(2.1);
   backdrop-filter: blur(48px) saturate(2.1);
 }
+/* In the app the material of the system lies under it: src-tauri/src/macos/window.rs. */
+[data-window][data-os="mac"] .side::before { content: none; }
 .side .bar { height: 52px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 10px 0 20px; }
 .side .gear { width: 34px; height: 34px; border-radius: 17px; display: grid; place-items: center; color: var(--ink-2); }
 .side .gear:hover { background: var(--fill-2); color: var(--ink); }
