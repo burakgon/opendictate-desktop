@@ -53,6 +53,23 @@ pub fn write_shared(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::write(&tmp, bytes).and_then(|()| replace(&tmp, path)).inspect_err(|_| drop(fs::remove_file(&tmp)))
 }
 
+/// How many bytes there is room for where `path` is.
+pub fn room(path: &Path) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    return crate::macos::system::room(path);
+    #[cfg(target_os = "linux")]
+    return rustix::fs::statvfs(path).ok().map(|d| d.f_bavail * d.f_frsize);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut room = 0;
+        // SAFETY: the path ends with a zero, and the other two answers may be left out.
+        let known = unsafe { windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(path.as_ptr(), &mut room, std::ptr::null_mut(), std::ptr::null_mut()) };
+        (known != 0).then_some(room)
+    }
+}
+
 /// A short name for some data: the same one for the same data, and never for anything else.
 pub fn digest(data: &[u8]) -> String {
     ring::digest::digest(&ring::digest::SHA256, data).as_ref().iter().map(|b| format!("{b:02x}")).collect()
@@ -107,6 +124,8 @@ mod tests {
         assert_eq!((fs::read(&note).unwrap(), fs::read_dir(dir.join("notes")).unwrap().count()), (b"two".to_vec(), 1));
         fs::write(&path, "not json").unwrap();
         assert_eq!(read_json::<Vec<i32>>(&path), None);
-        let _ = fs::remove_dir_all(dir);
+        assert!(room(&dir).unwrap() > 1_000_000);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(room(&dir), None);
     }
 }

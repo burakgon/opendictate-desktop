@@ -64,6 +64,7 @@ evdev = "0.13"
 ashpd = { version = "0.13", default-features = false, features = ["tokio", "global_shortcuts"] }
 gtk = "0.18"
 libloading = "0.8"
+rustix = { version = "1", features = ["fs"] }
 zbus = { version = "5", default-features = false, features = ["tokio", "blocking-api"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
@@ -74,6 +75,7 @@ arboard = { version = "3", features = ["wayland-data-control"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 enigo = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 # macOS talks to AppKit, CoreGraphics and the accessibility API directly (see src/macos).
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -83,7 +85,7 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGPath"] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std", "block2", "objc2-core-foundation", "NSArray", "NSData", "NSDate", "NSDictionary",
-    "NSDistributedNotificationCenter", "NSGeometry", "NSNotification", "NSObject", "NSOperation",
+    "NSDistributedNotificationCenter", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation",
     "NSPathUtilities", "NSProcessInfo", "NSString", "NSURL", "NSUUID", "NSValue",
 ] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = [

@@ -17,6 +17,11 @@ use crate::providers::Unreachable;
 const HINT: &str = "Check your internet connection.";
 /// So many times in a row nothing arrived.
 const ATTEMPTS: u32 = 6;
+/// Bytes that stay free on the disk. Others need some as well, above all a recording that is going
+/// on. When they have used half of it in the meantime, a download ends.
+const SPARE: u64 = 1_000_000_000;
+/// After so many bytes it looks again how much room there is.
+const LOOK: u64 = if cfg!(test) { 50_000 } else { 50_000_000 };
 
 /// Where a file is kept until it is complete.
 pub fn unfinished(path: &Path) -> PathBuf {
@@ -26,11 +31,43 @@ pub fn unfinished(path: &Path) -> PathBuf {
 }
 
 /// What a file has to be.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Wanted<'a> {
     pub url: &'a str,
     pub size: u64,
     pub sha256: &'a str,
+    /// How many bytes there is room for where it goes, if that is known.
+    pub room: &'a (dyn Fn() -> Option<u64> + Sync),
+}
+
+impl Wanted<'_> {
+    /// Whether what is `missing` fits onto the disk, and leaves enough for others.
+    fn fits(&self, missing: u64, enough: u64) -> Result<()> {
+        match (self.room)() {
+            Some(room) if room < missing + enough => {
+                let more = (missing + SPARE - room).div_ceil(100_000_000) as f32 / 10.0;
+                Err(GivenUp(format!("There isn't enough room on the disk. It takes {more:.1} GB more.")).into())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Why a download can't be finished. Before something is done about it, it would end the same way
+/// again, and may take just as long.
+#[derive(Debug)]
+pub struct GivenUp(pub String);
+
+impl std::fmt::Display for GivenUp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for GivenUp {}
+
+fn damaged() -> anyhow::Error {
+    GivenUp("What was downloaded is damaged. Try again.".into()).into()
 }
 
 /// Downloads to `path`. `progress` hears how much is there; once `stop` is set, it ends, and what
@@ -47,6 +84,9 @@ pub async fn fetch(http: &reqwest::Client, want: Wanted<'_>, path: &Path, stop: 
     if there > want.size {
         fs::remove_file(&part)?;
         (hash, there) = (Context::new(&SHA256), 0);
+    }
+    if there < want.size {
+        want.fits(want.size - there, SPARE)?;
     }
     let mut file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&part)?;
     file.seek(SeekFrom::End(0))?;
@@ -75,7 +115,7 @@ pub async fn fetch(http: &reqwest::Client, want: Wanted<'_>, path: &Path, stop: 
     let found: String = hash.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
     if there != want.size || found != want.sha256 {
         fs::remove_file(&part)?;
-        bail!("What was downloaded is damaged. Try again.");
+        return Err(damaged());
     }
     crate::files::replace(&part, path)?;
     Ok(true)
@@ -151,20 +191,27 @@ async fn more(
             Ok(Err(e)) => return Err(lost(&e)),
             Err(_) => return Err(Unreachable::broke_off(who).into()),
         };
-        if *there + bytes.len() as u64 > want.size {
-            bail!("What was downloaded is damaged. Try again.");
-        }
-        file.write_all(&bytes).map_err(full)?;
-        hash.update(&bytes);
+        let before = *there;
         *there += bytes.len() as u64;
+        if *there > want.size {
+            let _ = file.set_len(0);
+            return Err(damaged());
+        }
+        if let Err(e) = file.write_all(&bytes) {
+            return Err(match e.kind() {
+                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+                    // Nothing on this computer can go on like that.
+                    let _ = file.set_len(0);
+                    GivenUp("There isn't enough room on the disk.".into()).into()
+                }
+                _ => e.into(),
+            });
+        }
+        hash.update(&bytes);
         progress(*there);
-    }
-}
-
-fn full(e: io::Error) -> anyhow::Error {
-    match e.kind() {
-        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => anyhow::anyhow!("There isn't enough room on the disk."),
-        _ => e.into(),
+        if *there / LOOK > before / LOOK {
+            want.fits(want.size - *there, SPARE / 2)?;
+        }
     }
 }
 
@@ -222,7 +269,7 @@ mod tests {
         let (data, dir) = (data(), folder());
         let (url, asked) = server(data.clone(), 70_000, true).await;
         let sha256 = crate::files::digest(&data);
-        let want = Wanted { url: &url, size: data.len() as u64, sha256: &sha256 };
+        let want = Wanted { url: &url, size: data.len() as u64, sha256: &sha256, room: &|| None };
         let path = dir.join("model.gguf");
         let most = AtomicU64::new(0);
         assert!(fetch(&crate::providers::client(), want, &path, &AtomicBool::new(false), |n| _ = most.fetch_max(n, Ordering::Relaxed)).await.unwrap());
@@ -237,7 +284,7 @@ mod tests {
         let (data, dir) = (data(), folder());
         let (url, _) = server(data.clone(), usize::MAX, true).await;
         let sha256 = crate::files::digest(&data);
-        let want = Wanted { url: &url, size: data.len() as u64, sha256: &sha256 };
+        let want = Wanted { url: &url, size: data.len() as u64, sha256: &sha256, room: &|| None };
         let (path, stop) = (dir.join("model.gguf"), AtomicBool::new(false));
         // Stops as soon as something has arrived.
         let done = fetch(&crate::providers::client(), want, &path, &stop, |n| stop.store(n > 0, Ordering::Relaxed)).await.unwrap();
@@ -253,7 +300,7 @@ mod tests {
         let (data, dir) = (data(), folder());
         let (url, _) = server(data.clone(), usize::MAX, false).await;
         let sha256 = crate::files::digest(&data);
-        let want = Wanted { url: &url, size: data.len() as u64, sha256: &sha256 };
+        let want = Wanted { url: &url, size: data.len() as u64, sha256: &sha256, room: &|| None };
         let path = dir.join("model.gguf");
         fs::create_dir_all(&dir).unwrap();
         fs::write(unfinished(&path), b"something else").unwrap();
@@ -267,11 +314,37 @@ mod tests {
         let (data, dir) = (data(), folder());
         let (url, _) = server(data.clone(), usize::MAX, true).await;
         let other = crate::files::digest(b"something else");
-        let want = Wanted { url: &url, size: data.len() as u64, sha256: &other };
+        let want = Wanted { url: &url, size: data.len() as u64, sha256: &other, room: &|| None };
         let path = dir.join("model.gguf");
         let error = fetch(&crate::providers::client(), want, &path, &AtomicBool::new(false), |_| {}).await.unwrap_err();
-        assert!(error.to_string().contains("damaged"), "{error}");
+        assert!(error.to_string().contains("damaged") && error.is::<GivenUp>(), "{error}");
         assert!(!path.exists() && !unfinished(&path).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn leaves_room_for_others() {
+        let (data, dir) = (data(), folder());
+        let (url, asked) = server(data.clone(), usize::MAX, true).await;
+        let sha256 = crate::files::digest(&data);
+        let size = data.len() as u64;
+        let path = dir.join("model.gguf");
+        let begin = |room: &'static (dyn Fn() -> Option<u64> + Sync)| {
+            let (want, path) = (Wanted { url: &url, size, sha256: &sha256, room }, &path);
+            async move { fetch(&crate::providers::client(), want, path, &AtomicBool::new(false), |_| {}).await }
+        };
+        let error = begin(&|| Some(SPARE)).await.unwrap_err();
+        assert!(error.is::<GivenUp>() && error.to_string().ends_with("It takes 0.1 GB more."), "{error}");
+        assert_eq!((asked.load(Ordering::Relaxed), unfinished(&path).exists()), (0, false));
+        // Something else has filled the disk since it began.
+        static LEFT: AtomicU64 = AtomicU64::new(SPARE * 2);
+        let error = begin(&|| Some(LEFT.fetch_min(SPARE / 3, Ordering::Relaxed))).await.unwrap_err();
+        assert!(error.is::<GivenUp>() && error.to_string().ends_with("It takes 0.7 GB more."), "{error}");
+        let there = fs::metadata(unfinished(&path)).unwrap().len();
+        assert!((LOOK..size).contains(&there), "{there}");
+        // It goes on from there.
+        assert!(begin(&|| Some(SPARE * 2)).await.unwrap());
+        assert_eq!(fs::read(&path).unwrap(), data);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -279,7 +352,7 @@ mod tests {
     async fn says_why_it_can_t() {
         let dir = folder();
         let base = crate::testing::serve(|_, _| (404, "text/plain", "Entry not found".into())).await;
-        let want = Wanted { url: &base, size: 10, sha256: "" };
+        let want = Wanted { url: &base, size: 10, sha256: "", room: &|| None };
         let error = fetch(&crate::providers::client(), want, &dir.join("m.gguf"), &AtomicBool::new(false), |_| {}).await.unwrap_err();
         assert!(error.to_string().contains("huggingface.co"), "{error}");
         fs::remove_dir_all(dir).unwrap();
@@ -293,7 +366,7 @@ mod tests {
         fs::write(unfinished(&path), b"the beginning").unwrap();
         for (kind, text) in [("text/html; charset=utf-8", "Sign in to the hotel's network"), ("text/plain", "blocked")] {
             let base = crate::testing::serve(move |_, _| (200, kind, text.into())).await;
-            let want = Wanted { url: &base, size: 5000, sha256: "" };
+            let want = Wanted { url: &base, size: 5000, sha256: "", room: &|| None };
             let error = fetch(&crate::providers::client(), want, &path, &AtomicBool::new(false), |_| {}).await.unwrap_err();
             assert!(error.to_string().contains("ask you to sign in"), "{error}");
         }
