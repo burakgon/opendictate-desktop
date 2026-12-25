@@ -2,6 +2,11 @@
 
 All notable changes to OpenDictate are documented here.
 
+## [0.4.1] - 2026-12-25
+
+### Fixed
+- The AppImage on current systems: pages open in the browser again, the sign-in with ChatGPT among them, and the buttons that permit shortcuts and pasting and that open GNOME's shortcuts do what they say. After an update OpenDictate starts by itself, on Ubuntu 26.04 too. (Not after this one yet: there, open it yourself once.)
+
 ## [0.4.0] - 2026-12-25
 
 ### Speech models on your computer
