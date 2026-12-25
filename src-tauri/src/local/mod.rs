@@ -5,17 +5,19 @@
 //! dictations, which nobody wants to wait for, and one for meetings, which have time. They share
 //! the memory a model takes.
 
+mod again;
 pub mod catalogue;
 pub mod commands;
 mod download;
 mod engine;
 #[allow(dead_code)]
-mod protocol;
+pub mod protocol;
 mod voices;
 
 use std::{
     collections::HashMap,
     fs, io,
+    ops::Range,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -31,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use self::{
     catalogue::{Kind, Model, MODELS, VOICES},
     engine::{Engine, Unable},
-    protocol::{Chip, Why},
+    protocol::{Chip, Text, Why},
 };
 use crate::{
     audio,
@@ -45,6 +47,9 @@ use crate::{
 
 /// The provider that isn't one.
 pub const PROVIDER: &str = "local";
+/// The model that tells voices apart knows eight at a time. So many of them may be old ones: there
+/// has to be room for somebody new.
+pub const PEOPLE: usize = 6;
 
 /// What a speech model is chosen for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,8 +89,16 @@ struct Job {
     stop: Arc<AtomicBool>,
     /// It is here and is being tried out.
     trying: bool,
+}
+
+/// A model that is wanted, until it is here. This outlasts OpenDictate.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Wish {
     /// What it will be used for as soon as it can be.
     tasks: Vec<Task>,
+    /// The user has stopped the download, and it doesn't go on by itself.
+    stopped: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -133,6 +146,7 @@ pub struct Local {
     quick: Arc<Engine>,
     patient: Arc<Engine>,
     jobs: Mutex<HashMap<&'static str, Job>>,
+    wishes: Mutex<HashMap<String, Wish>>,
     problems: Mutex<HashMap<&'static str, String>>,
     speeds: Mutex<HashMap<String, Speed>>,
     chip: Mutex<Option<Chip>>,
@@ -181,12 +195,14 @@ impl Local {
     /// Models are kept in `dir`, and run by `program`.
     fn new(dir: PathBuf, http: reqwest::Client, quick: Arc<Engine>, patient: Arc<Engine>, tell: impl Fn(News) + Send + Sync + 'static) -> Arc<Self> {
         let speeds = crate::files::read_json(&dir.join(SPEEDS)).unwrap_or_default();
+        let wishes = crate::files::read_json(&dir.join(WISHES)).unwrap_or_default();
         Arc::new(Self {
             dir,
             http,
             quick,
             patient,
             jobs: Mutex::default(),
+            wishes: Mutex::new(wishes),
             problems: Mutex::default(),
             speeds: Mutex::new(speeds),
             chip: Mutex::default(),
@@ -229,34 +245,78 @@ impl Local {
 
     async fn dictate(&self, model: &str, wav: &[u8], language: Option<&str>, terms: &[String]) -> Result<String> {
         let model = self.usable(model, language)?;
-        let sound = to_i16(&samples(wav)?);
-        let patience = Duration::from_secs(60 + sound.len() as u64 / RATE * 4);
-        let heard = self.quick.hear(self.path(model), &sound, language, known(model, terms), false, patience).await;
-        heard.map(|h| h.text).map_err(|e| plainly(model, e))
+        let samples = samples(wav)?;
+        let patience = Duration::from_secs(60 + samples.len() as u64 / RATE * 4);
+        let how = How { language, terms, times: false, patience };
+        Ok(self.listen(&self.quick, model, &samples, how).await?.text)
+    }
+
+    /// Has a model write down `samples`. Now and then models lose the thread, or pass over
+    /// something that was said: that is listened to again, on its own.
+    async fn listen(&self, engine: &Arc<Engine>, model: &Model, samples: &[f32], how: How<'_>) -> Result<Text> {
+        /// Seconds. What is shorter isn't cut in two any more.
+        const SHORT: f32 = 16.0;
+        let hear = |r: Range<usize>| {
+            let sound = to_i16(&samples[r]);
+            async move {
+                let terms = if model.terms { how.terms } else { &[] };
+                engine.hear(self.path(model), &sound, how.language, terms, how.times, how.patience).await.map_err(|e| plainly(model, e))
+            }
+        };
+        let mut text = Text::default();
+        let mut ahead: Vec<Range<usize>> = std::iter::once(0..samples.len()).collect();
+        while let Some(r) = ahead.pop() {
+            let heard = hear(r.clone()).await?;
+            if heard.cut_off && r.len() > speech::samples(SHORT) {
+                log::info!("{} lost the thread within {} s, which are cut in two", model.id, r.len() / RATE as usize);
+                let [first, second] = halves(samples, r);
+                ahead.extend([second, first]);
+            } else {
+                again::append(&mut text, heard, speech::secs(r.start));
+            }
+        }
+        // The same once more would most likely end the same way. It may take as long as before.
+        let most = samples.len() / speech::samples(30.0) + 1;
+        let short = again::too_short(samples, &text).into_iter().take(most).map(|r| halves(samples, r).to_vec());
+        let missing = again::passed_over(samples, &text).into_iter().map(|r| vec![r]);
+        for pieces in missing.chain(short).collect::<Vec<_>>() {
+            let all = pieces[0].start..pieces[pieces.len() - 1].end;
+            let mut more = Text::default();
+            for r in pieces {
+                match hear(r.clone()).await {
+                    Ok(heard) => again::append(&mut more, heard, speech::secs(r.start - all.start)),
+                    // The rest is worth having.
+                    Err(e) => log::warn!("what {} passed over could not be written down: {e:#}", model.id),
+                }
+            }
+            let new = again::add(&mut text, more, &all);
+            log::info!("{} seems to have passed over something within {:.1} s. {}", model.id, speech::secs(all.len()), if new { "It is written down now" } else { "There was nothing" });
+        }
+        Ok(text)
     }
 
     async fn hear(&self, request: &Request<'_>) -> Result<Heard> {
         let model = self.usable(request.model, request.language)?;
         let samples = samples(&request.wav)?;
-        let sound = to_i16(&samples);
         // The computer may be slower than people speak.
         let patience = Duration::from_secs(180 + request.secs as u64 * 8);
-        let text = self.patient.hear(self.path(model), &sound, request.language, known(model, request.terms), true, patience);
-        let text = text.await.map_err(|e| plainly(model, e))?;
+        let how = How { language: request.language, terms: request.terms, times: true, patience };
+        let text = self.listen(&self.patient, model, &samples, how).await?;
         let turns = match Model::find(VOICES).filter(|v| request.speakers && self.is_here(v.id)) {
             Some(voices) if !text.text.is_empty() => {
-                let turns = self.patient.voices(self.path(voices), &with_hiss(sound), patience).await;
+                let turns = self.patient.voices(self.path(voices), &with_hiss(to_i16(&samples)), patience).await;
                 // Better without names than not at all.
                 turns.inspect_err(|e| log::warn!("voices can't be told apart: {e:#}")).unwrap_or_default()
             }
             _ => vec![],
         };
         let found: Vec<_> = speech::find(&samples).into_iter().map(|r| speech::secs(r.start)..speech::secs(r.end)).collect();
-        Ok(Heard { spoken: voices::attribute(&text, &turns, &found), words: !text.words.is_empty(), language: text.language, text: text.text, cost: 0.0 })
+        let (spoken, words) = voices::attribute(&text, &turns, &found);
+        Ok(Heard { spoken, words, language: text.language, text: text.text, cost: 0.0 })
     }
 
     pub fn overview(&self) -> Overview {
-        let (jobs, problems, speeds, chip) = (self.jobs.lock(), self.problems.lock(), self.speeds.lock(), self.chip.lock().clone());
+        let (jobs, wishes, problems, speeds, chip) = (self.jobs.lock(), self.wishes.lock(), self.problems.lock(), self.speeds.lock(), self.chip.lock().clone());
         let entry = |m: &'static Model| {
             let job = jobs.get(m.id);
             let state = match job {
@@ -282,7 +342,7 @@ impl Local {
                 size: m.size,
                 state,
                 done,
-                tasks: job.map(|j| j.tasks.clone()).unwrap_or_default(),
+                tasks: job.and(wishes.get(m.id)).map(|w| w.tasks.clone()).unwrap_or_default(),
                 secs: speed.filter(|_| state == State::Here).map(|s| s.secs),
                 problem: problems.get(m.id).cloned(),
             }
@@ -313,22 +373,31 @@ impl Local {
         }
         {
             let mut jobs = self.jobs.lock();
-            // Only the last choice counts.
-            for job in jobs.values_mut() {
-                job.tasks.retain(|t| !tasks.contains(t));
+            let here = !jobs.contains_key(id) && self.is_here(id);
+            let mut wish = Wish::default();
+            self.wish(|wishes| {
+                // Only the last choice counts.
+                wishes.values_mut().for_each(|w| w.tasks.retain(|t| !tasks.contains(t)));
+                wish = wishes.remove(id).unwrap_or_default();
+                wish.tasks.extend(tasks);
+                wish.stopped = false;
+                if !here {
+                    wishes.insert(id.into(), wish.clone());
+                }
+            });
+            if here {
+                drop(jobs);
+                (self.tell)(News::Ready(model, wish.tasks));
+                return Ok(());
             }
             if let Some(job) = jobs.get_mut(id) {
-                job.tasks.extend(tasks);
+                // It may have been stopped, and not have noticed yet.
+                job.stop.store(false, Ordering::Relaxed);
                 drop(jobs);
                 (self.tell)(News::Changed);
                 return Ok(());
             }
-            if self.is_here(id) {
-                drop(jobs);
-                (self.tell)(News::Ready(model, tasks.to_vec()));
-                return Ok(());
-            }
-            let job = Job { done: Arc::new(AtomicU64::new(self.arrived(model))), stop: Arc::default(), trying: false, tasks: tasks.to_vec() };
+            let job = Job { done: Arc::new(AtomicU64::new(self.arrived(model))), stop: Arc::default(), trying: false };
             jobs.insert(model.id, job);
         }
         self.problems.lock().remove(model.id);
@@ -338,8 +407,51 @@ impl Local {
         Ok(())
     }
 
+    /// Changes what is wanted, and notes it for the next time.
+    fn wish(&self, change: impl FnOnce(&mut HashMap<String, Wish>)) {
+        let mut wishes = self.wishes.lock();
+        let before = wishes.clone();
+        change(&mut wishes);
+        if *wishes != before {
+            if let Err(e) = crate::files::write_json(&self.dir.join(WISHES), &*wishes) {
+                log::warn!("which models are wanted could not be noted: {e}");
+            }
+        }
+    }
+
     async fn bring(self: Arc<Self>, model: &'static Model) {
         let Some((done, stop)) = self.jobs.lock().get(model.id).map(|j| (j.done.clone(), j.stop.clone())) else { return };
+        let brought = loop {
+            let brought = self.get(model, &done, &stop).await;
+            let mut jobs = self.jobs.lock();
+            // Stopped, and wanted again before it had ended.
+            if matches!(brought, Ok(false)) && !stop.load(Ordering::Relaxed) && jobs.contains_key(model.id) {
+                continue;
+            }
+            jobs.remove(model.id);
+            break brought;
+        };
+        match brought {
+            Ok(true) => {
+                let mut tasks = vec![];
+                self.wish(|w| tasks = w.remove(model.id).unwrap_or_default().tasks);
+                (self.tell)(News::Ready(model, tasks));
+            }
+            Ok(false) => log::info!("the download of {} was stopped", model.id),
+            Err(e) => {
+                log::error!("{} can't be used: {e:#}", model.id);
+                self.problems.lock().insert(model.id, format!("{e:#}"));
+                // A download goes on the next time. What doesn't run here isn't used by itself.
+                if self.is_here(model.id) {
+                    self.wish(|w| drop(w.remove(model.id)));
+                }
+            }
+        }
+        (self.tell)(News::Changed);
+    }
+
+    /// Downloads a model and tries it out. `false` if that was stopped.
+    async fn get(&self, model: &'static Model, done: &AtomicU64, stop: &AtomicBool) -> Result<bool> {
         let told = Mutex::new((std::time::Instant::now(), 0));
         let progress = |n: u64| {
             done.store(n, Ordering::Relaxed);
@@ -354,27 +466,16 @@ impl Local {
         let url = model.url();
         let want = download::Wanted { url: &url, size: model.size, sha256: model.sha256 };
         log::info!("downloading {}", model.id);
-        let arrived = download::fetch(&self.http, want, &self.path(model), &stop, progress).await;
-        let tried = match arrived {
-            Ok(true) => {
-                if let Some(job) = self.jobs.lock().get_mut(model.id) {
-                    job.trying = true;
-                }
-                (self.tell)(News::Changed);
-                self.try_out(model).await.map(|()| true)
-            }
-            other => other,
-        };
-        let tasks = self.jobs.lock().remove(model.id).map(|j| j.tasks).unwrap_or_default();
-        match tried {
-            Ok(true) => (self.tell)(News::Ready(model, tasks)),
-            Ok(false) => log::info!("the download of {} was stopped", model.id),
-            Err(e) => {
-                log::error!("{} can't be used: {e:#}", model.id);
-                self.problems.lock().insert(model.id, format!("{e:#}"));
-            }
+        if !self.is_here(model.id) && !download::fetch(&self.http, want, &self.path(model), stop, progress).await? {
+            return Ok(false);
+        }
+        if let Some(job) = self.jobs.lock().get_mut(model.id) {
+            job.trying = true;
         }
         (self.tell)(News::Changed);
+        self.try_out(model).await?;
+        // Meanwhile it may have been deleted.
+        Ok(!stop.load(Ordering::Relaxed) && self.is_here(model.id))
     }
 
     /// Runs a new model once, so that the first real use doesn't have to wait for everything that
@@ -399,11 +500,13 @@ impl Local {
         if let Some(job) = self.jobs.lock().get(id) {
             job.stop.store(true, Ordering::Relaxed);
         }
+        self.wish(|w| w.get_mut(id).into_iter().for_each(|w| w.stopped = true));
     }
 
     /// Something else was chosen for a task in the meantime.
     pub fn forget(&self, task: Task) {
-        self.jobs.lock().values_mut().for_each(|j| j.tasks.retain(|t| *t != task));
+        self.wish(|w| w.values_mut().for_each(|w| w.tasks.retain(|t| *t != task)));
+        (self.tell)(News::Changed);
     }
 
     /// Deletes a model, or what has arrived of it.
@@ -418,10 +521,11 @@ impl Local {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         // Whoever has the file open keeps it alive, and on Windows it can't even be deleted.
-        self.quick.close().await;
-        self.patient.close().await;
-        self.problems.lock().remove(model.id);
         let path = self.path(model);
+        self.quick.let_go(&path).await;
+        self.patient.let_go(&path).await;
+        self.problems.lock().remove(model.id);
+        self.wish(|w| drop(w.remove(model.id)));
         for path in [download::unfinished(&path), path] {
             match fs::remove_file(&path) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
@@ -432,14 +536,21 @@ impl Local {
         Ok(())
     }
 
-    /// Goes on with the models that are needed and weren't here completely when OpenDictate was
-    /// closed.
+    /// Goes on with the models that were on their way when OpenDictate was closed, or are needed
+    /// and not completely here.
     pub fn resume(self: &Arc<Self>, settings: &Settings) {
+        let wishes = self.wishes.lock().clone();
+        for (id, _) in wishes.iter().filter(|(_, w)| !w.stopped) {
+            if let Err(e) = self.fetch(id, &[]) {
+                log::warn!("{e:#}");
+                self.wish(|w| drop(w.remove(id)));
+            }
+        }
         let used = |m: &ModelRef| (m.provider == PROVIDER).then(|| Model::find(&m.model)).flatten();
         let speech = [used(&settings.dictation.stt), used(&settings.meetings.stt)];
         let voices = speech[1].and(Model::find(VOICES));
         for model in speech.into_iter().chain([voices]).flatten() {
-            if !self.is_here(model.id) && self.arrived(model) > 0 {
+            if !self.is_here(model.id) && self.arrived(model) > 0 && !wishes.contains_key(model.id) {
                 let _ = self.fetch(model.id, &[]);
             }
         }
@@ -457,9 +568,24 @@ pub fn rehearse(dir: PathBuf) {
 const RATE: u64 = audio::TARGET_RATE as u64;
 /// How long the models took here, next to them.
 const SPEEDS: &str = "speeds.json";
+/// Which ones are still to come.
+const WISHES: &str = "wanted.json";
 
-fn known<'a>(model: &Model, terms: &'a [String]) -> &'a [String] {
-    if model.terms { terms } else { &[] }
+/// Cuts a stretch in two, where nobody speaks for the longest time.
+fn halves(samples: &[f32], r: Range<usize>) -> [Range<usize>; 2] {
+    let middle = r.start + r.len() / 3..r.end - r.len() / 3;
+    let cut = middle.start + speech::cut(&[&samples[middle]]);
+    [r.start..cut, cut..r.end]
+}
+
+/// What a model is to listen for, and for how long somebody waits for it.
+#[derive(Clone, Copy)]
+struct How<'a> {
+    language: Option<&'a str>,
+    /// Names and terms, for the models that can listen for them.
+    terms: &'a [String],
+    times: bool,
+    patience: Duration,
 }
 
 fn samples(wav: &[u8]) -> Result<Vec<f32>> {
@@ -490,7 +616,7 @@ fn plainly(model: &Model, e: anyhow::Error) -> anyhow::Error {
     let text = match unable.why {
         Why::Model => format!("{name} can't be opened. Delete it in the settings, under Models, and download it again."),
         Why::Language => format!("{name} doesn't know the language you speak. Choose another model in the settings, under Models."),
-        Why::Memory => format!("There isn't enough memory for {name}. Choose a smaller model in the settings, under Models."),
+        Why::Memory | Why::Chip => format!("There isn't enough memory for {name}. Choose a smaller model in the settings, under Models."),
         Why::Forgotten | Why::Other => return anyhow!("{name} couldn't write this down: {unable}"),
     };
     Refused::until_settled(text).into()
@@ -560,6 +686,28 @@ mod tests {
         done(&local);
     }
 
+    /// Real dictations, with the real engine and a real model:
+    ///
+    /// ```sh
+    /// OD_MODELS=~/Library/Application\ Support/…/models OD_MODEL=whisper-small OD_WAVS=dir OD_LANGUAGE=tr \
+    ///   cargo test --lib writes_down_real_dictations -- --ignored --nocapture
+    /// ```
+    #[tokio::test]
+    #[ignore = "needs a model"]
+    async fn writes_down_real_dictations() {
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} has to be set"));
+        crate::testing::speak_up();
+        rehearse(var("OD_MODELS").into());
+        let language = std::env::var("OD_LANGUAGE").ok();
+        let mut all: Vec<_> = fs::read_dir(var("OD_WAVS")).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
+        all.sort();
+        for path in all {
+            let started = std::time::Instant::now();
+            let text = dictate(&var("OD_MODEL"), &fs::read(&path).unwrap(), language.as_deref(), &[]).await.unwrap();
+            println!("{} ({:.1} s): {text}", path.file_stem().unwrap().to_string_lossy(), started.elapsed().as_secs_f32());
+        }
+    }
+
     #[test]
     fn hisses_faintly() {
         let hiss = with_hiss(vec![0; 16_000]);
@@ -577,7 +725,7 @@ mod tests {
         let (settings, _, text) = error(local.dictate("parakeet-ultra", &wav(), Some("tr"), &[]).await.unwrap_err());
         assert!(settings && text.contains("doesn't know the language"), "{text}");
         // On its way: worth waiting for.
-        let job = Job { done: Arc::new(AtomicU64::new(Model::find(TURBO).unwrap().size / 2)), stop: Arc::default(), trying: false, tasks: vec![] };
+        let job = Job { done: Arc::new(AtomicU64::new(Model::find(TURBO).unwrap().size / 2)), stop: Arc::default(), trying: false };
         local.jobs.lock().insert(TURBO, job);
         let (settings, waits, text) = error(local.dictate(TURBO, &wav(), None, &[]).await.unwrap_err());
         assert!(!settings && waits && text.contains("50 %"), "{text}");
@@ -596,13 +744,60 @@ mod tests {
     #[tokio::test]
     async fn only_the_last_choice_counts() {
         let (local, ready) = place(&[TURBO, VOICES], "fine");
-        let job = Job { done: Arc::default(), stop: Arc::default(), trying: false, tasks: vec![Task::Dictation, Task::Meetings] };
-        local.jobs.lock().insert("whisper-small", job);
+        local.jobs.lock().insert("whisper-small", Job { done: Arc::default(), stop: Arc::default(), trying: false });
+        local.fetch("whisper-small", &[Task::Dictation, Task::Meetings]).unwrap();
+        ready.lock().clear();
+        let tasks = || local.overview().models.into_iter().find(|m| m.id == "whisper-small").unwrap().tasks;
+        assert_eq!(tasks(), [Task::Dictation, Task::Meetings]);
         local.fetch(TURBO, &[Task::Dictation]).unwrap();
-        assert_eq!(local.jobs.lock()["whisper-small"].tasks, [Task::Meetings]);
-        assert_eq!(*ready.lock(), [(TURBO, vec![Task::Dictation])]);
+        assert_eq!((tasks(), ready.lock().clone()), (vec![Task::Meetings], vec![(TURBO, vec![Task::Dictation])]));
         local.forget(Task::Meetings);
-        assert!(local.jobs.lock()["whisper-small"].tasks.is_empty());
+        assert!(tasks().is_empty());
+        done(&local);
+    }
+
+    #[tokio::test]
+    async fn goes_on_with_what_was_wanted() {
+        let (local, _) = place(&[], "fine");
+        let job = |stop: &Arc<AtomicBool>| Job { done: Arc::default(), stop: stop.clone(), trying: false };
+        let stops: [Arc<AtomicBool>; 2] = Default::default();
+        local.jobs.lock().extend([(TURBO, job(&stops[0])), ("whisper-small", job(&stops[1]))]);
+        local.fetch(TURBO, &[Task::Dictation]).unwrap();
+        local.fetch("whisper-small", &[]).unwrap();
+        // Pressed twice: it goes on, and what it was meant for stays.
+        local.stop(TURBO);
+        assert!(stops[0].load(Ordering::Relaxed));
+        local.fetch(TURBO, &[]).unwrap();
+        assert!(!stops[0].load(Ordering::Relaxed));
+        local.stop("whisper-small");
+        // OpenDictate was closed, and in the meantime the first one is all there.
+        let turbo = Model::find(TURBO).unwrap();
+        fs::File::create(local.path(turbo)).unwrap().set_len(turbo.size).unwrap();
+        let ready = Arc::new(Mutex::new(vec![]));
+        let news = ready.clone();
+        let engine = engine::tests::pretend("fine");
+        let next = Local::new(local.dir.clone(), crate::providers::client(), engine.clone(), engine, move |n| {
+            if let News::Ready(m, tasks) = n {
+                news.lock().push((m.id, tasks));
+            }
+        });
+        next.resume(&Settings::default());
+        assert_eq!(*ready.lock(), [(TURBO, vec![Task::Dictation])]);
+        // The other one was stopped.
+        assert!(next.jobs.lock().is_empty() && next.wishes.lock()["whisper-small"].stopped);
+        done(&local);
+    }
+
+    #[tokio::test]
+    async fn a_model_deleted_while_it_is_tried_out_is_gone() {
+        let (local, ready) = place(&[TURBO], "fine");
+        let (stop, model) = (Arc::new(AtomicBool::new(false)), Model::find(TURBO).unwrap());
+        assert!(local.get(model, &AtomicU64::new(0), &stop).await.unwrap());
+        stop.store(true, Ordering::Relaxed);
+        assert!(!local.get(model, &AtomicU64::new(0), &stop).await.unwrap());
+        local.jobs.lock().insert(TURBO, Job { done: Arc::default(), stop, trying: true });
+        local.clone().bring(model).await;
+        assert!(ready.lock().is_empty() && local.jobs.lock().is_empty());
         done(&local);
     }
 

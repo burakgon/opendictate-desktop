@@ -69,7 +69,7 @@ fn main() {
             engine.cancel.reset();
         }
         let reply = match &started {
-            Ok(()) => engine.answer(&request.ask, &sound).unwrap_or_else(failed),
+            Ok(()) => engine.answer(&request.ask, &sound).unwrap_or_else(|e| failed(e, gpu)),
             Err(e) => Reply::Failed { why: Why::Other, text: e.to_string() },
         };
         say(&Answer { id: request.id, reply });
@@ -134,8 +134,10 @@ fn say(answer: &Answer) {
     let _ = writeln!(out, "{MARK}{line}").and_then(|()| out.flush());
 }
 
-fn failed(e: Error) -> Reply {
+fn failed(e: Error, gpu: bool) -> Reply {
     let why = match e {
+        // The processor may still manage it.
+        Error::Backend(_) | Error::OutOfMemory(_) if gpu => Why::Chip,
         Error::ModelFileNotFound(_) | Error::ModelLoad(_) | Error::UnsupportedRole(_) => Why::Model,
         Error::OutOfMemory(_) => Why::Memory,
         Error::Aborted { .. } => Why::Forgotten,
@@ -179,29 +181,44 @@ impl Open {
 const OPEN_AT_ONCE: usize = 3;
 
 impl Engine {
+    fn is_open(&self, path: &Path) -> bool {
+        self.open.iter().any(|o| o.path == path)
+    }
+
     fn get(&mut self, path: &Path) -> Result<&mut Open, Error> {
         let open = match self.open.iter().position(|o| o.path == path) {
             Some(i) => self.open.remove(i),
             None => {
-                let backend = if self.gpu { Backend::Auto } else { Backend::Cpu };
-                let model = Model::load_with(path, &ModelOptions { backend, ..Default::default() })?;
-                let job = if model.roles().contains(Role::Diarize) {
-                    let mut s = model.diarize_session_with(&DiarizeSessionOptions { n_threads: self.threads })?;
-                    s.set_cancel_token(&self.cancel);
-                    Job::Voices(s)
-                } else {
-                    let mut s = model.session_with(&SessionOptions { n_threads: self.threads, ..Default::default() })?;
-                    s.set_cancel_token(&self.cancel);
-                    Job::Hear(s)
-                };
                 if self.open.len() >= OPEN_AT_ONCE {
                     self.open.remove(0);
                 }
-                Open { path: path.into(), model, job }
+                match self.load(path) {
+                    // Those that aren't needed at the moment take up room.
+                    Err(Error::Backend(_) | Error::OutOfMemory(_)) if !self.open.is_empty() => {
+                        self.open.clear();
+                        self.load(path)?
+                    }
+                    done => done?,
+                }
             }
         };
         self.open.push(open);
         Ok(self.open.last_mut().expect("it was just put there"))
+    }
+
+    fn load(&self, path: &Path) -> Result<Open, Error> {
+        let backend = if self.gpu { Backend::Auto } else { Backend::Cpu };
+        let model = Model::load_with(path, &ModelOptions { backend, ..Default::default() })?;
+        let job = if model.roles().contains(Role::Diarize) {
+            let mut s = model.diarize_session_with(&DiarizeSessionOptions { n_threads: self.threads })?;
+            s.set_cancel_token(&self.cancel);
+            Job::Voices(s)
+        } else {
+            let mut s = model.session_with(&SessionOptions { n_threads: self.threads, ..Default::default() })?;
+            s.set_cancel_token(&self.cancel);
+            Job::Hear(s)
+        };
+        Ok(Open { path: path.into(), model, job })
     }
 
     fn answer(&mut self, ask: &Ask, sound: &[f32]) -> Result<Reply, Error> {
@@ -214,9 +231,13 @@ impl Engine {
                 Ok(Reply::Chip(best.map(chip).unwrap_or_default()))
             }
             Ask::Open { model, measure } => {
+                let ready = self.is_open(model);
                 let open = self.get(model)?;
-                // The first run prepares the graphics chip, which takes longer than anything else.
-                open.run_quietly()?;
+                if !ready {
+                    // The first run prepares the graphics chip, which takes longer than anything
+                    // else.
+                    open.run_quietly()?;
+                }
                 let started = Instant::now();
                 if *measure {
                     open.run_quietly()?;
@@ -232,19 +253,22 @@ impl Engine {
                     Some(known) => known,
                     None => None,
                 };
+                // It listens to 30 seconds at a time. When it doesn't have to say when things were
+                // said, it goes on with the next 30 seconds whatever it has understood of these.
+                let whisper = open.model.arch() == "whisper";
                 let Job::Hear(session) = &mut open.job else { return Err(Error::ModelLoad("this model doesn't write".into())) };
                 let options = RunOptions {
-                    timestamps: if *times { can.max_timestamp_kind } else { TimestampKind::None },
+                    timestamps: if *times || whisper { can.max_timestamp_kind } else { TimestampKind::None },
                     language,
                     vocabulary: if open.model.supports(transcribe_cpp::Feature::Vocabulary) { terms.clone() } else { vec![] },
                     ..Default::default()
                 };
-                let heard = match session.run(sound, &options) {
+                let (heard, cut_off) = match session.run(sound, &options) {
                     // What it had written until it lost the thread is worth having.
-                    Err(Error::OutputRepetition { partial: Some(t), .. } | Error::OutputTruncated { partial: Some(t), .. }) => *t,
-                    done => done?,
+                    Err(Error::OutputRepetition { partial: Some(t), .. } | Error::OutputTruncated { partial: Some(t), .. }) => (*t, true),
+                    done => (done?, false),
                 };
-                Ok(Reply::Heard(text(heard)))
+                Ok(Reply::Heard(Text { cut_off, ..text(heard, whisper) }))
             }
             Ask::Voices { model, .. } => {
                 let Job::Voices(session) = &mut self.get(model)?.job else { return Err(Error::ModelLoad("this model doesn't tell voices apart".into())) };
@@ -266,16 +290,20 @@ fn secs(ms: i64) -> f32 {
     ms as f32 / 1000.0
 }
 
-fn text(t: Transcript) -> Text {
+/// `joined`: the text is that of the parts, one after the other. As a whole, that of Whisper repeats
+/// what it has listened to twice.
+fn text(t: Transcript, joined: bool) -> Text {
     let part = |t0: i64, t1: i64, text: &str| Part { start: secs(t0), end: secs(t1), text: text.trim().into() };
     let timed = t.timestamp_kind != TimestampKind::None;
     let parts = t.segments.iter().filter(|_| timed).map(|s| part(s.t0_ms, s.t1_ms, &s.text));
+    let parts: Vec<Part> = parts.filter(|p| !p.text.is_empty()).collect();
     let words = t.words.iter().map(|w| part(w.t0_ms, w.t1_ms, &w.text));
     Text {
-        text: t.text.trim().into(),
-        parts: parts.filter(|p| !p.text.is_empty()).collect(),
+        text: if joined && timed { Text::joined(&parts) } else { t.text.trim().into() },
+        parts,
         words: words.filter(|p| !p.text.is_empty()).collect(),
         language: t.language.filter(|l| !l.is_empty()),
+        cut_off: false,
     }
 }
 

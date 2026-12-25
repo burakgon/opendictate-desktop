@@ -74,6 +74,12 @@ pub async fn local_stop(id: String) -> R<()> {
     local().map(|l| l.stop(&id)).map_err(|e| format!("{e:#}"))
 }
 
+/// What does this now is what the user wants: a model on its way here isn't to take over.
+#[tauri::command]
+pub async fn local_forget(task: Task) -> R<()> {
+    local().map(|l| l.forget(task)).map_err(|e| format!("{e:#}"))
+}
+
 #[tauri::command]
 pub async fn local_delete(id: String) -> R<()> {
     local().map_err(|e| format!("{e:#}"))?.delete(&id).await.map_err(|e| format!("{e:#}"))
