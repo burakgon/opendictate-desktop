@@ -13,7 +13,6 @@ mod linux {
     use std::{
         collections::HashSet,
         path::PathBuf,
-        process::Command,
         sync::OnceLock,
         time::{Duration, SystemTime},
     };
@@ -116,7 +115,7 @@ mod linux {
     }
 
     fn run(cmd: &str, args: &[&str]) -> Option<String> {
-        let out = Command::new(cmd).args(args).output().ok()?;
+        let out = crate::outside::command(cmd).args(args).output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).to_string())
     }
 

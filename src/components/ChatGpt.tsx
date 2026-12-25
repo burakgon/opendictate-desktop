@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { useState } from "react";
 import { api, errorText, type Settings } from "../lib/api";
 import { useChatGpt } from "../lib/live";
@@ -59,7 +58,7 @@ export function UsingPlan() {
     <span className="fine">
       <OpenAi size={13} />
       Using ChatGPT plan.
-      <Link onClick={() => openUrl(USAGE_URL)}>Manage usage</Link>
+      <Link onClick={() => api.openUrl(USAGE_URL)}>Manage usage</Link>
     </span>
   );
 }
@@ -102,7 +101,7 @@ export function Welcome() {
     >
       <p>
         Eligible requests in OpenDictate now use your ChatGPT plan instead of an API key. You can see and limit that in ChatGPT under{" "}
-        <Link onClick={() => openUrl(USAGE_URL)}>Usage</Link>.
+        <Link onClick={() => api.openUrl(USAGE_URL)}>Usage</Link>.
       </p>
       <div className="card">
         {JOBS.map((j) => (

@@ -161,8 +161,7 @@ udevadm settle || true
 /// Runs through pkexec so the desktop shows its normal password prompt.
 #[cfg(target_os = "linux")]
 pub fn fix_permissions(_include_input_group: bool) -> anyhow::Result<String> {
-    use std::process::Command;
-    let status = Command::new("pkexec").args(["sh", "-c", FIX_SCRIPT]).status()?;
+    let status = crate::outside::command("pkexec").args(["sh", "-c", FIX_SCRIPT]).status()?;
     if !status.success() {
         anyhow::bail!("the permission helper was cancelled or failed ({status})");
     }
@@ -247,7 +246,6 @@ pub fn ensure_desktop_entry() {}
 pub fn open_shortcut_settings() -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     {
-        use std::process::Command;
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_uppercase();
         let candidates: &[(&str, &[&str])] = if desktop.contains("KDE") {
             &[("systemsettings", &["kcm_keys"]), ("kcmshell6", &["kcm_keys"])]
@@ -257,7 +255,7 @@ pub fn open_shortcut_settings() -> anyhow::Result<()> {
             &[("systemsettings", &["kcm_keys"]), ("gnome-control-center", &["keyboard"])]
         };
         for (cmd, args) in candidates {
-            if Command::new(cmd).args(*args).spawn().is_ok() {
+            if crate::outside::command(cmd).args(*args).spawn().is_ok() {
                 return Ok(());
             }
         }

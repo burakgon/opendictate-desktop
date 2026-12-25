@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, useEvent, type ModelRef, type Status } from "../lib/api";
 import { useLocal, useUpdate } from "../lib/live";
@@ -14,7 +13,7 @@ export function UpdateNews() {
   return (
     <div className="news" role="status">
       <b>OpenDictate {update.version} is here</b>
-      <p>{failure ?? (installing ? (percent === null ? "Downloading…" : `Downloading, ${percent} %`) : <Link onClick={() => openUrl(update.url)}>What’s new</Link>)}</p>
+      <p>{failure ?? (installing ? (percent === null ? "Downloading…" : `Downloading, ${percent} %`) : <Link onClick={() => api.openUrl(update.url)}>What’s new</Link>)}</p>
       {update.can_install && (
         <Button busy={installing} onClick={install}>
           Update and restart
