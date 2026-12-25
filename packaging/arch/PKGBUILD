@@ -10,7 +10,8 @@ license=('MIT')
 depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'alsa-lib' 'gtk-layer-shell' 'hicolor-icon-theme')
 optdepends=('libpulse: record what the others say in a call'
             'pipewire-pulse: choose a specific microphone in Settings'
-            'xorg-xprop: terminal detection on X11')
+            'xorg-xprop: terminal detection on X11'
+            'vulkan-icd-loader: run speech models on the graphics chip')
 provides=("$_pkgname")
 conflicts=("$_pkgname")
 source=("$url/releases/download/v$pkgver/OpenDictate_${pkgver}_amd64.deb")

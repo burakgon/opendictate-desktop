@@ -105,6 +105,9 @@ pub fn known(ep: &Endpoint, model: &str) -> Option<Abilities> {
 
 /// What a model can do. OpenRouter publishes it; for the rest it follows from the model's name.
 pub async fn abilities(http: &reqwest::Client, ep: &Endpoint, model: &str) -> Abilities {
+    if ep.info.stt == SttStyle::Local {
+        return crate::local::abilities(model);
+    }
     let model = in_service(ep, model);
     let before = remembered(ep, model);
     if let Some((a, _)) = before.filter(|(_, when)| when.elapsed() < TRUSTED) {
@@ -141,6 +144,9 @@ pub async fn abilities(http: &reqwest::Client, ep: &Endpoint, model: &str) -> Ab
 pub async fn transcribe(http: &reqwest::Client, ep: &Endpoint, req: &Request<'_>) -> Result<Heard> {
     if req.model.trim().is_empty() {
         bail!("No speech-to-text model selected for meetings");
+    }
+    if ep.info.stt == SttStyle::Local {
+        return crate::local::hear(req).await;
     }
     if ep.info.stt == SttStyle::None {
         bail!("{} does not offer speech-to-text. Pick another provider for transcription.", ep.info.name);

@@ -18,6 +18,7 @@ use crate::{
     engine::{Engine, Input, Status, Trigger},
     history::{Entry, Stats},
     hotkeys::{manager::HotkeyManager, EventTx, HotkeyStatus},
+    local,
     platform::{self, Environment},
     providers::{self, Endpoint, ModelInfo, ProviderInfo},
     settings::{ProviderConfig, Settings},
@@ -61,10 +62,23 @@ fn sync_tray_icon(app: &AppHandle, settings: &Settings) {
     }
 }
 
+/// Changes the settings from here rather than from the window, which gets to know.
+pub fn change_settings(app: &AppHandle, change: impl FnOnce(&mut Settings)) -> anyhow::Result<()> {
+    let (Some(engine), Some(state)) = (app.try_state::<Arc<Engine>>(), app.try_state::<AppState>()) else { return Ok(()) };
+    let settings = {
+        let mut s = engine.settings.write();
+        change(&mut s);
+        s.clone()
+    };
+    let _ = app.emit("od://settings", &settings);
+    settings.save(&state.settings_path)
+}
+
 #[tauri::command]
-pub fn save_settings(app: AppHandle, engine: State<'_, Arc<Engine>>, state: State<'_, AppState>, settings: Settings) -> R<()> {
-    let old = engine.settings.read().clone();
+pub fn save_settings(app: AppHandle, engine: State<'_, Arc<Engine>>, state: State<'_, AppState>, mut settings: Settings) -> R<()> {
+    let mut old = engine.settings.read().clone();
     settings.save(&state.settings_path).map_err(err)?;
+    local::commands::settings_saved(&mut old, &mut settings);
     let hotkeys_changed = serde_json::to_string(&old.hotkeys).ok() != serde_json::to_string(&settings.hotkeys).ok()
         || old.command.enabled != settings.command.enabled;
     let menu_changed = serde_json::to_string(&old.command.quick_actions).ok()
