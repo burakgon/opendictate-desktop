@@ -20,6 +20,9 @@
 [data-matt] .win { font-family: var(--font); font-size: 14px; line-height: 19px; }
 [data-matt] .win :is(kbd, .kbd, .cap, .notes, .ask input) { font-family: var(--font); }
 [data-os="linux"] .win { border-radius: 15px; background: var(--paper); }
+/* Desktops draw no shadow around it: a fine line sets it apart from what lies behind it. */
+[data-os="linux"] .win::after { content: ""; position: absolute; inset: 0; z-index: 9; pointer-events: none; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / 0.14); }
+.maximized .win::after { display: none; }
 /* Windows rounds the corners itself. With Mica the colours of the wallpaper lie behind everything. */
 [data-os="windows"] .win { background: var(--ground); }
 [data-os="windows"][data-mica] .win { background: none; }
