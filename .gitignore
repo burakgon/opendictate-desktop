@@ -13,6 +13,7 @@ dist/
 # Rust / Tauri
 src-tauri/target/
 src-tauri/gen/schemas/
+src-tauri/engine-libs/
 
 # OS / editors
 .DS_Store

@@ -9,6 +9,7 @@ mod files;
 mod history;
 mod hotkeys;
 mod llm;
+mod local;
 #[cfg(target_os = "macos")]
 mod macos;
 mod media;
@@ -224,6 +225,7 @@ pub fn run() {
             let state = app.state::<AppState>();
             commands::apply_settings(&handle, &engine, &state);
         }
+        local::commands::create(&handle, &current)?;
 
         // Never hide the first-run setup, even when launched with --hidden at login.
         // Look for a newer release shortly after start and then once a day.
@@ -316,6 +318,10 @@ pub fn run() {
             commands::chatgpt_cancel,
             commands::chatgpt_sign_out,
             commands::chatgpt_welcomed,
+            local::commands::local_models,
+            local::commands::local_fetch,
+            local::commands::local_stop,
+            local::commands::local_delete,
             meetings::commands::meetings_list,
             meetings::commands::meetings_search,
             meetings::commands::meeting_names,

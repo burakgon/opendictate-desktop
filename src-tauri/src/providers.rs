@@ -19,6 +19,8 @@ pub enum SttStyle {
     OpenRouterJson,
     /// OpenAI-style multipart upload to `/audio/transcriptions`.
     Multipart,
+    /// A model on this computer.
+    Local,
     None,
 }
 
@@ -35,6 +37,16 @@ pub struct ProviderInfo {
 }
 
 pub const PROVIDERS: &[ProviderInfo] = &[
+    ProviderInfo {
+        id: crate::local::PROVIDER,
+        name: "This computer",
+        base_url: "",
+        stt: SttStyle::Local,
+        llm: false,
+        key_url: "",
+        key_hint: "",
+        needs_key: false,
+    },
     ProviderInfo {
         id: "openrouter",
         name: "OpenRouter",
@@ -196,6 +208,11 @@ impl Unreachable {
     pub fn broke_off(who: &str) -> Self {
         Self { text: format!("The connection to {who} broke off."), why: Lost::BrokeOff }
     }
+
+    /// It will be possible, but not yet.
+    pub fn not_yet(text: String) -> Self {
+        Self { text, why: Lost::Offline }
+    }
 }
 
 /// Whether something failed only because there is no connection at the moment.
@@ -224,6 +241,11 @@ pub struct Refused {
 }
 
 impl Refused {
+    /// Something has to be changed in the settings first.
+    pub fn until_settled(text: String) -> Self {
+        Self { status: 404, text }
+    }
+
     /// A key, the account or the choice of model is wrong: trying again won't help.
     pub fn needs_settings(&self) -> bool {
         matches!(self.status, 401..=404)
@@ -253,6 +275,9 @@ pub struct Endpoint {
 impl Endpoint {
     pub fn resolve(providers: &Providers, id: &str) -> Result<Self> {
         let info = info(id).ok_or_else(|| anyhow!("unknown provider '{id}'"))?;
+        if info.stt == SttStyle::Local {
+            return Ok(Self { info, base_url: String::new(), api_key: String::new() });
+        }
         let cfg: &ProviderConfig = providers.get(id).ok_or_else(|| anyhow!("unknown provider '{id}'"))?;
         let base_url = if cfg.base_url.trim().is_empty() { info.base_url.to_string() } else { normalize_base_url(&cfg.base_url) };
         let api_key = cfg.api_key.trim().to_string();
@@ -315,6 +340,9 @@ pub fn client() -> reqwest::Client {
 
 /// Opens (and pools) a TLS connection ahead of time so the real request starts faster.
 pub async fn warm_up(http: &reqwest::Client, ep: &Endpoint) {
+    if ep.base_url.is_empty() {
+        return;
+    }
     let _ = http.head(&ep.base_url).timeout(Duration::from_secs(5)).send().await;
 }
 
@@ -407,10 +435,13 @@ pub async fn transcribe(http: &reqwest::Client, ep: &Endpoint, req: SttRequest<'
     if req.model.trim().is_empty() {
         bail!("No speech-to-text model selected");
     }
+    if ep.info.stt == SttStyle::Local {
+        return crate::local::dictate(req.model, &req.wav, req.language, req.terms).await;
+    }
     let timeout = Duration::from_secs(30 + (req.wav.len() as u64 / 32_000) / 2);
     let build = |model: &str| -> Result<reqwest::RequestBuilder> {
         Ok(match ep.info.stt {
-            SttStyle::None => bail!("{} does not offer speech-to-text. Pick another provider for transcription.", ep.info.name),
+            SttStyle::None | SttStyle::Local => bail!("{} does not offer speech-to-text. Pick another provider for transcription.", ep.info.name),
             SttStyle::OpenRouterJson => {
                 let mut body = json!({
                     "model": model,

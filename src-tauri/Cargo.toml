@@ -7,6 +7,8 @@ license = "MIT"
 repository = "https://github.com/burakgon/opendictate-desktop"
 edition = "2021"
 rust-version = "1.85"
+# The other one, src/bin/opendictate-engine.rs, runs speech models for it.
+default-run = "opendictate"
 
 [lib]
 name = "opendictate_lib"
@@ -24,7 +26,7 @@ tauri-plugin-updater = "2"
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "process"] }
 reqwest = { version = "0.13", features = ["json", "multipart", "form"] }
 cpal = "0.15"
 hound = "3.5"
@@ -38,6 +40,24 @@ realfft = "3"
 symphonia = { version = "0.5", default-features = false, features = ["aac", "alac", "aiff", "caf", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+
+# Only for opendictate-engine: OpenDictate itself must not depend on it. With shared libraries it
+# uses the best there is on each computer: a graphics chip through Vulkan, or one of several
+# variants for the processor. On a Mac everything is known beforehand. Metal is left out on Intel
+# Macs, where preparing it takes longer than it saves.
+[target.'cfg(not(target_os = "macos"))'.dependencies.transcribe-cpp]
+version = "0.6.0"
+default-features = false
+features = ["dynamic-backends", "vulkan"]
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies.transcribe-cpp]
+version = "0.6.0"
+default-features = false
+features = ["metal"]
+
+[target.'cfg(all(target_os = "macos", not(target_arch = "aarch64")))'.dependencies.transcribe-cpp]
+version = "0.6.0"
+default-features = false
 
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.13"

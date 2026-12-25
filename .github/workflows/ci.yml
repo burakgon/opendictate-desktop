@@ -34,6 +34,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev patchelf
+      - uses: ./.github/actions/engine
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -50,3 +51,63 @@ jobs:
       - name: Clippy
         if: runner.os != 'Windows'
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+
+      # Whether the engine finds everything it needs can only be seen in a finished package.
+      - name: Package
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) bundles=deb,rpm,appimage ;;
+            macOS) bundles=app ;;
+            Windows) bundles=nsis,msi ;;
+          esac
+          npx tauri build --debug --bundles "$bundles"
+          ls -lR src-tauri/engine-libs 2>/dev/null || true
+      - name: Unpack
+        shell: bash
+        run: |
+          mkdir unpacked && cd unpacked
+          bundle=../src-tauri/target/debug/bundle
+          case "$RUNNER_OS" in
+            Linux)
+              dpkg -x $bundle/deb/*.deb deb
+              $bundle/appimage/*.AppImage --appimage-extract >/dev/null
+              ls -l $bundle/deb/*.deb $bundle/rpm/*.rpm $bundle/appimage/*.AppImage deb/usr/bin deb/usr/lib/OpenDictate squashfs-root/usr/lib
+              echo "ENGINES=$PWD/deb/usr/bin/opendictate-engine $PWD/squashfs-root/usr/bin/opendictate-engine" >> "$GITHUB_ENV"
+              ;;
+            macOS)
+              app=$(echo "$PWD"/$bundle/macos/*.app)
+              codesign --verify --deep --strict --verbose=2 "$app"
+              echo "ENGINES=$app/Contents/MacOS/opendictate-engine" >> "$GITHUB_ENV"
+              ;;
+            Windows)
+              ls -l $bundle/nsis/*.exe $bundle/msi/*.msi
+              $bundle/nsis/*-setup.exe //S
+              dir="$(cygpath -u "$LOCALAPPDATA")/OpenDictate"
+              for i in $(seq 60); do [ -e "$dir/uninstall.exe" ] && break; sleep 2; done
+              ls -l "$dir"
+              echo "ENGINES=$(cygpath -m "$dir")/opendictate-engine.exe" >> "$GITHUB_ENV"
+              ;;
+          esac
+      - name: Hear real speech
+        shell: bash
+        env:
+          MODEL: https://huggingface.co/handy-computer/whisper-tiny-gguf/resolve/1bd61cda36bbd22c88fc5a33842498a6e1d30f45/whisper-tiny-Q4_K_M.gguf
+          SPEECH: https://raw.githubusercontent.com/ggml-org/whisper.cpp/c331e9ca30b539cb5104150cabd654b6d6cd011c/samples/jfk.wav
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors -o unpacked/tiny.gguf "$MODEL"
+          curl -fsSL --retry 5 --retry-all-errors -o unpacked/speech.wav "$SPEECH"
+          printf '%s\n' "86e1100470df173fa9079f941e33e4d52d11c03923407dd1ec51fd1937d8e609 *unpacked/tiny.gguf" \
+            "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e *unpacked/speech.wav" > unpacked/sums
+          if command -v sha256sum >/dev/null; then sha256sum -c unpacked/sums; else shasum -a 256 -c unpacked/sums; fi
+          here=$PWD
+          if [ "$RUNNER_OS" = Windows ]; then here=$(cygpath -m "$PWD"); fi
+          export OD_MODEL="$here/unpacked/tiny.gguf" OD_WAV="$here/unpacked/speech.wav"
+          # Nothing that is only there because it was built here may help.
+          test=$(cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --no-run --message-format=json | node -e '
+            const lines = require("fs").readFileSync(0, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+            console.log(lines.find((l) => l.executable && l.target.name === "opendictate_lib").executable);')
+          for engine in $ENGINES; do
+            echo "== $engine"
+            env -u LD_LIBRARY_PATH -u VULKAN_SDK OD_ENGINE="$engine" "$test" hears_real_speech --ignored --nocapture
+          done

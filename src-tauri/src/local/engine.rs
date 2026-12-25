@@ -1,0 +1,389 @@
+//! The program that runs speech models (`src/bin/opendictate-engine.rs`): started when there is
+//! something for it to do, and ended when there hasn't been for a while.
+
+use std::{
+    path::PathBuf,
+    process::Stdio,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
+
+use anyhow::{anyhow, bail, Context, Result};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::{Child, Command},
+    sync::{mpsc, Mutex},
+};
+
+use super::protocol::{Answer, Ask, Chip, Reply, Request, Text, Turn, Why, GENTLE, MARK, NO_GPU};
+
+/// How long a model stays in memory after it was used. Getting it ready again takes a second or
+/// two, which begins with the next recording.
+const REST: Duration = Duration::from_secs(20 * 60);
+
+pub struct Engine {
+    program: PathBuf,
+    /// Arguments that come before all others.
+    first: Vec<String>,
+    gentle: bool,
+    running: Mutex<Option<Running>>,
+    /// The graphics chip has let us down.
+    no_gpu: AtomicBool,
+    /// Counts the requests, to know whether there have been any since.
+    asked: AtomicU64,
+}
+
+struct Running {
+    /// Ends when this is dropped.
+    _child: Child,
+    to: mpsc::UnboundedSender<Vec<u8>>,
+    from: mpsc::UnboundedReceiver<Answer>,
+    next: u64,
+}
+
+/// There is no answer.
+#[derive(Debug, PartialEq, Eq)]
+enum Lost {
+    Died,
+    TooSlow,
+}
+
+/// The model refused, and trying again won't help.
+#[derive(Debug)]
+pub struct Unable {
+    pub why: Why,
+    pub text: String,
+}
+
+impl std::fmt::Display for Unable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for Unable {}
+
+impl Engine {
+    /// `gentle` lets everything else on the computer go first.
+    pub fn new(program: PathBuf, first: Vec<String>, gentle: bool) -> Arc<Self> {
+        Arc::new(Self {
+            program,
+            first,
+            gentle,
+            running: Mutex::new(None),
+            no_gpu: AtomicBool::new(false),
+            asked: AtomicU64::new(0),
+        })
+    }
+
+    /// What there is to run models on.
+    pub async fn look(self: &Arc<Self>) -> Result<Chip> {
+        match self.ask(Ask::Look, &[], Duration::from_secs(60)).await? {
+            Reply::Chip(chip) => Ok(chip),
+            other => unexpected(&other),
+        }
+    }
+
+    /// Gets a model ready. Says what it runs on and, if that is wanted, how long it takes to
+    /// write down a few seconds.
+    pub async fn open(self: &Arc<Self>, model: PathBuf, measure: bool) -> Result<(Chip, Option<f32>)> {
+        match self.ask(Ask::Open { model, measure }, &[], Duration::from_secs(240)).await? {
+            Reply::Open { chip, secs } => Ok((chip, secs)),
+            other => unexpected(&other),
+        }
+    }
+
+    pub async fn hear(self: &Arc<Self>, model: PathBuf, sound: &[i16], language: Option<&str>, terms: &[String], times: bool, patience: Duration) -> Result<Text> {
+        let ask = Ask::Hear { model, samples: sound.len(), language: language.map(str::to_string), terms: terms.to_vec(), times };
+        match self.ask(ask, sound, patience).await? {
+            Reply::Heard(text) => Ok(text),
+            other => unexpected(&other),
+        }
+    }
+
+    pub async fn voices(self: &Arc<Self>, model: PathBuf, sound: &[i16], patience: Duration) -> Result<Vec<Turn>> {
+        match self.ask(Ask::Voices { model, samples: sound.len() }, sound, patience).await? {
+            Reply::Voices(turns) => Ok(turns),
+            other => unexpected(&other),
+        }
+    }
+
+    /// Ends it, whatever it is doing, for example because the file of a model has to go.
+    pub async fn close(&self) {
+        *self.running.lock().await = None;
+    }
+
+    /// One request at a time. Whoever stops waiting for the answer also stops the work.
+    async fn ask(self: &Arc<Self>, ask: Ask, sound: &[i16], patience: Duration) -> Result<Reply> {
+        let mut place = self.running.lock().await;
+        let turn = self.asked.fetch_add(1, Ordering::Relaxed) + 1;
+        let reply = loop {
+            let gpu = !self.no_gpu.load(Ordering::Relaxed);
+            let running = match place.as_mut() {
+                Some(r) => r,
+                None => place.insert(self.start(gpu)?),
+            };
+            let lost = match running.ask(&ask, sound, patience).await {
+                Ok(reply) => break reply,
+                Err(lost) => lost,
+            };
+            *place = None;
+            if gpu {
+                log::warn!("the engine {} on the graphics chip; from now on it does without", if lost == Lost::Died { "died" } else { "hung" });
+                self.no_gpu.store(true, Ordering::Relaxed);
+            }
+            match lost {
+                Lost::Died if gpu => {}
+                Lost::Died => bail!("The model on this computer stopped working. Try again, or choose another one."),
+                Lost::TooSlow => bail!("The model on this computer took too long. Choose a smaller one."),
+            }
+        };
+        drop(place);
+        self.rest_after(turn);
+        match reply {
+            Reply::Failed { why, text } => Err(Unable { why, text }.into()),
+            reply => Ok(reply),
+        }
+    }
+
+    /// Frees the memory if nothing else is asked for a while.
+    fn rest_after(self: &Arc<Self>, turn: u64) {
+        let this = Arc::downgrade(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(REST).await;
+            let Some(this) = this.upgrade() else { return };
+            let mut place = this.running.lock().await;
+            if this.asked.load(Ordering::Relaxed) == turn && place.take().is_some() {
+                log::info!("the engine rests");
+            }
+        });
+    }
+
+    fn start(&self, gpu: bool) -> Result<Running> {
+        let mut command = Command::new(&self.program);
+        command.args(&self.first);
+        if !gpu {
+            command.arg(NO_GPU);
+        }
+        if self.gentle {
+            command.arg(GENTLE);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        let mut child = command.spawn().with_context(|| format!("{} can't be started", self.program.display())).map_err(|e| {
+            log::error!("{e:#}");
+            anyhow!("The part of OpenDictate that runs models on this computer is missing. Install OpenDictate again.")
+        })?;
+        let (Some(mut stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
+            bail!("the engine has no pipes");
+        };
+        let (to, mut outbox) = mpsc::unbounded_channel::<Vec<u8>>();
+        tokio::spawn(async move {
+            while let Some(bytes) = outbox.recv().await {
+                if stdin.write_all(&bytes).await.and(stdin.flush().await).is_err() {
+                    return;
+                }
+            }
+        });
+        let (inbox, from) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let Some(line) = line.strip_prefix(MARK) else { continue };
+                match serde_json::from_str(line) {
+                    Ok(answer) => drop(inbox.send(answer)),
+                    Err(e) => log::error!("the engine can't be understood: {e}"),
+                }
+            }
+        });
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                log::debug!("engine: {line}");
+            }
+        });
+        Ok(Running { _child: child, to, from, next: 0 })
+    }
+}
+
+fn unexpected<T>(reply: &Reply) -> Result<T> {
+    log::error!("the engine answered something else: {reply:?}");
+    bail!("The model on this computer gave no answer.")
+}
+
+impl Running {
+    async fn ask(&mut self, ask: &Ask, sound: &[i16], patience: Duration) -> Result<Reply, Lost> {
+        self.next += 1;
+        let id = self.next;
+        let mut message = line(id, ask);
+        message.extend(sound.iter().flat_map(|s| s.to_le_bytes()));
+        let mut waiting = Waiting { to: &self.to, id: Some(id) };
+        self.to.send(message).map_err(|_| Lost::Died)?;
+        let answer = async {
+            loop {
+                match self.from.recv().await {
+                    None => return Err(Lost::Died),
+                    Some(answer) if answer.id == id => return Ok(answer.reply),
+                    // Something nobody waited for any more.
+                    Some(_) => {}
+                }
+            }
+        };
+        let reply = tokio::time::timeout(patience, answer).await.unwrap_or(Err(Lost::TooSlow));
+        waiting.id = None;
+        reply
+    }
+}
+
+fn line(id: u64, ask: &Ask) -> Vec<u8> {
+    let mut line = serde_json::to_vec(&Request { id, ask: ask.clone() }).unwrap_or_default();
+    line.push(b'\n');
+    line
+}
+
+/// Tells the engine when nobody waits for an answer any more.
+struct Waiting<'a> {
+    to: &'a mpsc::UnboundedSender<Vec<u8>>,
+    id: Option<u64>,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        if let Some(request) = self.id {
+            let _ = self.to.send(line(request, &Ask::Forget { request }));
+        }
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::io::{BufRead, Read, Write};
+
+    use super::*;
+    use crate::local::protocol::Part;
+
+    /// This test program itself, as the engine: see [`stand_in`].
+    pub fn pretend(kind: &str) -> Arc<Engine> {
+        let test = "local::engine::tests::stand_in";
+        std::env::set_var("OD_STAND_IN", "1");
+        Engine::new(std::env::current_exe().unwrap(), [test, "--exact", "--ignored", "--nocapture", "--", kind].map(String::from).to_vec(), false)
+    }
+
+    /// Not a test, but what the engine does, without a model.
+    #[test]
+    #[ignore = "started by other tests"]
+    fn stand_in() {
+        if std::env::var_os("OD_STAND_IN").is_none() {
+            return;
+        }
+        let args: Vec<String> = std::env::args().collect();
+        let has = |a: &str| args.iter().any(|x| x == a);
+        let mut input = std::io::stdin().lock();
+        let mut forgotten = 0;
+        let mut line = String::new();
+        while input.read_line(&mut line).unwrap() > 0 {
+            let request: Request = serde_json::from_str(&line).unwrap();
+            line.clear();
+            let mut sound = vec![0; request.ask.samples() * 2];
+            input.read_exact(&mut sound).unwrap();
+            let loud = sound.chunks_exact(2).filter(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs() > 1000).count();
+            let reply = match request.ask {
+                Ask::Forget { request } => {
+                    forgotten = request;
+                    continue;
+                }
+                _ if has("fragile") && !has(NO_GPU) => std::process::exit(1),
+                _ if has("broken") => std::process::exit(1),
+                Ask::Hear { language, .. } if language.as_deref() == Some("slow") => continue,
+                Ask::Look => Reply::Chip(Chip { name: "a stand-in".into(), strong: true }),
+                Ask::Open { measure, .. } => Reply::Open { chip: Chip { name: "a stand-in".into(), strong: true }, secs: measure.then_some(0.5) },
+                Ask::Hear { model, language, terms, .. } => {
+                    let text = format!("{} {loud} {language:?} {terms:?} {forgotten}", model.display());
+                    Reply::Heard(Text { parts: vec![Part { start: 0.0, end: 1.0, text: text.clone() }], text, ..Default::default() })
+                }
+                Ask::Voices { .. } => Reply::Voices(vec![Turn { start: 0.0, end: 1.0, voice: 1 }]),
+            };
+            println!("something else a library has to say");
+            println!("{MARK}{}", serde_json::to_string(&Answer { id: request.id, reply }).unwrap());
+            std::io::stdout().flush().unwrap();
+        }
+    }
+
+    const PATIENCE: Duration = crate::testing::PATIENCE;
+
+    #[tokio::test]
+    async fn sends_sound_and_gets_text() {
+        let engine = pretend("fine");
+        let (chip, secs) = engine.open("m".into(), true).await.unwrap();
+        assert_eq!((chip, secs), (engine.look().await.unwrap(), Some(0.5)));
+        let heard = engine.hear("m".into(), &[0, 5000, -5000], Some("tr"), &["Ada".into()], true, PATIENCE).await.unwrap();
+        assert_eq!(heard.text, r#"m 2 Some("tr") ["Ada"] 0"#);
+        assert_eq!(engine.voices("v".into(), &[0; 10], PATIENCE).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn goes_on_after_nobody_waited() {
+        let engine = pretend("fine");
+        engine.open("m".into(), false).await.unwrap();
+        let slow = tokio::time::timeout(Duration::from_millis(50), engine.hear("m".into(), &[1; 100], Some("slow"), &[], true, PATIENCE)).await;
+        assert!(slow.is_err());
+        // It has been told, and does what comes next.
+        let heard = engine.hear("m".into(), &[], None, &[], true, PATIENCE).await.unwrap();
+        assert!(heard.text.ends_with("[] 2"), "{}", heard.text);
+        assert!(!engine.no_gpu.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn does_without_the_graphics_chip_when_it_must() {
+        let engine = pretend("fragile");
+        let heard = engine.hear("m".into(), &[], None, &[], true, PATIENCE).await.unwrap();
+        assert!(heard.text.starts_with("m 0"), "{}", heard.text);
+        assert!(engine.no_gpu.load(Ordering::Relaxed));
+        let error = pretend("broken").hear("m".into(), &[], None, &[], true, PATIENCE).await.unwrap_err();
+        assert!(error.to_string().contains("stopped working"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn gives_up_when_it_takes_too_long() {
+        let engine = pretend("fine");
+        engine.open("m".into(), false).await.unwrap();
+        let error = engine.hear("m".into(), &[], Some("slow"), &[], true, Duration::from_millis(50)).await.unwrap_err();
+        assert!(error.to_string().contains("too long"), "{error}");
+        assert!(engine.running.lock().await.is_none());
+    }
+
+    /// The real one, with a real model, for example the one in a finished package:
+    ///
+    /// ```sh
+    /// OD_ENGINE=target/debug/opendictate-engine OD_MODEL=whisper-tiny.gguf OD_WAV=jfk.wav \
+    ///   cargo test --lib hears_real_speech -- --ignored --nocapture
+    /// ```
+    #[tokio::test]
+    #[ignore = "needs a model"]
+    async fn hears_real_speech() {
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} has to be set"));
+        let wav = crate::audio::decode_wav(&std::fs::read(var("OD_WAV")).unwrap()).unwrap();
+        let sound: Vec<i16> = wav.samples.iter().map(|s| (s * 32_767.0) as i16).collect();
+        let engine = Engine::new(var("OD_ENGINE").into(), vec![], true);
+        println!("best chip: {:?}", engine.look().await.unwrap());
+        println!("ready: {:?}", engine.open(var("OD_MODEL").into(), true).await.unwrap());
+        let heard = engine.hear(var("OD_MODEL").into(), &sound, Some("en"), &["Ada".into()], true, PATIENCE).await.unwrap();
+        println!("{heard:?}");
+        println!("without a graphics chip: {}", engine.no_gpu.load(Ordering::Relaxed));
+        assert!(heard.text.to_lowercase().contains("ask not what your country can do for you"), "{}", heard.text);
+        assert!(heard.parts.last().is_some_and(|p| p.end > 8.0));
+    }
+
+    #[tokio::test]
+    async fn says_so_when_it_is_missing() {
+        let error = Engine::new("/nowhere/opendictate-engine".into(), vec![], false).look().await.unwrap_err();
+        assert!(error.to_string().contains("Install OpenDictate again"), "{error}");
+    }
+}
