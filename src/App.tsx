@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Welcome } from "./components/ChatGpt";
 import { askToFind } from "./components/Find";
 import { RecordingProvider, useRecording } from "./components/Recorder";
+import { Safe } from "./components/Safe";
 import { Side } from "./components/Side";
 import { Messages } from "./components/ui";
 import { WindowButtons } from "./components/WindowButtons";
@@ -61,10 +62,19 @@ function Shell() {
   // The meeting that was looked at last is still there after a visit to the settings.
   const last = useRef<string | null>(null);
   if (route.page === "meeting") last.current = route.id;
+  // Whoever has begun to do something with the newest one keeps it when there is a newer one.
+  const newest = useRef<string | null>(null);
+  useEffect(() => {
+    const keep = () => void (last.current = newest.current ?? last.current);
+    const on = ["pointerdown", "keydown"] as const;
+    on.forEach((e) => window.addEventListener(e, keep, true));
+    return () => on.forEach((e) => window.removeEventListener(e, keep, true));
+  }, []);
   if (!settings.onboarded) return <Onboarding onDone={() => update((s) => void (s.onboarded = true))} />;
 
   const known = briefs?.find((b) => b.id === last.current) ?? briefs?.[0];
   const current = route.page === "meeting" ? route.id : (known?.id ?? null);
+  newest.current = route.page === "meetings" ? current : null;
   const page = () => {
     if (route.page === "dictations") return <Dictations />;
     if (route.page === "settings") return <SettingsPage key={route.tab} tab={route.tab} find={route.find} />;
@@ -75,8 +85,12 @@ function Shell() {
     <RecordingProvider>
       <Commands />
       <Welcome />
-      <Side current={current} />
-      {page()}
+      <Safe className="side">
+        <Side current={current} />
+      </Safe>
+      <Safe key={route.page === "settings" ? route.tab : route.page === "dictations" ? route.page : current} className="main">
+        {page()}
+      </Safe>
     </RecordingProvider>
   );
 }

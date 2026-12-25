@@ -5,17 +5,23 @@
 
 :root {
   color-scheme: light;
-  --paper: #fff;
-  --ink: #1d1d1f;
+  /* Those that are also used in part (`rgb(var(--ink-rgb) / 0.5)`): the web view of macOS 12 can't
+     mix colours by itself. */
+  --paper: rgb(var(--paper-rgb));
+  --ink: rgb(var(--ink-rgb));
+  --rec: rgb(var(--rec-rgb));
+  --rec-fill: rgb(var(--rec-fill-rgb));
+  --paper-rgb: 255 255 255;
+  --ink-rgb: 29 29 31;
   --ink-2: #5f5f64;
   --ink-3: #6d6d73;
   --line: rgb(0 0 0 / 0.09);
   --fill: rgb(0 0 0 / 0.045);
   --fill-2: rgb(0 0 0 / 0.085);
   --side: rgb(244 245 247 / 0.74);
-  --rec: #e8291f;
+  --rec-rgb: 232 41 31;
   --rec-ink: #c4180f;
-  --rec-fill: #da2219;
+  --rec-fill-rgb: 218 34 25;
   --dot: #c9c9ce;
 
   /* Voices: v for bars, t for text. The user is the colour of ink. */
@@ -51,17 +57,17 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --paper: #18181a;
-  --ink: #f4f4f6;
+  --paper-rgb: 24 24 26;
+  --ink-rgb: 244 244 246;
   --ink-2: #afafb5;
   --ink-3: #909097;
   --line: rgb(255 255 255 / 0.1);
   --fill: rgb(255 255 255 / 0.065);
   --fill-2: rgb(255 255 255 / 0.12);
   --side: rgb(30 31 35 / 0.7);
-  --rec: #ff453a;
+  --rec-rgb: 255 69 58;
   --rec-ink: #ff8178;
-  --rec-fill: #d92d23;
+  --rec-fill-rgb: 217 45 35;
   --dot: #48484c;
   --v0: #f4f4f6; --t0: #f4f4f6;
   --v1: #ff9a40; --t1: #ffab61;
@@ -86,8 +92,8 @@
 /* ---- Linux: the colours of GNOME. Windows: those of Windows 11 ---- */
 
 :root[data-os="linux"] {
-  --paper: #fafafb;
-  --ink: #2e2e33;
+  --paper-rgb: 250 250 251;
+  --ink-rgb: 46 46 51;
   --ink-2: #5f5f66;
   --ink-3: #65656c;
   --line: rgb(0 0 6 / 0.1);
@@ -108,8 +114,8 @@
   --font: "Adwaita Sans", Inter, Cantarell, system-ui, sans-serif;
 }
 :root[data-os="linux"][data-theme="dark"] {
-  --paper: #222226;
-  --ink: #fff;
+  --paper-rgb: 34 34 38;
+  --ink-rgb: 255 255 255;
   --ink-2: #b9b9bf;
   --ink-3: #9b9ba2;
   --line: rgb(255 255 255 / 0.1);
@@ -126,8 +132,8 @@
   --v0: #fff; --t0: #fff;
 }
 :root[data-os="windows"] {
-  --paper: #fbfbfb;
-  --ink: #1b1b1b;
+  --paper-rgb: 251 251 251;
+  --ink-rgb: 27 27 27;
   --ink-2: #5b5b5b;
   --ink-3: #666;
   --line: rgb(0 0 0 / 0.08);
@@ -152,8 +158,8 @@
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
 :root[data-os="windows"][data-theme="dark"] {
-  --paper: #282828;
-  --ink: #fff;
+  --paper-rgb: 40 40 40;
+  --ink-rgb: 255 255 255;
   --ink-2: #c8c8c8;
   --ink-3: #a0a0a0;
   --line: rgb(255 255 255 / 0.08);

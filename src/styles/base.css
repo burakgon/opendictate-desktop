@@ -9,18 +9,18 @@ html, body { overflow: hidden; background: none; overscroll-behavior: none; }
 .win [data-tauri-drag-region] { cursor: default; }
 :where(.win) :where(button, input):disabled { opacity: 0.45; }
 .asking .send:disabled { opacity: 0.35 !important; }
-.win mark { background: color-mix(in srgb, var(--rec) 24%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+.win mark { background: rgb(var(--rec-rgb) / 0.24); color: inherit; border-radius: 3px; padding: 0 1px; }
 .win [data-now] mark { background: var(--rec-fill); color: #fff; }
 
 /* Elsewhere people look for a scrollbar, and grab it. */
-[data-matt] .win * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink) 26%, transparent) transparent; }
+[data-matt] .win * { scrollbar-width: thin; scrollbar-color: rgb(var(--ink-rgb) / 0.26) transparent; }
 [data-matt] .win :is(.scroll, .list, .roll, .answer > div)::-webkit-scrollbar { display: block; width: 12px; }
-[data-matt] .win :is(.scroll, .list, .roll, .answer > div)::-webkit-scrollbar-thumb { border: 4px solid transparent; border-radius: 6px; background: color-mix(in srgb, var(--ink) 26%, transparent) padding-box; }
+[data-matt] .win :is(.scroll, .list, .roll, .answer > div)::-webkit-scrollbar-thumb { border: 4px solid transparent; border-radius: 6px; background: rgb(var(--ink-rgb) / 0.26) padding-box; }
 
 /* ---- Buttons and links ------------------------------------------------------------------------- */
 
 .soft.strong { background: var(--ink); color: var(--paper); font-weight: 600; }
-.soft.strong:hover { background: color-mix(in srgb, var(--ink) 86%, var(--paper)); }
+.soft.strong:hover { background: linear-gradient(rgb(var(--paper-rgb) / 0.14), rgb(var(--paper-rgb) / 0.14)) var(--ink); }
 .win .link { display: inline; font: inherit; color: var(--ink); text-align: inherit; text-decoration: underline; text-decoration-color: var(--ink-3); text-decoration-thickness: 1px; text-underline-offset: 2.5px; }
 .win .link:hover { text-decoration-color: currentColor; }
 .chatgpt { display: inline-flex; align-items: center; gap: 9px; height: 34px; padding: 0 16px 0 13px !important; border-radius: 17px; background: var(--ink) !important; color: var(--paper) !important; font-weight: 600 !important; }
@@ -30,12 +30,15 @@ html, body { overflow: hidden; background: none; overscroll-behavior: none; }
 
 /* ---- Notices --------------------------------------------------------------------------------------- */
 
-.notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 18px; margin: 0 0 14px; padding: 12px 15px; border-radius: 16px; background: color-mix(in srgb, var(--rec) 9%, transparent); }
+.notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 18px; margin: 0 0 14px; padding: 12px 15px; border-radius: 16px; background: rgb(var(--rec-rgb) / 0.09); }
 .notice > div:first-child { flex: 1 1 260px; min-width: 0; }
 .notice b { display: block; font-weight: 600; font-size: 13.5px; }
 .notice p { color: var(--ink-2); line-height: 18px; text-wrap: pretty; }
-.notice .soft { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+.notice .soft { background: rgb(var(--ink-rgb) / 0.1); }
 .notice .soft.strong { background: var(--ink); }
+/* Nothing is wrong. */
+.notice.plain { background: var(--fill); }
+.notice.broken { margin: 60px 14px 14px; }
 .settings .notice { margin: 16px 0 0; }
 .settings header + .notice { margin-top: 0; }
 .news { margin: 2px 0 8px; padding: 10px 11px 11px; border-radius: 13px; background: var(--fill); }
@@ -78,13 +81,13 @@ html, body { overflow: hidden; background: none; overscroll-behavior: none; }
 .about form { display: flex; gap: 7px; }
 .about .field { flex: 1; min-width: 0; }
 .menu .about button { width: auto !important; min-height: 30px; padding: 0 13px !important; border-radius: 15px !important; justify-content: center; }
-.menu .about button.strong:hover { background: color-mix(in srgb, var(--ink) 86%, var(--paper)); }
+.menu .about button.strong:hover { background: linear-gradient(rgb(var(--paper-rgb) / 0.14), rgb(var(--paper-rgb) / 0.14)) var(--ink); }
 .about p { padding: 8px 6px 0; font-size: 12px; line-height: 17px; color: var(--ink-2); text-wrap: pretty; }
 .about .spoke { display: flex; align-items: center; justify-content: space-between; min-height: 30px; }
 .about .spoke button { display: inline-flex; gap: 6px; }
 .about .offers { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; }
 .menu.models { width: 350px; max-width: min(350px, calc(100% - 20px)); }
-.menu.models .find { position: sticky; z-index: 1; inset: 0 0 auto; width: auto; margin: 0 0 4px; background: color-mix(in srgb, var(--ink) 8%, var(--paper)); box-shadow: none; }
+.menu.models .find { position: sticky; z-index: 1; inset: 0 0 auto; width: auto; margin: 0 0 4px; background: linear-gradient(rgb(var(--ink-rgb) / 0.08), rgb(var(--ink-rgb) / 0.08)) var(--paper); box-shadow: none; }
 .menu.models h4 { margin: 0; border: 0; }
 .menu.models .none { padding: 6px 11px; font-size: 12px; line-height: 16px; }
 [data-matt] .menu .about button { border-radius: var(--r) !important; }
@@ -154,7 +157,8 @@ html, body { overflow: hidden; background: none; overscroll-behavior: none; }
 .live .turn .name::after { display: none; }
 .turn.same { margin-top: -10px; }
 .turn.same .name { height: 0; margin: 0; opacity: 0; }
-.turn.same:hover .name { opacity: 1; }
+.turn.same:is(:hover, :focus-within) .name { opacity: 1; }
+.turn.same .name:has([aria-expanded="true"]) { opacity: 1; }
 .live .talk .line:hover { background: none; }
 .player.mute .print { opacity: 0.55; }
 
@@ -180,8 +184,8 @@ html, body { overflow: hidden; background: none; overscroll-behavior: none; }
 .said .act { position: absolute; right: 0; top: 10px; display: flex; align-items: center; gap: 5px; padding-inline-start: 44px; background: linear-gradient(90deg, transparent, var(--paper) 40px); opacity: 0; }
 .said:is(:hover, .open) .act, .said .act:focus-within { opacity: 1; }
 .said.open .act { position: static; grid-column: 2; margin-top: 9px; padding: 0; background: none; }
-.said .act .soft { position: static; opacity: 1; background: color-mix(in srgb, var(--ink) 9%, var(--paper)); box-shadow: none; }
-.said .act .less { background: color-mix(in srgb, var(--ink) 9%, var(--paper)); width: 30px; height: 30px; border-radius: 15px; transition: rotate 0.4s var(--glide); }
+.said .act .soft { position: static; opacity: 1; background: linear-gradient(rgb(var(--ink-rgb) / 0.09), rgb(var(--ink-rgb) / 0.09)) var(--paper); box-shadow: none; }
+.said .act .less { background: linear-gradient(rgb(var(--ink-rgb) / 0.09), rgb(var(--ink-rgb) / 0.09)) var(--paper); width: 30px; height: 30px; border-radius: 15px; transition: rotate 0.4s var(--glide); }
 .said .act .less[aria-expanded="true"] { rotate: 180deg; }
 .said.open .act .less { margin-inline-start: auto; }
 [data-matt] .said .act .less { width: 34px; height: 34px; border-radius: var(--r); }

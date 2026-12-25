@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Notice, Pick, Text, Toggle } from "../../components/ui";
+import { Area, Button, Notice, Pick, Toggle } from "../../components/ui";
 import { api, errorText, meetings, type Template } from "../../lib/api";
 import { LANGUAGES } from "../../lib/catalog";
 import { computer, isMac } from "../../lib/platform";
@@ -164,7 +164,7 @@ export const Meetings: PageOf = {
           name: "For every summary",
           wide: true,
           control: ({ settings: s, update }) => (
-            <Text value={s.meetings.instructions} placeholder="Keep it short. Always name the customer." aria-label="Wishes for every summary" onChange={(e) => update((s) => void (s.meetings.instructions = e.target.value))} />
+            <Area minRows={2} value={s.meetings.instructions} placeholder="Keep it short. Always name the customer." aria-label="Wishes for every summary" onChange={(e) => update((s) => void (s.meetings.instructions = e.target.value))} />
           ),
           words: "instructions prompt wishes always",
         },

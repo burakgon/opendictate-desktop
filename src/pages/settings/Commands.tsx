@@ -88,9 +88,10 @@ export const Commands: PageOf = {
       hint: ({ settings: s }) => (
         <>
           {isMac ? "For Shortcuts, Raycast or a script:" : "For your desktop’s own shortcuts or a script:"}{" "}
-          {s.command.quick_actions.map((a) => (
+          {s.command.quick_actions.map((a, i) => (
             <Fragment key={a.id}>
-              <Code>{`${isMac ? "opendictate://action/" : "opendictate action "}${a.id}`}</Code>{" "}
+              {i > 0 && ", "}
+              {a.name || "Untitled"} <Code>{`${isMac ? "opendictate://action/" : "opendictate action "}${a.id}`}</Code>
             </Fragment>
           ))}
         </>

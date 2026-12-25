@@ -1063,9 +1063,10 @@ impl Engine {
         let mut text = raw.clone();
         let mut llm_model = None;
         let mut problem = None;
-        if d.polish && d.polish_model.provider == chatgpt::PROVIDER && self.llm.chatgpt.used_up() {
+        let polish = d.polish && !d.polish_model.is_nobody();
+        if polish && d.polish_model.provider == chatgpt::PROVIDER && self.llm.chatgpt.used_up() {
             log::info!("the ChatGPT plan is used up for now, inserting the raw transcript");
-        } else if d.polish && !text.trim().is_empty() {
+        } else if polish && !text.trim().is_empty() {
             self.step(id, mode, "polishing", None);
             // Formatting is a refinement: if it's slow or fails, insert the raw transcript.
             let budget = Duration::from_secs(6 + history::count_words(&text) as u64 / 40);

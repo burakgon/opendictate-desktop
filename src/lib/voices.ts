@@ -156,8 +156,11 @@ export function drawBars(canvas: HTMLCanvasElement, bars: Bar[], { w, h, pitch, 
     }
     g.globalAlpha = tone ? tone(b, i) : 1;
     g.fillStyle = b.who === NOBODY ? faint : (voices[b.who] ?? unknown);
+    // `roundRect` only came with Safari 16, and macOS 12 has an older one.
+    const r = Math.min(wide, tall) / 2;
     g.beginPath();
-    g.roundRect(x, (h - tall) / 2, wide, tall, wide / 2);
+    g.arc(x + wide / 2, (h - tall) / 2 + r, r, Math.PI, 0);
+    g.arc(x + wide / 2, (h + tall) / 2 - r, r, 0, Math.PI);
     g.fill();
   });
   g.globalAlpha = 1;

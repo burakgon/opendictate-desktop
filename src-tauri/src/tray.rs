@@ -1,6 +1,9 @@
 //! System tray (macOS: menu bar) icon and menu, the main window, and the macOS app menu.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use parking_lot::Mutex;
 
@@ -10,8 +13,9 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::TrayIconBuilder,
-    AppHandle, Manager, Wry,
+    AppHandle, Emitter, Manager, Wry,
 };
+use tokio::sync::Notify;
 
 use crate::{
     engine::{Input, Trigger},
@@ -295,7 +299,6 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
         let _ = w.show();
         let _ = w.set_focus();
         if let Some(r) = route {
-            use tauri::Emitter;
             let _ = w.emit("od://navigate", r);
         }
         return;
@@ -349,9 +352,28 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
     }
 }
 
+/// The page has saved what was being typed in it.
+static SAVED: Notify = Notify::const_new();
+
+#[tauri::command]
+pub fn window_left() {
+    SAVED.notify_waiters();
+}
+
+/// Has the page save what is still being typed in it, before it goes. It gets a second for that.
+pub async fn have_it_saved(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else { return };
+    let saved = SAVED.notified();
+    if window.emit("od://leaving", ()).is_ok() && tokio::time::timeout(Duration::from_secs(1), saved).await.is_err() {
+        log::warn!("the window didn't say whether everything is saved");
+    }
+}
+
 /// Called when the main window is closed (it is hidden, not destroyed, right away).
 pub fn main_window_closed(app: &AppHandle) {
     crate::commands::window_closed(app);
+    let closed = app.clone();
+    tauri::async_runtime::spawn(async move { have_it_saved(&closed).await });
     #[cfg(target_os = "macos")]
     {
         // Back to a menu bar app: no Dock icon, and hand the focus to the app the user was in.
@@ -360,7 +382,7 @@ pub fn main_window_closed(app: &AppHandle) {
         // Release the web view (and its ~100 MB content process) once pending settings are saved.
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            tokio::time::sleep(Duration::from_secs(3)).await;
             if let Some(w) = app.get_webview_window(MAIN_WINDOW) {
                 if !w.is_visible().unwrap_or(true) {
                     log::debug!("releasing the main window");

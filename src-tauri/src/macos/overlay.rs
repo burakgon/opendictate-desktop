@@ -572,6 +572,8 @@ impl Hud {
             self.set_out(self.to);
             self.draw();
             self.panel.orderFrontRegardless();
+            // Nobody says so when it has become light or dark while the strip wasn't there.
+            self.paint();
             self.fade(1.0, 0.14, || {});
         }
     }
