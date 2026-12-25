@@ -1,22 +1,31 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FIND, Find } from "../components/Find";
 import { Fix } from "../components/Fix";
-import { More } from "../components/icons";
-import { FIND, SearchField, Sheet } from "../components/Sheet";
-import { Area, Button, Dialog, Entry, IconButton, Link, MenuItem, MenuLine, Notice, Popover, Select, Text, cx, useSay } from "../components/ui";
+import { Issues } from "../components/Issues";
+import { Copy, More } from "../components/icons";
+import { Page } from "../components/Page";
+import { Area, Button, cx, Dialog, Glass, IconButton, MenuItem, MenuLine, Notice, Pick, Popover, Seg, Text, Toggle, useSay } from "../components/ui";
 import { api, errorText, meetings, type Meeting, type Progress, type Template } from "../lib/api";
 import { clock, length, longDay, time } from "../lib/format";
 import { isEnter } from "../lib/keys";
-import { useMeeting, useNow } from "../lib/live";
+import { useMeeting } from "../lib/live";
 import { useNav } from "../lib/nav";
+import { isMac } from "../lib/platform";
 import { useStore } from "../lib/store";
 import { Ask } from "./meeting/Ask";
+import { Live } from "./meeting/Live";
+import { fallback, Notes, Title, type Change } from "./meeting/parts";
 import { People } from "./meeting/People";
-import { PlayerBar, PlayerProvider } from "./meeting/player";
+import { PlayerBar, PlayerProvider, usePlayer } from "./meeting/player";
 import { Record } from "./meeting/Record";
 import { Transcript } from "./meeting/Transcript";
 
 type Tab = "summary" | "transcript" | "notes";
-type Change = (f: (m: Meeting) => Meeting) => void;
+const TABS: { value: Tab; label: string }[] = [
+  { value: "summary", label: "Summary" },
+  { value: "transcript", label: "Transcript" },
+  { value: "notes", label: "Notes" },
+];
 
 export function MeetingPage({ id, line }: { id: string; line?: number }) {
   const [meeting, change] = useMeeting(id);
@@ -25,175 +34,13 @@ export function MeetingPage({ id, line }: { id: string; line?: number }) {
   useEffect(() => {
     if (gone) go({ page: "meetings" }, true);
   }, [gone]);
-  if (!meeting || gone) return <Sheet>{null}</Sheet>;
+  if (!meeting || gone) return <div className="main" />;
   return (
-    <PlayerProvider meeting={meeting}>{meeting.state === "recording" ? <Live meeting={meeting} change={change} /> : <Finished meeting={meeting} change={change} line={line} />}</PlayerProvider>
+    <PlayerProvider meeting={meeting}>
+      {meeting.state === "recording" ? <Live meeting={meeting} change={change} /> : <Finished meeting={meeting} change={change} line={line} />}
+    </PlayerProvider>
   );
 }
-
-function fallback(m: Meeting): string {
-  return { computer: "Call", room: "Meeting in the room", file: "Recording" }[m.kind];
-}
-
-function Title({ meeting, change, live }: { meeting: Meeting; change: Change; live?: boolean }) {
-  const say = useSay();
-  const [draft, setDraft] = useState<string | null>(null);
-  const save = () => {
-    setDraft(null);
-    const title = draft?.trim();
-    if (title === undefined || title === meeting.title) return;
-    change((m) => ({ ...m, title }));
-    meetings.rename(meeting.id, title).catch((e) => say(errorText(e), true));
-  };
-  // The recording may end, or another page be opened, while the user is still typing.
-  const leave = useRef(save);
-  leave.current = save;
-  useEffect(() => () => leave.current(), []);
-  return (
-    <Area
-      bare
-      minRows={1}
-      aria-label="Title"
-      className="text-title font-semibold"
-      placeholder={live ? "What is this meeting about?" : fallback(meeting)}
-      value={draft ?? meeting.title}
-      onChange={(e) => setDraft(e.target.value.replace(/\n/g, " "))}
-      onKeyDown={(e) => {
-        if (isEnter(e)) {
-          e.preventDefault();
-          e.currentTarget.blur();
-        } else if (e.key === "Escape") {
-          e.stopPropagation();
-          setDraft(null);
-          const el = e.currentTarget;
-          window.setTimeout(() => el.blur(), 0);
-        }
-      }}
-      onBlur={save}
-    />
-  );
-}
-
-/** What the user writes down. Saved shortly after the last key. */
-function Notes({ meeting, change, live }: { meeting: Meeting; change: Change; live?: boolean }) {
-  const say = useSay();
-  const [text, setText] = useState(meeting.notes);
-  const timer = useRef<number | undefined>(undefined);
-  const latest = useRef(meeting.notes);
-  const save = () => {
-    window.clearTimeout(timer.current);
-    if (timer.current === undefined) return;
-    timer.current = undefined;
-    const notes = latest.current;
-    change((m) => ({ ...m, notes }));
-    meetings.notes(meeting.id, notes).catch((e) => say(errorText(e), true));
-  };
-  const leave = useRef(save);
-  leave.current = save;
-  useEffect(() => () => leave.current(), []);
-  return (
-    <Area
-      bare
-      autoFocus={live}
-      minRows={live ? 6 : 10}
-      className="text-read"
-      aria-label="Notes"
-      value={text}
-      placeholder={live ? "Your notes. What you write here is given more weight in the summary." : "No notes. What you add here is used when the summary is written again."}
-      onChange={(e) => {
-        setText(e.target.value);
-        latest.current = e.target.value;
-        window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(save, 600);
-      }}
-      onBlur={save}
-    />
-  );
-}
-
-// ---------------------------------------------------------------------------------------------
-// While it is being recorded
-// ---------------------------------------------------------------------------------------------
-
-function Live({ meeting, change }: { meeting: Meeting; change: Change }) {
-  const { go } = useNav();
-  const muted = useNow((n) => !!n?.muted);
-  const problem = useNow((n) => n?.problem);
-  const said = useRef<HTMLDivElement>(null);
-  const low = useRef(true);
-  const hitch = meeting.work?.hitch;
-  const call = meeting.kind === "computer";
-
-  // New lines push the old ones up, as long as the user is at the end.
-  useEffect(() => {
-    if (low.current && said.current) said.current.scrollTop = said.current.scrollHeight;
-  }, [meeting.lines.length]);
-
-  return (
-    <>
-      <main className="relative flex min-h-0 flex-1 flex-col pt-5">
-        <Entry aside={<span className="block pt-[5px] tabular-nums text-ink-2">{time(meeting.started)}</span>}>
-          <Title meeting={meeting} change={change} live />
-          <p className="mt-0.5 text-ink-2">
-            {call ? (
-              <>
-                A call, {muted ? "without your microphone. " : `with your microphone${meeting.company ? " and those around you" : ""}. `}
-                <Link onClick={() => meetings.mute(!muted)}>{muted ? "Turn the microphone on" : "Turn the microphone off"}</Link>
-              </>
-            ) : (
-              "Everyone around the microphone."
-            )}{" "}
-            <Link
-              className="ml-3"
-              onClick={async () => {
-                if (await api.confirm("Discard this recording?", "It is stopped, and nothing of it is kept.", "Discard")) {
-                  await meetings.discard();
-                  go({ page: "meetings" }, true);
-                }
-              }}
-            >
-              Discard
-            </Link>
-          </p>
-          {problem && <Notice className="mt-3">{problem}</Notice>}
-        </Entry>
-        <div className="mt-5 min-h-[30%] flex-1 overflow-y-auto pb-4">
-          <Entry>
-            <Notes meeting={meeting} change={change} live />
-          </Entry>
-        </div>
-        <div
-          ref={said}
-          className="relative max-h-[46%] shrink-0 overflow-y-auto border-t border-rule py-4"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            low.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-          }}
-        >
-          {meeting.lines.length ? (
-            <Transcript meeting={meeting} live />
-          ) : (
-            <Entry>
-              <p className="text-read text-ink-3">
-                What is said appears here, about a minute later
-                <span className="caret" />
-              </p>
-            </Entry>
-          )}
-          {hitch && (
-            <Entry className="mt-3">
-              <Notice action={<Fix trouble={hitch} />}>{hitch.text} The recording goes on, and is written down as soon as that is possible.</Notice>
-            </Entry>
-          )}
-        </div>
-      </main>
-    </>
-  );
-}
-
-// ---------------------------------------------------------------------------------------------
-// Afterwards
-// ---------------------------------------------------------------------------------------------
 
 function doing(work: Progress, m: Meeting): string {
   switch (work.doing) {
@@ -211,50 +58,102 @@ function doing(work: Progress, m: Meeting): string {
   }
 }
 
-function Finished({ meeting, change, line }: { meeting: Meeting; change: Change; line?: number }) {
-  const m = meeting;
-  const { go } = useNav();
+/** A meeting that is over. */
+function Finished({ meeting: m, change, line }: { meeting: Meeting; change: Change; line?: number }) {
   const say = useSay();
+  const player = usePlayer();
   const [tab, setTab] = useState<Tab>(line !== undefined ? "transcript" : "summary");
   const [show, setShow] = useState<number | undefined>(line);
-  const [query, setQuery] = useState("");
-  // The search field appears because the user wants to type into it.
-  const [finding, setFinding] = useState(false);
-  const [person, setPerson] = useState<number | null>(null);
+  // `null` as long as nobody wants to find anything.
+  const [query, setQuery] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
   const [dialog, setDialog] = useState<"rewrite" | "correct" | null>(null);
   const [picked, setPicked] = useState("");
-  const sheet = useRef<HTMLElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
 
   const open = (n: number) => {
-    setQuery("");
+    setQuery(null);
     setTab("transcript");
     // The same line again, too.
     setShow(undefined);
     window.setTimeout(() => setShow(n), 0);
   };
+  // A passage found in the sidebar, while this meeting is open already.
+  const first = useRef(true);
+  useEffect(() => {
+    if (!first.current && line !== undefined) open(line);
+    first.current = false;
+  }, [line]);
   const choose = (t: Tab) => {
     setTab(t);
-    setFinding(false);
+    setQuery(null);
     setShow(undefined);
     if (sheet.current) sheet.current.scrollTop = 0;
   };
 
   useEffect(() => {
-    const find = () => {
-      setFinding(true);
+    const find = (e: Event) => {
+      if (!m.lines.length) return;
+      // It stays here, and doesn't reach the sidebar.
+      e.preventDefault();
       setTab("transcript");
+      setQuery((q) => q ?? "");
     };
     window.addEventListener(FIND, find, true);
     return () => window.removeEventListener(FIND, find, true);
-  }, []);
+  }, [m.lines.length]);
 
-  const hit = useRef(-1);
-  const nextHit = (back: boolean) => {
-    const all = [...(sheet.current?.querySelectorAll("[data-hit]") ?? [])];
+  const [hit, setHit] = useState(-1);
+  const [hits, setHits] = useState(0);
+  const places = () => [...(sheet.current?.querySelectorAll("[data-hit]") ?? [])];
+  useLayoutEffect(() => {
+    const all = places();
+    all.forEach((el) => el.removeAttribute("data-now"));
+    setHits(all.length);
+    setHit(-1);
+  }, [query, tab, m.lines]);
+  const step = (back: boolean) => {
+    const all = places();
     if (!all.length) return;
-    hit.current = (hit.current + (back ? -1 : 1) + all.length) % all.length;
-    all[hit.current].scrollIntoView({ block: "center" });
+    const next = (Math.max(hit, back ? 0 : -1) + (back ? -1 : 1) + all.length) % all.length;
+    setHit(next);
+    all.forEach((el, i) => el.toggleAttribute("data-now", i === next));
+    all[next].scrollIntoView({ block: "center" });
   };
+
+  // While the transcript is read, the print shows which part of it is on the screen.
+  const reading = () => {
+    const box = sheet.current?.getBoundingClientRect();
+    const all = tab === "transcript" && box ? [...(sheet.current?.querySelectorAll<HTMLElement>(".line") ?? [])] : [];
+    if (!box || !all.length) return player.reading(null);
+    const [top, end] = [box.top + (isMac ? 60 : 4), box.bottom - (isMac ? 76 : 4)];
+    // They stand one below the other: there is no need to look at each of them.
+    const after = (y: number, edge: "top" | "bottom") => {
+      let [a, b] = [0, all.length];
+      while (a < b) {
+        const mid = (a + b) >> 1;
+        if (all[mid].getBoundingClientRect()[edge] > y) b = mid;
+        else a = mid + 1;
+      }
+      return a;
+    };
+    const [from, to] = [after(top, "bottom"), after(end, "top") - 1];
+    const [a, b] = [m.lines[Number(all[from]?.dataset.line)], m.lines[Number(all[to]?.dataset.line)]];
+    player.reading(a && b ? [a.start, b.end] : null);
+  };
+  useEffect(reading, [tab, m.lines]);
+
+  // A summary that was written while the user was waiting for it comes in piece by piece.
+  const had = useRef(!!m.summary);
+  const [arriving, setArriving] = useState(false);
+  useEffect(() => {
+    const now = !!m.summary;
+    if (now && !had.current) {
+      setArriving(true);
+      window.setTimeout(() => setArriving(false), 1800);
+    }
+    had.current = now;
+  }, [!m.summary]);
 
   const copy = () => {
     const done = () => say("Copied");
@@ -267,138 +166,123 @@ function Finished({ meeting, change, line }: { meeting: Meeting; change: Change;
   // A file that has just been opened is on nobody's list of work yet.
   const work: Progress | null = m.work ?? (m.state === "transcribing" ? { doing: "transcribing", done: null, hitch: null } : null);
 
+  const top = (
+    <>
+      <Seg glass label="What to show" value={tab} options={TABS} onChange={choose} />
+      {query === null ? (
+        <b className="small">{m.title || fallback(m)}</b>
+      ) : (
+        <Find
+          inline
+          autoFocus
+          value={query}
+          onChange={setQuery}
+          placeholder="Find in the transcript"
+          at={query.trim() && (hit < 0 ? hits : `${hit + 1} of ${hits}`)}
+          onEnter={step}
+          onClose={() => setQuery(null)}
+        />
+      )}
+      <div className="group">
+        <Glass />
+        <IconButton label="Copy" onClick={copy} disabled={tab === "summary" ? !m.summary : tab === "transcript" ? !m.lines.length : !m.notes}>
+          <Copy />
+        </IconButton>
+        <Popover
+          align="end"
+          button={(props) => (
+            <IconButton {...props} label="More" onMouseDown={() => setPicked(window.getSelection()?.toString().trim() ?? "")}>
+              <More />
+            </IconButton>
+          )}
+        >
+          {(close) => <Menu meeting={m} close={close} open={setDialog} />}
+        </Popover>
+      </div>
+    </>
+  );
+  const shelf = (
+    <div className={cx("shelf", asking && "asking")}>
+      <PlayerBar meeting={m} quiet={tab === "transcript"} onShow={open} />
+      {m.state === "ready" && m.lines.length > 0 && <Ask meeting={m} open={asking} setOpen={setAsking} onShow={open} />}
+    </div>
+  );
+
   return (
     <>
-      <Sheet ref={sheet} foot={m.sound && <PlayerBar meeting={m} person={person} />}>
-        <Entry
-          aside={
-            <div className="pt-[5px] text-ink-2">
-              <div>{longDay(m.started)}</div>
-              <div className="tabular-nums">
-                {time(m.started)}
-                {m.secs > 0 && `, ${length(m.secs)}`}
-              </div>
-            </div>
-          }
-        >
-          <Title meeting={m} change={change} />
-          <div className="mt-0.5 min-h-[19px]">
-            <People meeting={m} onPoint={setPerson} />
-          </div>
-        </Entry>
-
-        <Entry className="sticky -top-5 z-10 mb-5 mt-3 bg-paper [&>.main]:py-2">
-          <div className="flex h-7 items-center gap-1">
-            <div className="-ml-2.5 flex gap-1" role="tablist">
-              {(["summary", "transcript", "notes"] as Tab[]).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === t}
-                  className={cx("rounded-md px-2.5 py-1", tab === t ? "bg-well font-medium" : "text-ink-2 hover:text-ink")}
-                  onClick={() => choose(t)}
-                >
-                  {{ summary: "Summary", transcript: "Transcript", notes: "Notes" }[t]}
-                </button>
-              ))}
-            </div>
-            <div className="flex-1" />
-            {tab === "transcript" && <SearchField autoFocus={finding} className="w-44" value={query} placeholder="Find" onEnter={nextHit} onChange={(v) => ((hit.current = -1), setQuery(v))} />}
-            <Button className="ml-1" onClick={copy} disabled={tab === "summary" ? !m.summary : tab === "transcript" ? !m.lines.length : !m.notes}>
-              Copy
-            </Button>
-            <Popover align="end" className="w-[232px] p-1" button={(props) => <IconButton {...props} label="More" onMouseDown={() => setPicked(window.getSelection()?.toString().trim() ?? "")}><More /></IconButton>}>
-              {(close) => {
-                const item = (f: () => unknown) => () => {
-                  close();
-                  f();
-                };
-                const failed = (e: unknown) => say(errorText(e), true);
-                return (
-                  <>
-                    <MenuItem disabled={!m.lines.length || !!m.work} onClick={item(() => setDialog("rewrite"))}>
-                      Write the summary again…
-                    </MenuItem>
-                    <MenuItem disabled={!m.lines.length} onClick={item(() => setDialog("correct"))}>
-                      Correct a word everywhere…
-                    </MenuItem>
-                    <MenuLine />
-                    <MenuItem onClick={item(() => meetings.copy(m.id, "everything").then(() => say("Copied"), failed))}>Copy everything</MenuItem>
-                    <MenuItem onClick={item(() => meetings.save(m.id).then((p) => p && say("Saved"), failed))}>Save as Markdown…</MenuItem>
-                    <MenuLine />
-                    {m.sound && (
-                      <MenuItem
-                        onClick={item(async () => {
-                          if (await api.confirm("Delete the sound?", "The transcript and the summary stay. You won’t be able to listen to the meeting any more.", "Delete Sound")) meetings.deleteSound(m.id).catch(failed);
-                        })}
-                      >
-                        Delete the sound…
-                      </MenuItem>
-                    )}
-                    <MenuItem
-                      onClick={item(async () => {
-                        if (!(await api.confirm(`Delete “${m.title || fallback(m)}”?`, `Its summary, transcript, notes and sound are deleted for good.${m.file ? " The Markdown file stays." : ""}`, "Delete"))) return;
-                        meetings.delete(m.id).then(() => go({ page: "meetings" }, true), failed);
-                      })}
-                    >
-                      Delete the meeting…
-                    </MenuItem>
-                  </>
-                );
-              }}
-            </Popover>
-          </div>
-        </Entry>
-
-        <Entry>
-          <div className="mb-5 flex flex-col gap-3 empty:hidden">
-            {work && !hitch && (
-              <p role="status" className="text-ink-2">
-                {doing(work, m)}
-                <span className="caret" />
-              </p>
-            )}
-            {hitch && <Notice action={<Fix trouble={hitch} />}>{hitch.text} It goes on by itself as soon as that is possible.</Notice>}
-            {!m.work && m.trouble && (
-              <Notice
-                action={
-                  <>
-                    <Fix trouble={m.trouble} />
-                    {(m.lines.length > 0 || m.state === "failed") && <Button onClick={again}>Try again</Button>}
-                  </>
-                }
-              >
-                {m.trouble.text}
-              </Notice>
-            )}
-          </div>
-        </Entry>
-
-        {tab === "summary" && (
-          <>
-            {m.summary ? (
-              <Record meeting={m} change={change} onShow={open} />
-            ) : (
-              m.work && m.lines.length > 0 && <Transcript meeting={m} live />
-            )}
-            {m.state === "ready" && m.lines.length > 0 && <Ask meeting={m} onShow={open} />}
-          </>
-        )}
-        {tab === "transcript" &&
-          (m.lines.length ? (
-            <Transcript meeting={m} query={query} show={show} live={m.state === "transcribing"} />
-          ) : (
-            !work && <Entry><p className="text-ink-2">Nothing was written down.</p></Entry>
-          ))}
-        {tab === "notes" && (
-          <Entry>
-            <Notes meeting={m} change={change} />
-          </Entry>
-        )}
-      </Sheet>
+      <Page ref={sheet} view="meeting" top={top} shelf={m.secs > 0 && (m.sound || m.lines.length > 0) ? shelf : null} onScroll={reading}>
+        <article className="doc">
+          <header>
+            <p className="when">
+              {longDay(m.started)}, {time(m.started)}
+              {m.secs > 0 && <span>{length(m.secs)}</span>}
+            </p>
+            <Title meeting={m} change={change} />
+            <People meeting={m} />
+          </header>
+          <Issues page="meetings" />
+          {work && !hitch && (
+            <p role="status" className="doing">
+              {doing(work, m)}
+              <i className="caret" />
+            </p>
+          )}
+          {hitch && (
+            <Notice title={hitch.text} action={<Fix trouble={hitch} />}>
+              It goes on by itself as soon as that is possible.
+            </Notice>
+          )}
+          {!m.work && m.trouble && (
+            <Notice
+              title={m.trouble.text}
+              action={
+                <>
+                  <Fix trouble={m.trouble} />
+                  {(m.lines.length > 0 || m.state === "failed") && <Button onClick={again}>Try again</Button>}
+                </>
+              }
+            />
+          )}
+          {tab === "summary" && (m.summary ? <Record meeting={m} change={change} onShow={open} arriving={arriving} /> : m.work && m.lines.length > 0 && <div className="talk"><Transcript meeting={m} live /></div>)}
+          {tab === "transcript" && (m.lines.length ? <div className="talk"><Transcript meeting={m} query={query ?? ""} show={show} live={m.state === "transcribing"} /></div> : !work && <p className="hint">Nothing was written down.</p>)}
+          {tab === "notes" && <Notes meeting={m} change={change} />}
+        </article>
+      </Page>
       {dialog === "rewrite" && <Rewrite meeting={m} onClose={() => setDialog(null)} />}
       {dialog === "correct" && <Correct meeting={m} picked={picked} onClose={() => setDialog(null)} />}
+    </>
+  );
+}
+
+function Menu({ meeting: m, close, open }: { meeting: Meeting; close: () => void; open: (d: "rewrite" | "correct") => void }) {
+  const say = useSay();
+  const { go } = useNav();
+  const item = (f: () => unknown) => () => {
+    close();
+    f();
+  };
+  const failed = (e: unknown) => say(errorText(e), true);
+  const deleteSound = async () => {
+    if (await api.confirm("Delete the sound?", "The transcript and the summary stay. You won’t be able to listen to the meeting any more.", "Delete Sound")) meetings.deleteSound(m.id).catch(failed);
+  };
+  const deleteAll = async () => {
+    if (!(await api.confirm(`Delete “${m.title || fallback(m)}”?`, `Its summary, transcript, notes and sound are deleted for good.${m.file ? " The Markdown file stays." : ""}`, "Delete"))) return;
+    meetings.delete(m.id).then(() => go({ page: "meetings" }, true), failed);
+  };
+  return (
+    <>
+      <MenuItem disabled={!m.lines.length || !!m.work} onClick={item(() => open("rewrite"))}>
+        Write the summary again…
+      </MenuItem>
+      <MenuItem disabled={!m.lines.length} onClick={item(() => open("correct"))}>
+        Correct a word everywhere…
+      </MenuItem>
+      <MenuLine />
+      <MenuItem onClick={item(() => meetings.copy(m.id, "everything").then(() => say("Copied"), failed))}>Copy everything</MenuItem>
+      <MenuItem onClick={item(() => meetings.save(m.id).then((p) => p && say("Saved"), failed))}>Save as Markdown…</MenuItem>
+      <MenuLine />
+      {m.sound && <MenuItem onClick={item(deleteSound)}>Delete the sound…</MenuItem>}
+      <MenuItem onClick={item(deleteAll)}>Delete the meeting…</MenuItem>
     </>
   );
 }
@@ -428,15 +312,15 @@ function Rewrite({ meeting, onClose }: { meeting: Meeting; onClose: () => void }
         </>
       }
     >
-      <label className="block">
-        <span className="mb-1 block text-ink-2">What kind of meeting was it?</span>
-        <Select className="w-full" value={template} onChange={setTemplate} options={templates.map((t) => ({ value: t.id, label: t.name }))} />
-      </label>
-      <label className="mt-3 block">
-        <span className="mb-1 block text-ink-2">Anything it should pay attention to?</span>
+      <div className="line-up">
+        <span>What kind of meeting was it?</span>
+        <Pick label="What kind of meeting was it?" value={template} onChange={setTemplate} options={templates.map((t) => ({ value: t.id, label: t.name }))} />
+      </div>
+      <label>
+        <span>Anything it should pay attention to?</span>
         <Area minRows={3} value={wishes} placeholder="Shorter, please. And keep all the prices." onChange={(e) => setWishes(e.target.value)} />
       </label>
-      {meeting.edited && <p className="mt-3 text-amber">You have changed this summary. Your changes will be replaced.</p>}
+      {meeting.edited && <p className="rec">You have changed this summary. Your changes will be replaced.</p>}
     </Dialog>
   );
 }
@@ -491,21 +375,17 @@ function Correct({ meeting, picked, onClose }: { meeting: Meeting; picked: strin
         </>
       }
     >
-      <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
-        <label htmlFor="heard" className="text-ink-2">
-          It says
-        </label>
+      <div className="line-up">
+        <label htmlFor="heard">It says</label>
         <Text id="heard" data-start={from ? undefined : true} value={from} onChange={(e) => setFrom(e.target.value)} />
-        <label htmlFor="meant" className="text-ink-2">
-          It should say
-        </label>
+        <label htmlFor="meant">It should say</label>
         <Text id="meant" data-start={from ? true : undefined} value={to} onChange={(e) => setTo(e.target.value)} onKeyDown={(e) => isEnter(e) && ready && correct()} />
       </div>
-      <p className="mt-2 text-small text-ink-2">{said()}</p>
-      <label className="mt-2 flex items-start gap-2">
-        <input type="checkbox" className="mt-[2.5px]" checked={learn} onChange={(e) => setLearn(e.target.checked)} />
+      <p className="hint">{said()}</p>
+      <div className="line-up">
         <span>Listen for the right word from now on</span>
-      </label>
+        <Toggle label="Listen for the right word from now on" checked={learn} onChange={setLearn} />
+      </div>
     </Dialog>
   );
 }

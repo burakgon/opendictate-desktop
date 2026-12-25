@@ -1,4 +1,4 @@
-import type { ModelRef, ProviderId, Settings } from "./api";
+import type { Local, LocalModel, ModelRef, ProviderId, Settings } from "./api";
 
 export interface Suggestion {
   id: string;
@@ -108,20 +108,46 @@ export function firstModel(job: Job, provider: ProviderId): string {
   return (good ?? all[0])?.id ?? "";
 }
 
-/** Gives every job whose provider isn't set up to one that is. */
-export function fitModels(s: Settings, usable: (id: ProviderId) => boolean) {
+/** Gives every job whose model can't be used to one that can. */
+export function fitModels(s: Settings, usable: (model: Partial<ModelRef>) => boolean, local: Local) {
+  const first = (job: Job, p: ProviderId) => (p === "local" ? (local.models.find((m) => m.kind === "speech" && m.state === "here")?.id ?? "") : firstModel(job, p));
   const choose = (job: Job, now: ModelRef, order: ProviderId[]): ModelRef => {
-    if (usable(now.provider)) return now;
-    const provider = order.find((p) => usable(p) && firstModel(job, p));
-    return provider ? { provider, model: firstModel(job, provider) } : now;
+    if (usable(now)) return now;
+    const provider = order.find((p) => usable({ provider: p }) && first(job, p));
+    return provider ? { provider, model: first(job, provider) } : now;
   };
-  const speech: ProviderId[] = ["openrouter", "openai", "mistral", "groq", "custom"];
+  const speech: ProviderId[] = ["local", "openrouter", "openai", "mistral", "groq", "custom"];
   const text: ProviderId[] = ["chatgpt", "openrouter", "anthropic", "openai", "gemini", "mistral"];
   s.dictation.stt = choose("dictation", s.dictation.stt, speech);
   s.meetings.stt = choose("meeting_speech", s.meetings.stt, speech);
   s.dictation.polish_model = choose("polish", s.dictation.polish_model, text);
   s.command.llm = choose("command", s.command.llm, text);
   s.meetings.llm = choose("meeting_text", s.meetings.llm, text);
+}
+
+// Models on this computer (src-tauri/src/local/catalogue.rs) ----------------------------------
+
+/** What each of them is good for, in a few words. */
+const LOCAL: Record<string, string> = {
+  "whisper-large-v3-turbo": "The best choice where the graphics chip is strong",
+  "cohere-transcribe-2-nano": "Accurate, and quick on any computer",
+  "parakeet-ultra": "The quickest, for European languages",
+  "whisper-small": "The smallest, knows nearly every language",
+  "whisper-large-v3": "The most patient one, for difficult recordings",
+};
+export const localNote = (id: string) => LOCAL[id];
+
+/** The one to begin with, for somebody who speaks `language` ("auto" or a code). */
+export function recommended({ models, chip }: Local, language: string): LocalModel | undefined {
+  const spoken = language && language !== "auto" ? language : navigator.language.split("-")[0];
+  const knows = (id: string) => models.find((m) => m.id === id && m.languages.includes(spoken));
+  const order = chip?.strong ? ["whisper-large-v3-turbo"] : ["cohere-transcribe-2-nano", "parakeet-ultra", "whisper-small"];
+  return order.map(knows).find(Boolean) ?? models.find((m) => m.id === "whisper-small");
+}
+
+/** "620 MB", "1.2 GB": the way a download is announced. */
+export function size(bytes: number): string {
+  return bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`;
 }
 
 export const LANGUAGES: { code: string; name: string }[] = [

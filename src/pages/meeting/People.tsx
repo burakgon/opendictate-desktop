@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { Play } from "../../components/icons";
-import { Button, Link, MenuItem, MenuLine, Popover, Text, cx, useSay } from "../../components/ui";
+import { Button, cx, Mark, MenuItem, Popover, Text, useSay } from "../../components/ui";
 import { errorText, meetings, type Line, type Meeting, type Person } from "../../lib/api";
 import { length } from "../../lib/format";
 import { useStore } from "../../lib/store";
+import { coloursOf } from "../../lib/voices";
 import { usePlayer } from "./player";
 
 /** A passage that shows a voice well: long enough, and nobody else in it. */
@@ -22,6 +23,7 @@ export function PersonMenu({ meeting, person, turn, close }: { meeting: Meeting;
   useEffect(() => void meetings.names().then(setKnown, console.error), []);
 
   const id = meeting.id;
+  const colours = coloursOf(meeting.speakers);
   const act = (what: Promise<unknown>) => {
     close();
     what.catch((e) => say(errorText(e), true));
@@ -34,11 +36,10 @@ export function PersonMenu({ meeting, person, turn, close }: { meeting: Meeting;
   const voice = person && sample(meeting.lines, person.id);
 
   return (
-    <div className="p-1">
+    <>
       {person && (
-        <div className="px-2.5 pb-1.5 pt-2">
+        <div className="about">
           <form
-            className="flex gap-2"
             onSubmit={(e) => {
               e.preventDefault();
               if (name.trim() !== person.label) act(meetings.nameSpeaker(id, person.id, name));
@@ -50,25 +51,26 @@ export function PersonMenu({ meeting, person, turn, close }: { meeting: Meeting;
               {same ? "Merge" : "Save"}
             </Button>
           </form>
-          {same && <p className="mt-1.5 text-small text-ink-2">{same} is in this meeting already. The two become one person.</p>}
+          {same && <p>{same} is in this meeting already. The two become one person.</p>}
           {offers.length > 0 && (
-            <div className="mt-1.5 flex flex-wrap gap-x-3">
+            <div className="offers">
               {offers.map((n) => (
-                <Link key={n} onClick={() => act(meetings.nameSpeaker(id, person.id, n))}>
+                <Button key={n} onClick={() => act(meetings.nameSpeaker(id, person.id, n))}>
                   {n}
-                </Link>
+                </Button>
               ))}
             </div>
           )}
-          <div className="mt-2 flex items-center gap-3 text-small text-ink-2">
+          {voice && !person.known && <p>“{voice.text}”</p>}
+          <p className="spoke">
+            Spoke for {length(person.secs)}
             {voice && player.ready && (
-              <button type="button" className="inline-flex items-center gap-1 hover:text-ink" onClick={() => player.play(voice.start, Math.min(voice.end, voice.start + 8))}>
-                <Play size={12} /> Listen
-              </button>
+              <Button onClick={() => player.play(voice.start, Math.min(voice.end, voice.start + 8))}>
+                <Play />
+                Listen
+              </Button>
             )}
-            <span>Spoke for {length(person.secs)}</span>
-          </div>
-          {voice && !person.known && <p className="mt-1.5 line-clamp-3 text-small text-ink-2">“{voice.text}”</p>}
+          </p>
         </div>
       )}
       {person && !person.me && (meeting.kind !== "computer" || meeting.company) && (
@@ -76,47 +78,50 @@ export function PersonMenu({ meeting, person, turn, close }: { meeting: Meeting;
       )}
       {turn && (
         <>
-          <MenuLine />
-          <div className="px-2.5 pb-0.5 pt-1 text-small text-ink-2">Only this passage was said by</div>
+          <h4>Only this passage was said by</h4>
           {others.map((o) => (
-            <MenuItem key={o.id} onClick={() => act(meetings.reassign(id, turn[0], turn[1], o.id))}>
-              {o.me ? "You" : o.label}
-            </MenuItem>
+            <button key={o.id} type="button" role="menuitem" onClick={() => act(meetings.reassign(id, turn[0], turn[1], o.id))}>
+              <Mark who={colours.get(o.id)} />
+              <span>{o.me ? "You" : o.label}</span>
+            </button>
           ))}
           <MenuItem onClick={() => act(meetings.reassign(id, turn[0], turn[1], null))}>Someone else</MenuItem>
         </>
       )}
-    </div>
+    </>
   );
 }
 
-/** Everyone who spoke. Voices without a name ask for one. */
-export function People({ meeting, onPoint }: { meeting: Meeting; onPoint: (who: number | null) => void }) {
-  const people = [...meeting.speakers].sort((a, b) => Number(a.me) - Number(b.me));
+/** Everyone who spoke. Whoever is pointed at stands out in the print; voices without a name ask for one. */
+export function People({ meeting }: { meeting: Meeting }) {
+  const { point } = usePlayer();
+  const colours = coloursOf(meeting.speakers);
+  const people = [...meeting.speakers].sort((a, b) => Number(b.me) - Number(a.me));
   if (!people.length) return null;
   return (
-    <span className="text-ink-2">
-      {people.map((p, i) => (
-        <span key={p.id}>
-          {i > 0 && (i === people.length - 1 ? " and " : ", ")}
-          <Popover
-            className="w-[290px]"
-            button={(props) => (
-              <button
-                {...props}
-                type="button"
-                className={cx("rounded-sm", p.known || p.me ? "hover:text-ink" : "link")}
-                onMouseEnter={() => onPoint(p.id)}
-                onMouseLeave={() => onPoint(null)}
-              >
-                {p.me ? "you" : p.label}
-              </button>
-            )}
-          >
-            {(close) => <PersonMenu meeting={meeting} person={p} close={close} />}
-          </Popover>
-        </span>
+    <div className="people">
+      {people.map((p) => (
+        <Popover
+          key={p.id}
+          className="person"
+          most={640}
+          button={(props) => (
+            <button
+              {...props}
+              type="button"
+              className={cx("who", !p.known && !p.me && "asks")}
+              title={p.known || p.me ? undefined : "Who is this?"}
+              onMouseEnter={() => point({ person: colours.get(p.id) })}
+              onMouseLeave={() => point({})}
+            >
+              <Mark who={colours.get(p.id)} />
+              {p.me ? "You" : p.label}
+            </button>
+          )}
+        >
+          {(close) => <PersonMenu meeting={meeting} person={p} close={close} />}
+        </Popover>
       ))}
-    </span>
+    </div>
   );
 }

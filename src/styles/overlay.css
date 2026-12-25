@@ -1,0 +1,4 @@
+@import "./colours.css";
+@import "./strip.css";
+
+html, body, #overlay-root { height: 100%; margin: 0; overflow: hidden; background: none; }

@@ -4,10 +4,12 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Pause, Play } from "../../components/icons";
-import { IconButton, useSay } from "../../components/ui";
+import { Glass, IconButton, cx, useSay } from "../../components/ui";
 import { errorText, meetings, type Meeting } from "../../lib/api";
 import { clock } from "../../lib/format";
-import { isLinux } from "../../lib/platform";
+import { isLinux, isMac } from "../../lib/platform";
+import { Print } from "../../lib/print";
+import { colour, coloursOf, UNKNOWN } from "../../lib/voices";
 
 interface Player {
   /** There is something to play. */
@@ -16,10 +18,26 @@ interface Player {
   /** From a second of the meeting, up to another one if that is given. */
   play: (from?: number, to?: number) => void;
   pause: () => void;
+  /** Goes to a place without starting to play. */
+  seek: (secs: number) => void;
   subscribe: (f: () => void) => () => void;
   time: () => number;
+  /** Only a passage is being played, not the recording from here on. */
+  passage: () => boolean;
   rate: number;
   setRate: (r: number) => void;
+  /** What is held up in the print while the user points at something on the page. */
+  point: (at: Pointed) => void;
+  pointed: Pointed;
+  /** The part of the recording that is on the screen, as text. */
+  reading: (view: [number, number] | null) => void;
+  print: React.RefObject<Print | null>;
+}
+
+/** Lines of the transcript, or the colour of a voice. */
+interface Pointed {
+  lines?: number[];
+  person?: number;
 }
 
 const Ctx = createContext<Player | null>(null);
@@ -36,6 +54,8 @@ export function PlayerProvider({ meeting, children }: { meeting: Meeting; childr
   const speed = useRef(1);
   const [playing, setPlaying] = useState(false);
   const [rate, changeRate] = useState(1);
+  const [pointed, point] = useState<Pointed>({});
+  const print = useRef<Print>(null);
 
   // Counts what has been opened: the page may be left, or the sound be deleted, before it is there.
   const turn = useRef(0);
@@ -73,6 +93,7 @@ export function PlayerProvider({ meeting, children }: { meeting: Meeting; childr
       }
       audio.current = a;
       a.playbackRate = speed.current;
+      a.currentTime = position.current;
       const moved = () => {
         position.current = a.currentTime;
         heard.current.forEach((f) => f());
@@ -115,11 +136,26 @@ export function PlayerProvider({ meeting, children }: { meeting: Meeting; childr
       playing,
       play,
       pause: () => audio.current?.pause(),
+      seek: (secs) => {
+        position.current = secs;
+        if (audio.current) audio.current.currentTime = secs;
+        heard.current.forEach((f) => f());
+      },
+      passage: () => until.current !== null,
+      point,
+      pointed,
+      reading: (view) => {
+        if (!print.current) return;
+        print.current.view = view;
+        print.current.wake();
+      },
+      print,
       subscribe: (f) => {
         heard.current.add(f);
         return () => void heard.current.delete(f);
       },
-      time: () => position.current,
+      // More often than the sound itself reports.
+      time: () => (audio.current && !audio.current.paused ? audio.current.currentTime : position.current),
       rate,
       setRate: (r) => {
         changeRate(r);
@@ -127,7 +163,7 @@ export function PlayerProvider({ meeting, children }: { meeting: Meeting; childr
         if (audio.current) audio.current.playbackRate = r;
       },
     }),
-    [sound, playing, play, rate, load],
+    [sound, playing, play, rate, load, pointed],
   );
 
   useEffect(() => {
@@ -157,104 +193,126 @@ export function usePosition<R extends string | number | boolean | null>(pick: (s
   return useSyncExternalStore(p.subscribe, () => pick(p.time()));
 }
 
-/** Who spoke when, as one line one can jump around in. */
-function Voices({ meeting, person }: { meeting: Meeting; person: number | null }) {
-  const p = usePlayer();
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const total = Math.max(meeting.secs, meeting.lines[meeting.lines.length - 1]?.end ?? 0, 1);
-  const [width, setWidth] = useState(0);
-
-  useEffect(() => {
-    const c = canvas.current;
-    if (!c) return;
-    const seen = new ResizeObserver(() => setWidth(c.clientWidth));
-    seen.observe(c);
-    return () => seen.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const c = canvas.current;
-    const g = c?.getContext("2d");
-    if (!c || !g || !width) return;
-    const height = 20;
-    const draw = () => {
-      const scale = window.devicePixelRatio || 1;
-      c.width = width * scale;
-      c.height = height * scale;
-      g.setTransform(scale, 0, 0, scale, 0, 0);
-      const style = getComputedStyle(c);
-      const [ink, faint] = [style.getPropertyValue("--ink"), style.getPropertyValue("--ink-3")];
-      const at = (secs: number) => (secs / total) * width;
-      const now = p.time();
-      for (const l of meeting.lines) {
-        const mine = person === null ? l.start < now : l.speaker === person;
-        g.fillStyle = mine ? ink : faint;
-        g.globalAlpha = mine ? 0.85 : person === null ? 0.7 : 0.35;
-        const x = at(l.start);
-        g.fillRect(x, 6, Math.max(1, at(l.end) - x), 8);
-      }
-      g.globalAlpha = 1;
-      g.fillStyle = ink;
-      g.fillRect(Math.min(width - 2, at(now)), 0, 2, height);
-    };
-    draw();
-    const stop = p.subscribe(draw);
-    const dark = window.matchMedia("(prefers-color-scheme: dark)");
-    dark.addEventListener("change", draw);
-    return () => {
-      stop();
-      dark.removeEventListener("change", draw);
-    };
-  }, [meeting.lines, person, width, total, p]);
-
-  const seek = (e: React.PointerEvent) => {
-    const box = canvas.current!.getBoundingClientRect();
-    p.play(Math.max(0, Math.min(1, (e.clientX - box.left) / box.width)) * total);
-  };
-  return (
-    <canvas
-      ref={canvas}
-      role="slider"
-      aria-label="Position in the recording"
-      aria-valuemin={0}
-      aria-valuemax={Math.round(total)}
-      aria-valuenow={Math.round(p.time())}
-      tabIndex={0}
-      className="h-5 w-full"
-      onPointerDown={seek}
-      onKeyDown={(e) => {
-        const step = { ArrowLeft: -10, ArrowRight: 10 }[e.key];
-        if (step) p.play(Math.max(0, p.time() + step));
-      }}
-    />
-  );
+/** The meeting as its print needs it, and the colour of everyone in it. */
+function useRecorded(meeting: Meeting) {
+  const { id, started, lines, speakers, secs, levels, state, written } = meeting;
+  return useMemo(() => {
+    const colours = coloursOf(speakers);
+    const total = Math.max(secs, lines[lines.length - 1]?.end ?? 0);
+    const spoken = lines.map((l) => ({ start: l.start, end: l.end, who: colours.get(l.speaker ?? -1) ?? UNKNOWN }));
+    // Another meeting has to look like another one, and this one the same each time.
+    return { lines: spoken, secs: total, levels, seed: (started / 1000) % 9973, known: state === "transcribing" ? written : total };
+  }, [id, started, lines, speakers, secs, levels, state, written]);
 }
 
-/** At the foot of the page: plays the recording. */
-export function PlayerBar({ meeting, person }: { meeting: Meeting; person: number | null }) {
+/** At the foot of the page: the recording as a print of its voices, and what plays it. */
+export function PlayerBar({ meeting, quiet, onShow }: { meeting: Meeting; /** The words stand on the page already. */ quiet: boolean; onShow: (line: number) => void }) {
   const p = usePlayer();
-  const secs = usePosition(Math.floor);
-  if (!p.ready) return null;
+  const of = useRecorded(meeting);
+  const box = useRef<HTMLDivElement>(null);
+  const now = useRef<HTMLSpanElement>(null);
+  const say = useRef<HTMLDivElement>(null);
+  const [line, setLine] = useState<number | null>(null);
+  const [open, setOpen] = useState(false);
+  const live = useRef({ p, meeting, quiet, onShow });
+  live.current = { p, meeting, quiet, onShow };
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const print = new Print(el, {
+      time: () => live.current.p.time(),
+      playing: () => live.current.p.playing,
+      choose: (secs) => {
+        const { p, meeting, onShow } = live.current;
+        if (p.ready) return p.play(secs);
+        const at = meeting.lines.findIndex((l) => l.end > secs);
+        if (at >= 0) onShow(at);
+      },
+      tell: (secs, line, size, x) => {
+        const { p, quiet } = live.current;
+        if (now.current) now.current.textContent = clock(secs);
+        el.setAttribute("aria-valuenow", String(Math.round(secs)));
+        const looking = print.look !== null;
+        setLine(line);
+        setOpen(size > 0.5 && line !== null && (looking || !(quiet || p.passage())));
+        // The words stand above the place they were said at, as far as there is room.
+        const s = say.current;
+        const shelf = s?.parentElement;
+        if (!s || !shelf) return;
+        const edge = isMac ? 0 : 12;
+        const at = el.getBoundingClientRect().left - shelf.getBoundingClientRect().left + x;
+        const left = Math.max(edge, Math.min(shelf.clientWidth - s.offsetWidth - edge, at - s.offsetWidth / 2));
+        s.style.transform = `translateX(${left}px)`;
+        s.style.setProperty("--from", `${at - left}px`);
+      },
+    });
+    p.print.current = print;
+    return () => {
+      p.print.current = null;
+      print.free();
+    };
+  }, []);
+  useEffect(() => p.print.current?.show(of), [of]);
+  useEffect(() => {
+    const print = p.print.current;
+    if (!print) return;
+    print.lit = p.pointed.lines ? new Set(p.pointed.lines) : null;
+    print.person = p.pointed.person ?? null;
+    print.wake();
+  }, [p.pointed]);
+  useEffect(() => p.print.current?.wake(), [p.playing]);
+  useEffect(() => p.subscribe(() => p.print.current?.wake()), [p]);
+
+  const said = line === null ? undefined : meeting.lines[line];
+  const who = said && meeting.speakers.find((s) => s.id === said.speaker);
   return (
-    <footer className="entry relative shrink-0 items-center border-t border-rule py-1.5">
-      <div className="aside flex items-center justify-end gap-1">
-        <IconButton label={p.playing ? "Pause" : "Play"} onClick={() => (p.playing ? p.pause() : p.play())}>
-          {p.playing ? <Pause /> : <Play />}
-        </IconButton>
-        <span className="min-w-[30px] text-right tabular-nums text-ink-2">{clock(secs)}</span>
-      </div>
-      <div className="main flex items-center gap-4">
-        <Voices meeting={meeting} person={person} />
-        <span className="shrink-0 tabular-nums text-ink-3">{clock(meeting.secs)}</span>
-        <button
-          type="button"
-          title="Speed"
-          className="w-9 shrink-0 rounded-md py-0.5 text-right tabular-nums text-ink-2 hover:text-ink"
-          onClick={() => p.setRate(RATES[(RATES.indexOf(p.rate) + 1) % RATES.length])}
+    <>
+      <div className={cx("player", !p.ready && "mute")}>
+        <Glass />
+        {p.ready && (
+          <IconButton className="play" label={p.playing ? "Pause" : "Play"} onClick={() => (p.playing ? p.pause() : p.play())}>
+            {p.playing ? <Pause /> : <Play />}
+          </IconButton>
+        )}
+        <span ref={now} className="time now">
+          0:00
+        </span>
+        <div
+          ref={box}
+          className="print"
+          role="slider"
+          tabIndex={0}
+          aria-label="Position in the recording"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(of.secs)}
+          onKeyDown={(e) => {
+            const step = { ArrowLeft: -5, ArrowRight: 5 }[e.key];
+            if (!step) return;
+            e.preventDefault();
+            p.seek(Math.max(0, Math.min(of.secs, p.time() + step)));
+            p.print.current?.peek();
+          }}
         >
-          {p.rate}×
-        </button>
+          <canvas className="all" />
+          <i className="beam" />
+          {isMac && <div className="lens" />}
+        </div>
+        <span className="time">{clock(of.secs)}</span>
+        {p.ready && (
+          <button type="button" className="speed" title="Speed" aria-label={`Speed: ${p.rate}×`} onClick={() => p.setRate(RATES[(RATES.indexOf(p.rate) + 1) % RATES.length])}>
+            {p.rate}×
+          </button>
+        )}
       </div>
-    </footer>
+      <div ref={say} className={cx("say", open && "on")} aria-hidden="true">
+        <Glass />
+        {said && (
+          <p>
+            <b style={{ color: colour(who && coloursOf(meeting.speakers).get(who.id), "t") }}>{who ? (who.me ? "You" : who.label) : "Someone"}</b> {said.text}
+          </p>
+        )}
+      </div>
+    </>
   );
 }

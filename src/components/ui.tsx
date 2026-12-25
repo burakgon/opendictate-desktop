@@ -3,102 +3,52 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type CSSProperties,
   type InputHTMLAttributes,
+  type KeyboardEvent as Pressed,
+  type PointerEvent as Pointed,
   type ReactNode,
   type Ref,
   type TextareaHTMLAttributes,
 } from "react";
+import { createPortal } from "react-dom";
 import { isEnter, prettyToken, splitAccelerator } from "../lib/keys";
-import { Down } from "./icons";
+import { isMac } from "../lib/platform";
+import { colour, SHAPES } from "../lib/voices";
+import { Down, Tick } from "./icons";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
 }
 
-// ---------------------------------------------------------------------------------------------
-// The page
-// ---------------------------------------------------------------------------------------------
+/** What controls are made of: glass on macOS, nothing at all elsewhere. See styles/window.css. */
+export const Glass = ({ kind }: { kind?: "clear" | "tint" }) => <i className={cx("glass", kind)} />;
 
-/** One line of the pad: `who` and `when` in the margin, and what in the page. */
-export function Entry({
-  aside,
-  who,
-  when,
-  onWhen,
-  whenTitle,
-  className,
-  children,
-}: {
-  aside?: ReactNode;
-  who?: ReactNode;
-  when?: string;
-  onWhen?: () => void;
-  whenTitle?: string;
-  className?: string;
-  children?: ReactNode;
-}) {
+/** The sign of a voice, in its colour. */
+export function Mark({ who }: { who: number | undefined }) {
+  const shape = SHAPES[who ?? -1] ?? [8, 11, 8];
   return (
-    <div className={cx("entry", className)}>
-      <div className="aside">
-        {aside}
-        {(who || when) && (
-          <div className="flex items-baseline justify-end gap-2">
-            <span className="min-w-0 truncate font-medium">{who}</span>
-            {when &&
-              (onWhen ? (
-                <button className="shrink-0 tabular-nums text-ink-3 hover:text-link" onClick={onWhen} title={whenTitle}>
-                  {when}
-                </button>
-              ) : (
-                <span className="shrink-0 tabular-nums text-ink-3" title={whenTitle}>
-                  {when}
-                </span>
-              ))}
-          </div>
-        )}
-      </div>
-      <div className="main">{children}</div>
-    </div>
-  );
-}
-
-/** A setting: its name in the margin, its control on the page. */
-export function Setting({ name, hint, children, className }: { name?: ReactNode; hint?: ReactNode; children?: ReactNode; className?: string }) {
-  return (
-    <div className={cx("entry py-2", className)}>
-      <div className="aside pt-[4.5px] text-ink-2">{name}</div>
-      <div className="main">
-        {children && <div className="flex min-h-7 flex-wrap items-center gap-2">{children}</div>}
-        {hint && <div className="mt-1 max-w-[62ch] text-small text-ink-2">{hint}</div>}
-      </div>
-    </div>
-  );
-}
-
-/** The title of a part of a page. */
-export function Heading({ children, className, action }: { children: ReactNode; className?: string; action?: ReactNode }) {
-  return (
-    <div className={cx("entry", className)}>
-      <div />
-      <div className="main flex items-baseline justify-between gap-4">
-        <h2 className="text-read font-semibold">{children}</h2>
-        {action}
-      </div>
-    </div>
+    <svg className="mark" viewBox="0 0 14 14" width="14" height="14" aria-hidden="true" style={{ color: colour(who) }}>
+      {shape.map((h, i) => (
+        <rect key={i} x={i * 5} y={(14 - h) / 2} width="3.4" height={h} rx="1.7" fill="currentColor" />
+      ))}
+    </svg>
   );
 }
 
 /** Something that needs the user, and what to do about it. */
-export function Notice({ children, action, className }: { children: ReactNode; action?: ReactNode; className?: string }) {
+export function Notice({ title, children, action, className }: { title?: ReactNode; children?: ReactNode; action?: ReactNode; className?: string }) {
   return (
-    <div role="status" className={cx("flex flex-wrap items-center gap-x-3 gap-y-2", className)}>
-      <div className="min-w-[24ch] flex-1 text-amber">{children}</div>
-      {action && <div className="flex shrink-0 gap-2">{action}</div>}
+    <div role="status" className={cx("notice", className)}>
+      <div>
+        {title && <b>{title}</b>}
+        {children && <p>{children}</p>}
+      </div>
+      {action && <div className="control">{action}</div>}
     </div>
   );
 }
@@ -115,16 +65,7 @@ export function Button({
   ...rest
 }: { primary?: boolean; busy?: boolean; ref?: Ref<HTMLButtonElement> } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button
-      type="button"
-      {...rest}
-      disabled={rest.disabled || busy}
-      className={cx(
-        "control inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-3",
-        primary ? "border-transparent bg-accent text-on-accent active:brightness-90" : "press",
-        className,
-      )}
-    >
+    <button type="button" {...rest} disabled={rest.disabled || busy} className={cx("soft", primary && "strong", className)}>
       {children}
     </button>
   );
@@ -132,126 +73,203 @@ export function Button({
 
 /** Text that does something. */
 export function Link({ className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement>) {
-  return <button type="button" {...rest} className={cx("link disabled:opacity-45 disabled:hover:no-underline", className)} />;
+  return <button type="button" {...rest} className={cx("link", className)} />;
 }
 
 export function IconButton({ label, className, ...rest }: { label: string; ref?: Ref<HTMLButtonElement> } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" aria-label={label} title={label} {...rest} className={className} />;
+}
+
+export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      {...rest}
-      className={cx("inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-2 hover:bg-well hover:text-ink disabled:opacity-40", className)}
-    />
+    <button type="button" role="switch" className="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={() => onChange(!checked)}>
+      <i />
+    </button>
   );
 }
 
-export function Check({
-  checked,
-  onChange,
-  disabled,
-  children,
-  hint,
-}: {
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  disabled?: boolean;
-  children: ReactNode;
-  hint?: ReactNode;
-}) {
-  return (
-    <div>
-      <label className={cx("flex items-start gap-2 py-[4.5px]", disabled && "text-ink-3")}>
-        <input type="checkbox" className="mt-[2.5px]" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-        <span>{children}</span>
-      </label>
-      {hint && <div className="ml-[22px] max-w-[60ch] text-small text-ink-2">{hint}</div>}
-    </div>
-  );
-}
-
-/** A choice between few things, all of them in sight. */
-export function Choice<T extends string>({
+/** A choice between few things, all of them in sight. Its thumb can be dragged. */
+export function Seg<T extends string>({
   value,
   onChange,
   options,
-  disabled,
-}: {
-  value: T;
-  onChange: (v: T) => void;
-  options: { value: T; label: ReactNode; hint?: ReactNode }[];
-  disabled?: boolean;
-}) {
-  const name = useId();
-  return (
-    <div role="radiogroup" className="-my-px">
-      {options.map((o) => (
-        <div key={o.value}>
-          <label className="flex items-start gap-2 py-[3.5px]">
-            <input type="radio" name={name} className="mt-[2.5px]" checked={o.value === value} disabled={disabled} onChange={() => onChange(o.value)} />
-            <span>
-              {o.label}
-              {o.hint && <span className="text-ink-2">. {o.hint}</span>}
-            </span>
-          </label>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-export function Select<T extends string>({
-  value,
-  onChange,
-  options,
-  className,
-  disabled,
   label,
+  glass,
 }: {
   value: T;
   onChange: (v: T) => void;
   options: { value: T; label: string }[];
-  className?: string;
-  disabled?: boolean;
-  label?: string;
+  label: string;
+  /** It floats above the page. */
+  glass?: boolean;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  const thumb = useRef<HTMLElement>(null);
+  const drop = useRef<HTMLElement>(null);
+  const [held, setHeld] = useState(false);
+  const parts = () => [...(box.current?.querySelectorAll<HTMLElement>("[data-v]") ?? [])];
+
+  const settle = useCallback(() => {
+    const on = box.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!on?.offsetWidth) return;
+    for (const t of [thumb.current, drop.current]) {
+      if (!t) continue;
+      t.style.width = `${on.offsetWidth}px`;
+      t.style.translate = `${on.offsetLeft}px 0`;
+    }
+    // Where it is at first, it doesn't slide to.
+    if (!box.current?.dataset.ready) requestAnimationFrame(() => box.current && (box.current.dataset.ready = "1"));
+  }, []);
+  useLayoutEffect(settle, [value, options, settle]);
+  useEffect(() => {
+    const seen = new ResizeObserver(settle);
+    if (box.current) seen.observe(box.current);
+    return () => seen.disconnect();
+  }, [settle]);
+
+  const hold = (e: Pointed) => {
+    if (e.button || !box.current) return;
+    const all = parts();
+    // Without glass it is the thumb itself that is moved.
+    const moving = isMac ? drop.current : thumb.current;
+    const left = box.current.getBoundingClientRect().left;
+    const middle = (b: HTMLElement) => b.offsetLeft + b.offsetWidth / 2;
+    const near = (x: number) => all.reduce((a, b) => (Math.abs(middle(b) - x) < Math.abs(middle(a) - x) ? b : a));
+    const last = all[all.length - 1];
+    const go = (x: number) => {
+      const w = near(x).offsetWidth;
+      if (!moving) return;
+      moving.style.width = `${w}px`;
+      moving.style.translate = `${Math.max(all[0].offsetLeft, Math.min(last.offsetLeft + last.offsetWidth - w, x - w / 2))}px 0`;
+    };
+    const move = (ev: PointerEvent) => go(ev.clientX - left);
+    const end = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      setHeld(false);
+      const chosen = near(ev.clientX - left).dataset.v as T;
+      if (ev.type === "pointerup" && chosen !== value) onChange(chosen);
+      else settle();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+    setHeld(true);
+    go(e.clientX - left);
+  };
+  const key = (e: Pressed) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const at = options.findIndex((o) => o.value === value);
+    const next = (at + step + options.length) % options.length;
+    onChange(options[next].value);
+    parts()[next]?.focus();
+  };
   return (
-    <span className={cx("relative inline-flex", className)}>
-      <select
-        aria-label={label}
-        className="control press w-full appearance-none truncate pl-2.5 pr-7"
-        value={value}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value as T)}
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-ink-2">
-        <Down size={12} />
-      </span>
-    </span>
+    <div ref={box} role="tablist" aria-label={label} className={cx("seg", held && "held")} onPointerDown={hold} onKeyDown={key}>
+      {glass && <Glass />}
+      <i ref={thumb} className="thumb" />
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="tab"
+          data-v={o.value}
+          aria-selected={o.value === value}
+          tabIndex={o.value === value ? 0 : -1}
+          // A click without a pointer: from the keyboard, or from what reads the screen aloud.
+          onClick={(e) => e.detail === 0 && onChange(o.value)}
+        >
+          {o.label}
+        </button>
+      ))}
+      <i ref={drop} className="drop">
+        <Glass kind="clear" />
+      </i>
+    </div>
+  );
+}
+
+export interface Option<T extends string> {
+  value: T;
+  label: string;
+  /** A line below the name. */
+  note?: string;
+  icon?: ReactNode;
+}
+/** A string is a heading above the options that follow it, an empty one a line. */
+export type Options<T extends string> = (Option<T> | string)[];
+
+/** A choice between many things: a button that says what is chosen, and a menu. */
+export function Pick<T extends string>({
+  value,
+  onChange,
+  options,
+  label,
+  shown,
+  icon,
+  disabled,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  options: Options<T>;
+  label: string;
+  /** What stands on the button, where it is more than the name. */
+  shown?: ReactNode;
+  icon?: ReactNode;
+  disabled?: boolean;
+}) {
+  const name = options.find((o): o is Option<T> => typeof o !== "string" && o.value === value)?.label;
+  return (
+    <Popover
+      align="end"
+      button={(props) => (
+        <button type="button" className="pick" aria-haspopup="menu" aria-label={`${label}: ${name ?? value}`} disabled={disabled} {...props}>
+          {icon}
+          <span>{shown ?? name ?? value}</span>
+          <Down />
+        </button>
+      )}
+    >
+      {(close) => <Choices value={value} options={options} onChange={(v) => (close(), onChange(v))} />}
+    </Popover>
+  );
+}
+
+/** What can be chosen, one below the other. */
+export function Choices<T extends string>({ value, options, onChange }: { value: T | null; options: Options<T>; onChange: (v: T) => void }) {
+  return options.map((o, i) =>
+    typeof o === "string" ? (
+      o ? <h4 key={i}>{o}</h4> : <hr key={i} />
+    ) : (
+      <button key={i} type="button" role="menuitemradio" aria-checked={o.value === value} onClick={() => onChange(o.value)}>
+        {o.icon}
+        <span>
+          {o.label}
+          {o.note && <small>{o.note}</small>}
+        </span>
+        {o.value === value && <Tick />}
+      </button>
+    ),
   );
 }
 
 export function Text({ className, ...rest }: { ref?: Ref<HTMLInputElement> } & InputHTMLAttributes<HTMLInputElement>) {
-  return <input type="text" spellCheck={false} autoComplete="off" {...rest} className={cx("control field w-full", className)} />;
+  return <input type="text" spellCheck={false} autoComplete="off" {...rest} className={cx("field", className)} />;
 }
 
 /** A key: shown while it is edited, dots otherwise. */
-export function Secret({ value, onChange, placeholder, label }: { value: string; onChange: (v: string) => void; placeholder?: string; label?: string }) {
+export function Secret({ value, onChange, placeholder, label, autoFocus }: { value: string; onChange: (v: string) => void; placeholder?: string; label?: string; autoFocus?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <Text
       aria-label={label}
       type={open || !value ? "text" : "password"}
-      className="font-mono text-small"
       value={value}
       placeholder={placeholder}
+      autoFocus={autoFocus}
       onFocus={() => setOpen(true)}
       onBlur={() => setOpen(false)}
       onChange={(e) => onChange(e.target.value.trim())}
@@ -260,25 +278,25 @@ export function Secret({ value, onChange, placeholder, label }: { value: string;
 }
 
 /** A text field that grows with what is in it. */
-export function Area({ bare, className, value, minRows = 2, ...rest }: { bare?: boolean; minRows?: number } & TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  const ref = useRef<HTMLTextAreaElement>(null);
+export function Area({ className, value, minRows = 2, ...rest }: { minRows?: number; ref?: Ref<HTMLTextAreaElement> } & TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const own = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
-    const el = ref.current;
+    const el = own.current;
     if (!el) return;
     const fit = () => {
       el.style.height = "auto";
-      el.style.height = `${el.scrollHeight + (bare ? 0 : 2)}px`;
+      el.style.height = `${el.scrollHeight}px`;
     };
     fit();
-    const seen = new ResizeObserver(() => el.offsetWidth !== width && ((width = el.offsetWidth), fit()));
     let width = el.offsetWidth;
+    const seen = new ResizeObserver(() => el.offsetWidth !== width && ((width = el.offsetWidth), fit()));
     seen.observe(el);
     return () => seen.disconnect();
-  }, [value, bare]);
-  return <textarea ref={ref} rows={minRows} value={value} {...rest} className={cx("block w-full overflow-hidden", bare ? "bare" : "control field", className)} />;
+  }, [value]);
+  return <textarea ref={own} rows={minRows} spellCheck={false} value={value} {...rest} className={cx("field area", className)} />;
 }
 
-export function Slider({
+export function Slide({
   value,
   min,
   max,
@@ -293,13 +311,14 @@ export function Slider({
   step: number;
   onChange: (v: number) => void;
   label: string;
-  shown?: string;
+  shown: string;
 }) {
+  const done = `${((value - min) / (max - min)) * 100}%`;
   return (
-    <>
-      <input type="range" aria-label={label} className="w-44" value={value} min={min} max={max} step={step} onChange={(e) => onChange(Number(e.target.value))} />
-      {shown && <span className="tabular-nums text-ink-2">{shown}</span>}
-    </>
+    <span className="slide">
+      <input type="range" aria-label={label} aria-valuetext={shown} value={value} min={min} max={max} step={step} style={{ "--p": done } as CSSProperties} onChange={(e) => onChange(Number(e.target.value))} />
+      <output>{shown}</output>
+    </span>
   );
 }
 
@@ -367,16 +386,23 @@ export function Editable({ value, onChange, className, label, hint }: { value: s
 
 /** The keys of a shortcut. */
 export function Keys({ accel, os }: { accel: string; os?: string }) {
-  const parts = splitAccelerator(accel);
-  if (!parts.length) return <span className="text-ink-3">None</span>;
   return (
-    <span className="inline-flex gap-1">
-      {parts.map((p) => (
-        <kbd key={p} className="key font-sans">
-          {prettyToken(p, os)}
-        </kbd>
+    <span className="caps">
+      {splitAccelerator(accel).map((p) => (
+        <Cap key={p} name={prettyToken(p, os)} />
       ))}
     </span>
+  );
+}
+
+/** One key. Which of two it is stands small beside its sign. */
+export function Cap({ name }: { name: string }) {
+  const [, side, key] = /^(right|left) (.+)$/i.exec(name) ?? [];
+  return (
+    <kbd className="cap">
+      {side && <small>{side.toLowerCase()}</small>}
+      {key ?? name}
+    </kbd>
   );
 }
 
@@ -389,72 +415,100 @@ export function Popover({
   button,
   children,
   align = "start",
+  most = 340,
   className,
   onClose,
 }: {
   button: (props: { onClick: () => void; "aria-expanded": boolean; ref: Ref<HTMLButtonElement> }) => ReactNode;
   children: (close: () => void) => ReactNode;
   align?: "start" | "end";
+  /** How tall it may get before it scrolls. */
+  most?: number;
   className?: string;
   onClose?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [place, setPlace] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
+  const [place, setPlace] = useState<{ left: number; top: number; room: number; up: boolean } | null>(null);
   const anchor = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const roll = useRef<HTMLDivElement>(null);
+  const left = useRef(onClose);
+  left.current = onClose;
 
   const close = useCallback(() => {
     setOpen(false);
     setPlace(null);
-    onClose?.();
-  }, [onClose]);
+    if (panel.current?.contains(document.activeElement)) anchor.current?.focus({ preventScroll: true });
+    left.current?.();
+  }, []);
 
   useLayoutEffect(() => {
     if (!open) return;
     const settle = () => {
       const a = anchor.current?.getBoundingClientRect();
       const p = panel.current;
-      if (!a || !p) return;
-      const gap = 5;
+      const inside = roll.current;
+      if (!a || !p || !inside) return;
+      const gap = 6;
       const edge = 10;
-      const [w, h] = [p.offsetWidth, p.scrollHeight + 2];
-      const left = Math.max(edge, Math.min(align === "end" ? a.right - w : a.left, window.innerWidth - w - edge));
-      const below = window.innerHeight - a.bottom - gap - edge;
-      const above = a.top - gap - edge;
-      const down = h <= below || below >= above;
-      const maxHeight = down ? below : above;
-      setPlace({ left, top: down ? a.bottom + gap : a.top - gap - Math.min(h, maxHeight), maxHeight });
+      const frame = p.offsetHeight - inside.offsetHeight;
+      const tall = Math.min((inside.firstElementChild as HTMLElement).offsetHeight, most);
+      const below = window.innerHeight - a.bottom - gap - edge - frame;
+      const above = a.top - gap - edge - frame;
+      const up = tall > below && above > below;
+      const room = Math.min(tall, up ? above : below);
+      const x = Math.max(edge, Math.min(align === "end" ? a.right - p.offsetWidth : a.left, window.innerWidth - p.offsetWidth - edge));
+      setPlace({ left: x, top: up ? a.top - gap - room - frame : a.bottom + gap, room, up });
     };
     settle();
     const seen = new ResizeObserver(settle);
-    if (panel.current) seen.observe(panel.current);
+    for (const el of roll.current?.children ?? []) seen.observe(el);
     window.addEventListener("resize", settle);
     return () => {
       seen.disconnect();
       window.removeEventListener("resize", settle);
     };
-  }, [open, align]);
+  }, [open, align, most]);
+
+  // What is chosen is in sight, and has the focus, unless something in there took it already.
+  const placed = !!place;
+  useEffect(() => {
+    const box = roll.current;
+    if (!placed || !box || box.contains(document.activeElement)) return;
+    const on = box.querySelector<HTMLElement>('[aria-checked="true"]') ?? box.querySelector<HTMLElement>("button");
+    if (!on) return;
+    box.scrollTop = on.offsetTop - 90;
+    on.focus({ preventScroll: true });
+  }, [placed]);
 
   useEffect(() => {
     if (!open) return;
+    const at = anchor.current?.getBoundingClientRect().top ?? 0;
     const outside = (e: Event) => {
       const t = e.target as Node;
       if (!panel.current?.contains(t) && !anchor.current?.contains(t)) close();
     };
+    // It goes when its button is scrolled away, not when the page only comes to rest.
+    const scrolled = () => Math.abs((anchor.current?.getBoundingClientRect().top ?? 0) - at) > 4 && close();
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        close();
-        anchor.current?.focus({ preventScroll: true });
+        return close();
       }
+      const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      const all = [...(roll.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [])];
+      if (!step || !all.length || (e.target as HTMLElement).closest("input, textarea")) return;
+      e.preventDefault();
+      const now = all.indexOf(document.activeElement as HTMLElement);
+      all[now < 0 ? 0 : (now + step + all.length) % all.length].focus();
     };
     window.addEventListener("mousedown", outside, true);
-    window.addEventListener("scroll", outside, true);
+    window.addEventListener("scroll", scrolled, true);
     window.addEventListener("blur", close);
     window.addEventListener("keydown", key, true);
     return () => {
       window.removeEventListener("mousedown", outside, true);
-      window.removeEventListener("scroll", outside, true);
+      window.removeEventListener("scroll", scrolled, true);
       window.removeEventListener("blur", close);
       window.removeEventListener("keydown", key, true);
     };
@@ -463,61 +517,65 @@ export function Popover({
   return (
     <>
       {button({ onClick: () => (open ? close() : setOpen(true)), "aria-expanded": open, ref: anchor })}
-      {open && (
-        <div
-          ref={panel}
-          className={cx("fixed z-50 overflow-y-auto rounded-lg bg-raised text-left font-normal text-ink shadow-pop", className)}
-          // Not `visibility`: a field in it couldn't take the focus.
-          style={place ?? { left: 0, top: 0, opacity: 0 }}
-        >
-          {children(close)}
-        </div>
-      )}
+      {open &&
+        createPortal(
+          <div
+            ref={panel}
+            role="menu"
+            className={cx("menu pop", align === "start" && "from-left", place?.up && "up", place && "on", className)}
+            // Not `visibility`: a field in it couldn't take the focus.
+            style={place ? { left: place.left, top: place.top } : { left: 0, top: 0 }}
+          >
+            <Glass />
+            <div ref={roll} className="roll" style={place ? { height: place.room } : undefined}>
+              <div>{children(close)}</div>
+            </div>
+          </div>,
+          document.querySelector(".win") ?? document.body,
+        )}
     </>
   );
 }
 
-export function MenuItem({ onClick, children, keys, disabled }: { onClick: () => void; children: ReactNode; keys?: string; disabled?: boolean }) {
+export function MenuItem({ onClick, children, note, keys, disabled }: { onClick: () => void; children: ReactNode; note?: string; keys?: string; disabled?: boolean }) {
   return (
-    <button
-      type="button"
-      role="menuitem"
-      disabled={disabled}
-      onClick={onClick}
-      className="flex min-h-7 w-full items-center justify-between gap-6 rounded-md px-2.5 py-1 text-left hover:bg-well focus-visible:outline-offset-[-2px] disabled:text-ink-3 disabled:hover:bg-transparent"
-    >
-      <span>{children}</span>
-      {keys && <span className="text-ink-3">{keys}</span>}
+    <button type="button" role="menuitem" disabled={disabled} onClick={onClick}>
+      <span>
+        {children}
+        {note && <small>{note}</small>}
+      </span>
+      {keys && <kbd>{keys}</kbd>}
     </button>
   );
 }
 
-export const MenuLine = () => <div className="mx-2.5 my-1 h-px bg-rule" />;
+export const MenuLine = () => <hr />;
 
 /** A question in the middle of the window. A field with `data-start` gets the cursor. */
-export function Dialog({ title, children, actions, onClose }: { title: string; children: ReactNode; actions: ReactNode; onClose: () => void }) {
+export function Dialog({ title, children, actions, onClose, wide }: { title: string; children: ReactNode; actions: ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     ref.current?.showModal();
     ref.current?.querySelector<HTMLElement>("[data-start]")?.focus();
   }, []);
-  return (
+  return createPortal(
     <dialog
       ref={ref}
       aria-label={title}
+      className={cx("dialog", wide && "wide")}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
       }}
       onMouseDown={(e) => e.target === ref.current && onClose()}
-      className="m-auto w-[440px] max-w-[calc(100vw-48px)] rounded-lg bg-raised p-0 text-ink shadow-pop backdrop:bg-shade"
     >
-      <div className="px-6 pb-5 pt-5">
-        <h2 className="text-read font-semibold">{title}</h2>
-        <div className="mt-2">{children}</div>
-        <div className="mt-5 flex justify-end gap-2">{actions}</div>
+      <div>
+        <h2>{title}</h2>
+        {children}
+        <div className="actions">{actions}</div>
       </div>
-    </dialog>
+    </dialog>,
+    document.querySelector(".win") ?? document.body,
   );
 }
 
@@ -529,28 +587,27 @@ type Say = (text: string, problem?: boolean) => void;
 const SayContext = createContext<Say>(() => {});
 
 export function Messages({ children }: { children: ReactNode }) {
-  const [message, setMessage] = useState<{ text: string; problem: boolean } | null>(null);
+  const [text, setText] = useState("");
+  const [on, setOn] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   const say = useCallback<Say>((text, problem = false) => {
-    setMessage({ text, problem });
+    setText(text);
+    setOn(true);
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setMessage(null), problem ? 7000 : 2200);
+    timer.current = window.setTimeout(() => setOn(false), problem ? 7000 : 1800);
   }, []);
   return (
     <SayContext.Provider value={say}>
       {children}
-      <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-16 z-[60] flex justify-center px-10">
-        {message && (
-          <div className="max-w-[560px] rounded-lg bg-ink px-3.5 py-2 text-paper shadow-pop">
-            {message.text}
-          </div>
-        )}
+      <div role="status" className={cx("toast", on && "on")}>
+        <Glass />
+        <span>{text}</span>
       </div>
     </SayContext.Provider>
   );
 }
 
-/** Says something at the bottom of the window for a moment. */
+/** Says something above the page for a moment. */
 export function useSay(): Say {
   return useContext(SayContext);
 }

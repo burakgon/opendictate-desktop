@@ -4,7 +4,14 @@ import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Strip } from "./components/Strip";
 import { api, useEvent, type Settings, type Status } from "./lib/api";
-import "./styles.css";
+import { isLinux, os } from "./lib/platform";
+import { setTheme } from "./lib/theme";
+import "./styles/overlay.css";
+
+document.documentElement.dataset.os = os;
+document.documentElement.dataset.matt = "";
+// GNOME and KDE lay dark signs over the screen, whatever the theme is.
+setTheme(isLinux ? "dark" : "system");
 
 function Overlay() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -13,8 +20,12 @@ function Overlay() {
   const session = useRef(0);
   // A failed recording is tried again from the tray menu, unless its icon is hidden.
   const [trayIcon, setTrayIcon] = useState(true);
-  useEffect(() => void api.getSettings().then((s) => setTrayIcon(s.general.show_tray_icon)), []);
-  useEvent<Settings>("od://settings", (s) => setTrayIcon(s.general.show_tray_icon));
+  const follow = (s: Settings) => {
+    setTrayIcon(s.general.show_tray_icon);
+    if (!isLinux) setTheme(s.general.theme);
+  };
+  useEffect(() => void api.getSettings().then(follow), []);
+  useEvent<Settings>("od://settings", follow);
 
   const apply = (s: Status) => {
     if (s.phase === "recording" && s.session !== session.current) {
@@ -42,7 +53,7 @@ function Overlay() {
 
   if (!status || status.phase === "idle") return null;
   return (
-    <div className="flex h-screen items-end justify-center px-4 pb-3">
+    <div className="edge-of-screen">
       <Strip status={status} secs={secs} trayIcon={trayIcon} />
     </div>
   );

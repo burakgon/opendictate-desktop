@@ -4,11 +4,12 @@
 //   http://localhost:1420/?scene=empty       before the first meeting
 //   http://localhost:1420/?scene=welcome     the first start
 //   http://localhost:1420/?scene=trouble     what it looks like when things go wrong
+//   http://localhost:1420/?local             with a speech model on this computer
 //   http://localhost:1420/?os=linux#models   another system, another page
 
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import type { Brief, ChatGpt, HistoryEntry, Line, Meeting, Now, Person, ProviderInfo, Settings, Status, Summary, SystemStatus, Template } from "../lib/api";
+import type { Brief, ChatGpt, HistoryEntry, Line, Local, LocalModel, LocalTask, Meeting, ModelRef, Now, Person, ProviderInfo, Settings, Status, Summary, SystemStatus, Template } from "../lib/api";
 import demo from "./demo.json";
 
 const query = new URLSearchParams(window.location.search);
@@ -60,6 +61,7 @@ function meeting(over: Partial<Meeting>): Meeting {
     lines: [],
     speakers: [],
     written: 302,
+    levels: "",
     sound: true,
     work: null,
     headings,
@@ -172,8 +174,18 @@ const templates: Template[] = ["Automatic", "Team meeting", "One-on-one", "Stand
   prompt: "",
 }));
 
-const provider = (id: ProviderInfo["id"], name: string, stt: ProviderInfo["stt"], base_url: string, key_url: string, key_hint: string): ProviderInfo => ({ id, name, base_url, stt, llm: true, key_url, key_hint, needs_key: id !== "custom" && id !== "chatgpt" });
+const provider = (id: ProviderInfo["id"], name: string, stt: ProviderInfo["stt"], base_url: string, key_url: string, key_hint: string): ProviderInfo => ({
+  id,
+  name,
+  base_url,
+  stt,
+  llm: id !== "local",
+  key_url,
+  key_hint,
+  needs_key: !["custom", "chatgpt", "local"].includes(id),
+});
 const providers: ProviderInfo[] = [
+  provider("local", "This computer", "local", "", "", ""),
   provider("openrouter", "OpenRouter", "open_router_json", "https://openrouter.ai/api/v1", "https://openrouter.ai/keys", "sk-or-v1-..."),
   provider("openai", "OpenAI", "multipart", "https://api.openai.com/v1", "https://platform.openai.com/api-keys", "sk-..."),
   provider("groq", "Groq", "multipart", "https://api.groq.com/openai/v1", "https://console.groq.com/keys", "gsk_..."),
@@ -186,7 +198,7 @@ const providers: ProviderInfo[] = [
 
 const or = (model: string) => ({ provider: "openrouter" as const, model });
 let settings: Settings = {
-  version: 3,
+  version: 4,
   onboarded: scene !== "welcome",
   providers: Object.fromEntries(providers.map((p) => [p.id, { api_key: p.id === "openrouter" && scene !== "welcome" ? "sk-or-v1-made-up" : "", base_url: "" }])) as Settings["providers"],
   dictation: {
@@ -195,6 +207,7 @@ let settings: Settings = {
     vocabulary: "Hanson Logistics, Arjun",
     polish: true,
     polish_model: { provider: "chatgpt", model: "gpt-6-luna" },
+    polish_reasoning: "off",
     polish_prompt: "",
     replacements: [{ from: "my address", to: "12 Harbour Street, Melbourne" }],
     trailing_space: true,
@@ -227,7 +240,8 @@ let settings: Settings = {
   meetings: {
     stt: or("microsoft/mai-transcribe-2.5"),
     llm: { provider: "chatgpt", model: "gpt-6.2-sol" },
-    language: "auto",
+    reasoning: "medium",
+    language: "",
     record_language: "",
     my_name: "Tom",
     template: "auto",
@@ -256,7 +270,7 @@ let chatgpt: ChatGpt = {
 };
 
 const system: SystemStatus = {
-  version: "0.3.0",
+  version: "0.4.0",
   environment: {
     os,
     session_type: "wayland",
@@ -320,7 +334,93 @@ const listed = (m: Meeting): Brief => ({
   overview: m.summary?.overview ?? "",
   open: m.summary?.actions.filter((a) => !a.done).length ?? 0,
   trouble: !!m.trouble,
+  ...print(m),
 });
+
+/** Who speaks and how loud it is, in as many signs as the backend sends for the list. */
+function print(m: Meeting): Pick<Brief, "voices" | "levels"> {
+  const N = 58;
+  if (m.lines.length) {
+    const colour = new Map(m.speakers.filter((s) => !s.me).map((s, i) => [s.id, String(1 + (i % 8))]));
+    const at = (t: number) => m.lines.find((l) => l.start <= t && l.end >= t);
+    const signs = Array.from({ length: N }, (_, i) => at(((i + 0.5) / N) * m.secs)?.speaker);
+    return { voices: signs.map((who) => (who === undefined || who === null ? "." : (colour.get(who) ?? "0"))).join(""), levels: "" };
+  }
+  if (!m.secs || !m.people.length) return { voices: "", levels: "" };
+  // Nobody has written these down: one after the other, for a while each.
+  let [who, roll] = [0, (m.started / 1000) % 9973];
+  const next = () => (roll = (roll * 16807) % 2147483647) / 2147483647;
+  const voices = Array.from({ length: N }, () => {
+    if (next() < 0.3) who = Math.floor(next() * m.people.length);
+    return next() < 0.08 ? "." : String(m.people.includes("Me") ? who : who + 1);
+  });
+  return { voices: voices.join(""), levels: "" };
+}
+
+// Speech models on this computer. Downloads take a few seconds here.
+const speech = (id: string, name: string, by: string, licence: string, mb: number, languages: number, state: LocalModel["state"] = "missing"): LocalModel => ({
+  id,
+  kind: "speech",
+  name,
+  by,
+  licence,
+  languages: ["en", "de", "fr", "es", "it", "pt", "nl", "pl", "tr", "sv", "da", "fi", "cs", "ro", "hu", "el", "bg", "uk", "ru", "ja", "zh", "ko"].concat(Array(99).fill("xx")).slice(0, languages),
+  size: mb * 1e6,
+  state,
+  done: state === "here" ? mb * 1e6 : 0,
+  tasks: [],
+  secs: state === "here" ? 0.4 : null,
+  problem: null,
+});
+const local: Local = {
+  chip: { name: "Apple M5", strong: true },
+  models: [
+    speech("whisper-large-v3-turbo", "Whisper Large v3 Turbo", "OpenAI", "MIT", 620, 99, query.has("local") ? "here" : "missing"),
+    speech("cohere-transcribe-2-nano", "Cohere Transcribe 2 Nano", "Cohere", "Apache 2.0", 386, 14),
+    speech("parakeet-ultra", "Parakeet Ultra", "Moondream and NVIDIA", "CC BY 4.0", 550, 25),
+    speech("whisper-small", "Whisper Small", "OpenAI", "Apache 2.0", 270, 99),
+    speech("whisper-large-v3", "Whisper Large v3", "OpenAI", "Apache 2.0", 1160, 99),
+    { ...speech("nemotron-3-diarization", "Nemotron 3 Diarization", "NVIDIA", "OpenMDW 1.1", 109, 0, query.has("local") ? "here" : "missing"), kind: "voices" },
+  ],
+};
+if (query.has("local")) settings.dictation.stt = settings.meetings.stt = { provider: "local", model: "whisper-large-v3-turbo" };
+const coming = new Map<string, number>();
+const tellLocal = () => emit("od://local", local);
+function fetchModel(id: string, tasks: LocalTask[]) {
+  const m = local.models.find((x) => x.id === id)!;
+  if (tasks.includes("meetings") && m.kind === "speech") fetchModel("nemotron-3-diarization", []);
+  local.models.forEach((x) => (x.tasks = x.tasks.filter((t) => !tasks.includes(t))));
+  const chosen = () => {
+    const ref: ModelRef = { provider: "local", model: id };
+    if (m.tasks.includes("dictation")) settings.dictation.stt = ref;
+    if (m.tasks.includes("meetings")) settings.meetings.stt = ref;
+    if (m.tasks.length) emit("od://chosen", [m.tasks, ref]);
+    m.tasks = [];
+  };
+  m.tasks = [...m.tasks, ...tasks];
+  if (m.state === "here") return chosen();
+  if (coming.has(id)) return void tellLocal();
+  Object.assign(m, { state: "coming", problem: null });
+  coming.set(
+    id,
+    window.setInterval(() => {
+      m.done = Math.min(m.size, m.done + 24e6);
+      if (m.done === m.size) {
+        window.clearInterval(coming.get(id));
+        m.state = "trying";
+        window.setTimeout(() => {
+          coming.delete(id);
+          if (scene === "trouble") Object.assign(m, { state: "missing", done: 0, problem: "The file didn’t arrive as it was sent. Try again." });
+          else Object.assign(m, { state: "here", secs: 0.4 });
+          chosen();
+          tellLocal();
+        }, 1500);
+      }
+      tellLocal();
+    }, 250),
+  );
+  tellLocal();
+}
 
 let now: Now | null = null;
 let clockwork = 0;
@@ -448,6 +548,18 @@ const commands: Record<string, (a: any) => unknown> = {
   default_settings: () => first,
   default_prompts: () => ({ polish: "You turn dictated speech into clean, written text.", selection: "You edit text on the user’s instruction.", generate: "You write text on the user’s instruction." }),
   providers_info: () => providers,
+  local_models: () => local,
+  local_fetch: (a) => fetchModel(a.id, a.tasks),
+  local_stop: (a) => {
+    window.clearInterval(coming.get(a.id));
+    coming.delete(a.id);
+    Object.assign(local.models.find((m) => m.id === a.id)!, { state: "missing", tasks: [] });
+    tellLocal();
+  },
+  local_delete: (a) => {
+    Object.assign(local.models.find((m) => m.id === a.id)!, { state: "missing", done: 0, secs: null });
+    tellLocal();
+  },
   list_models: (a) => MODELS[a.provider === "chatgpt" ? "chatgpt" : a.kind].map(([id, name, price]) => ({ id, name, price })),
   test_provider: async () => {
     await wait(600);
@@ -462,13 +574,13 @@ const commands: Record<string, (a: any) => unknown> = {
   stats: () => (history.length ? { words: 48_210, audio_secs: 19_400, dictations: 1204, commands: 188, latency_ms_total: 1204 * 700, first_use: NOW - 90 * 24 * HOUR } : { words: 0, audio_secs: 0, dictations: 0, commands: 0, latency_ms_total: 0, first_use: 0 }),
   last_status: () =>
     (scene === "trouble"
-      ? { phase: "error", mode: "dictate", message: "OpenRouter didn’t answer in time.", preview: null, session: 1, selection_chars: null, step: null, retryable: true, detail: null, about: "" }
+      ? { phase: "error", mode: "dictate", message: "OpenRouter didn’t answer in time.", preview: null, session: 1, selection_chars: null, step: null, retryable: true, detail: null, about: "", act: null }
       : null) as Status | null,
   mic_test: (a) => {
     window.clearInterval(test);
     if (a.start) test = window.setInterval(() => emit("od://mic-level", Math.random() * 0.08 * (Math.sin(real() / 300) + 1)), 60);
   },
-  update_info: () => (query.has("update") ? { version: "0.3.1", url: "https://example.com", notes: null, can_install: true } : null),
+  update_info: () => (query.has("update") ? { version: "0.4.1", url: "https://example.com", notes: null, can_install: true } : null),
   check_for_updates: async () => (await wait(500), null),
   install_update: async () => {
     for (let i = 0; i <= 10; i++) {
@@ -586,7 +698,8 @@ const commands: Record<string, (a: any) => unknown> = {
 };
 
 export function pretend() {
-  document.documentElement.classList.add("plain");
+  // What lies behind a window of glass, here only something with colours.
+  if (os === "macos") document.documentElement.style.background = "linear-gradient(160deg, #a9c4dc, #7f98b8 45%, #c8a68c)";
   mockWindows("main");
   mockIPC(
     async (command, args) => {

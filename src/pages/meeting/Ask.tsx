@@ -1,39 +1,44 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { Entry, Link, Notice, cx, useSay } from "../../components/ui";
 import { Fix } from "../../components/Fix";
+import { Up } from "../../components/icons";
+import { Button, Glass, Notice, useSay } from "../../components/ui";
 import { api, asTrouble, meetings, type Meeting } from "../../lib/api";
 import { clock } from "../../lib/format";
 import { useQuestion } from "../../lib/live";
+import { colour, coloursOf } from "../../lib/voices";
+import { usePlayer } from "./player";
 
 /** `[12]` in an answer is the twelfth line of the transcript: shown as the moment it was said. */
 function linked(text: string, meeting: Meeting, onShow: (line: number) => void): ReactNode[] {
+  const colours = coloursOf(meeting.speakers);
   return text.split(/((?:\s*\[\d+(?:[,–-]\s*\d+)*\])+)/g).map((part, i) => {
     if (i % 2 === 0) return part;
     const lines = [...new Set([...part.matchAll(/\d+/g)].map((n) => Number(n[0]) - 1))].filter((n) => meeting.lines[n]);
-    return lines.slice(0, 3).map((n) => (
-      <button key={`${i}:${n}`} type="button" title="Show in the transcript" className="ml-1.5 text-base tabular-nums text-ink-3 hover:text-link" onClick={() => onShow(n)}>
-        {clock(meeting.lines[n].start)}
-      </button>
-    ));
+    return lines.slice(0, 3).map((n) => {
+      const who = colours.get(meeting.lines[n].speaker ?? -1);
+      return (
+        <button key={`${i}:${n}`} type="button" title="Show in the transcript" className="src" onClick={() => onShow(n)}>
+          <span className="bars">
+            <i data-ink={who === 0 ? "" : undefined} style={{ background: colour(who) }} />
+          </span>
+          {clock(meeting.lines[n].start)}
+        </button>
+      );
+    });
   });
 }
 
 function Answer({ text, meeting, onShow }: { text: string; meeting: Meeting; onShow: (line: number) => void }) {
   const plain = text.replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#+\s+/gm, "");
-  return (
-    <div className="selectable text-read">
-      {plain.split("\n").map((line, i) => {
-        if (!line.trim()) return <div key={i} className="h-2.5" />;
-        const item = /^\s*(?:[-*•]|\d+\.)\s+/.exec(line);
-        return (
-          <div key={i} className={cx(item && "relative pl-4")}>
-            {item && <span className="absolute left-0 text-ink-3">{/\d/.test(item[0]) ? item[0].trim() : "–"}</span>}
-            {linked(item ? line.slice(item[0].length) : line, meeting, onShow)}
-          </div>
-        );
-      })}
-    </div>
-  );
+  return plain.split("\n").map((line, i) => {
+    if (!line.trim()) return null;
+    const item = /^\s*(?:[-*•]|(\d+)\.)\s+/.exec(line);
+    return (
+      <p key={i} className={item ? "item" : undefined} data-n={item?.[1]}>
+        {linked(item ? line.slice(item[0].length) : line, meeting, onShow)}
+      </p>
+    );
+  });
 }
 
 const IDEAS = [
@@ -41,18 +46,47 @@ const IDEAS = [
   { name: "What did I promise?", ask: "What did I promise to do, and by when?" },
   { name: "Where did we disagree?", ask: "Where did people disagree, and how was it settled?" },
 ];
+const nameOf = (question: string) => IDEAS.find((x) => x.ask === question)?.name ?? question;
 
-/** Questions about the meeting, and what the model found in it. */
-export function Ask({ meeting, onShow }: { meeting: Meeting; onShow: (line: number) => void }) {
+/** Questions about the meeting, and what the model found in it. Opens out of the shelf. */
+export function Ask({ meeting, open, setOpen, onShow }: { meeting: Meeting; open: boolean; setOpen: (v: boolean) => void; onShow: (line: number) => void }) {
   const say = useSay();
+  const player = usePlayer();
   const [{ text, asked, trouble }, change] = useQuestion(meeting.id);
-  const end = useRef<HTMLDivElement>(null);
-  const count = useRef(meeting.asked.length);
+  const field = useRef<HTMLInputElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const roll = useRef<HTMLDivElement>(null);
+  const count = meeting.asked.length;
+
+  // The newest answer is in sight: its beginning, if it is a long one.
+  useEffect(() => {
+    if (!open) return;
+    const last = roll.current?.querySelector<HTMLElement>("section:last-of-type");
+    if (roll.current && last) roll.current.scrollTop = last.offsetTop - 4;
+  }, [open, count, asked, trouble]);
 
   useEffect(() => {
-    if (meeting.asked.length > count.current) end.current?.scrollIntoView({ block: "nearest" });
-    count.current = meeting.asked.length;
-  }, [meeting.asked.length]);
+    if (!open) return;
+    player.pause();
+    const focus = window.setTimeout(() => field.current?.focus({ preventScroll: true }), 60);
+    const outside = (e: MouseEvent) => {
+      const at = e.target as Node;
+      if (!panel.current?.contains(at) && !form.current?.contains(at) && !(e.target as HTMLElement).closest(".menu, dialog, .toast")) setOpen(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
+    };
+    window.addEventListener("mousedown", outside, true);
+    window.addEventListener("keydown", key, true);
+    return () => {
+      window.clearTimeout(focus);
+      window.removeEventListener("mousedown", outside, true);
+      window.removeEventListener("keydown", key, true);
+    };
+  }, [open]);
 
   const ask = async (q: string) => {
     if (!q.trim() || asked) return;
@@ -64,60 +98,66 @@ export function Ask({ meeting, onShow }: { meeting: Meeting; onShow: (line: numb
       change({ asked: null, trouble: asTrouble(e), text: q });
     }
   };
+  const show = (line: number) => {
+    setOpen(false);
+    onShow(line);
+  };
+  const ideas = IDEAS.filter((x) => !meeting.asked.some((a) => a.question === x.ask));
 
   return (
-    <section className="mt-10">
-      {meeting.asked.map((a, i) => (
-        <Entry key={i} className="group mb-6">
-          <p className="selectable text-read font-semibold">{IDEAS.find((x) => x.ask === a.question)?.name ?? a.question}</p>
-          <div className="mt-1">
-            <Answer text={a.answer} meeting={meeting} onShow={onShow} />
-          </div>
-          <div className="mt-1.5 flex gap-4">
-            <Link onClick={() => api.copy(a.answer.replace(/\s*\[\d+(?:[,–-]\s*\d+)*\]/g, "")).then(() => say("Copied"))}>Copy</Link>
-            <Link onClick={() => meetings.forgetAnswer(meeting.id, i)}>Delete</Link>
-          </div>
-        </Entry>
-      ))}
-      <Entry>
-        {asked && (
-          <div className="mb-6">
-            <p className="text-read font-semibold">{IDEAS.find((x) => x.ask === asked)?.name ?? asked}</p>
-            <p className="mt-1 text-read text-ink-2">
-              Reading the transcript
-              <span className="caret" />
-            </p>
-          </div>
-        )}
-        {trouble && (
-          <Notice className="mb-3" action={<Fix trouble={trouble} />}>
-            {trouble.text}
-          </Notice>
-        )}
-        <div ref={end} className="scroll-mb-12">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              ask(text);
-            }}
-          >
-            <input
-              className="control field h-9 w-full text-read"
-              value={text}
-              placeholder="Ask about this meeting"
-              aria-label="Ask about this meeting"
-              onChange={(e) => change({ text: e.target.value })}
-            />
-          </form>
-          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
-            {IDEAS.filter((x) => !meeting.asked.some((a) => a.question === x.ask)).map((x) => (
-              <Link key={x.name} disabled={!!asked} onClick={() => ask(x.ask)}>
+    <>
+      <form
+        ref={form}
+        className="ask"
+        onSubmit={(e) => {
+          e.preventDefault();
+          ask(text);
+        }}
+      >
+        <Glass />
+        <button type="button" className="open" tabIndex={open ? -1 : 0} aria-expanded={open} onClick={() => setOpen(true)}>
+          Ask
+        </button>
+        <input ref={field} type="text" value={text} tabIndex={open ? 0 : -1} placeholder="Ask about this meeting" aria-label="Ask about this meeting" autoComplete="off" onChange={(e) => change({ text: e.target.value })} />
+        <button type="submit" className="send" aria-label="Ask" tabIndex={open ? 0 : -1} disabled={!text.trim() || !!asked}>
+          <Up />
+        </button>
+      </form>
+      <div ref={panel} className="answer" inert={!open}>
+        <Glass />
+        <div ref={roll}>
+          {meeting.asked.map((a, i) => (
+            <section key={i} className="selectable">
+              <h3>{nameOf(a.question)}</h3>
+              <Answer text={a.answer} meeting={meeting} onShow={show} />
+              <div className="actions">
+                <Button onClick={() => api.copy(a.answer.replace(/\s*\[\d+(?:[,–-]\s*\d+)*\]/g, "")).then(() => say("Copied"))}>Copy</Button>
+                <Button onClick={() => meetings.forgetAnswer(meeting.id, i)}>Delete</Button>
+              </div>
+            </section>
+          ))}
+          {asked && (
+            <section>
+              <h3>{nameOf(asked)}</h3>
+              <p className="hint">
+                Reading the transcript
+                <i className="caret" />
+              </p>
+            </section>
+          )}
+          {trouble && (
+            <section>
+              <Notice title={trouble.text} action={<Fix trouble={trouble} />} />
+            </section>
+          )}
+          {!asked &&
+            ideas.map((x) => (
+              <button key={x.name} type="button" className="idea" onClick={() => ask(x.ask)}>
                 {x.name}
-              </Link>
+              </button>
             ))}
-          </div>
         </div>
-      </Entry>
-    </section>
+      </div>
+    </>
   );
 }

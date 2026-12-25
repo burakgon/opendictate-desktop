@@ -4,7 +4,7 @@ import { api, errorText, type Settings } from "../lib/api";
 import { useChatGpt } from "../lib/live";
 import { useStore } from "../lib/store";
 import { OpenAi } from "./icons";
-import { Button, Check, Dialog, Link, MenuItem, MenuLine, Popover, cx, useSay } from "./ui";
+import { Button, Dialog, Link, Toggle, useSay } from "./ui";
 
 export const USAGE_URL = "https://chatgpt.com/settings/usage";
 
@@ -32,64 +32,31 @@ export function useSignIn() {
 /** What the user does next is in the browser. */
 export function InBrowser() {
   return (
-    <>
-      <span className="text-ink-2">Go on in your browser.</span>
+    <span className="fine">
+      Go on in your browser.
       <Link onClick={() => api.chatgptCancel()}>Cancel</Link>
-    </>
-  );
-}
-
-/** The button OpenAI asks apps to use. */
-export function ContinueWithChatGpt({ className }: { className?: string }) {
-  const { signIn, busy } = useSignIn();
-  return (
-    <span className={cx("inline-flex items-center gap-3", className)}>
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => signIn()}
-        className="inline-flex h-9 items-center gap-2.5 rounded-md bg-ink px-4 font-medium text-paper active:opacity-85 disabled:opacity-55"
-      >
-        <OpenAi size={17} />
-        Continue with ChatGPT
-      </button>
-      {busy && <InBrowser />}
     </span>
   );
 }
 
-/** Changes to an account that was used before, or to a new one. */
-export function AnotherAccount() {
-  const { signIn, busy, status } = useSignIn();
-  if (busy || !status?.known) return null;
-  if (!status.others.length) return <Link onClick={() => signIn("new")}>Another account</Link>;
+/** The button OpenAI asks apps to use. */
+export function ContinueWithChatGpt() {
+  const { signIn, busy } = useSignIn();
   return (
-    <Popover button={(props) => <Link {...props}>Another account</Link>}>
-      {(close) => {
-        const choose = (account: string) => {
-          close();
-          signIn(account);
-        };
-        return (
-          <div className="min-w-48 p-1">
-            {status.others.map((o) => (
-              <MenuItem key={o.id} onClick={() => choose(o.id)}>
-                {o.email || "Without an address"}
-              </MenuItem>
-            ))}
-            <MenuLine />
-            <MenuItem onClick={() => choose("new")}>A new one</MenuItem>
-          </div>
-        );
-      }}
-    </Popover>
+    <>
+      <button type="button" className="chatgpt" disabled={busy} onClick={() => signIn()}>
+        <OpenAi size={17} />
+        Continue with ChatGPT
+      </button>
+      {busy && <InBrowser />}
+    </>
   );
 }
 
 /** Next to every choice of a model that runs on the plan. */
 export function UsingPlan() {
   return (
-    <span className="inline-flex items-center gap-1.5 text-small text-ink-2">
+    <span className="fine">
       <OpenAi size={13} />
       Using ChatGPT plan.
       <Link onClick={() => openUrl(USAGE_URL)}>Manage usage</Link>
@@ -137,13 +104,18 @@ export function Welcome() {
         Eligible requests in OpenDictate now use your ChatGPT plan instead of an API key. You can see and limit that in ChatGPT under{" "}
         <Link onClick={() => openUrl(USAGE_URL)}>Usage</Link>.
       </p>
-      <p className="mb-1 mt-3 text-ink-2">Use it for</p>
-      {JOBS.map((j) => (
-        <Check key={j.job} checked={jobs.includes(j.job)} hint={j.hint} onChange={(on) => setJobs((l) => (on ? [...l, j.job] : l.filter((x) => x !== j.job)))}>
-          {j.name}
-        </Check>
-      ))}
-      <p className="mt-3 text-small text-ink-2">Turning speech into text isn’t part of the plan. That still goes through the provider you chose for it.</p>
+      <div className="card">
+        {JOBS.map((j) => (
+          <div key={j.job} className="set">
+            <div>
+              <b>{j.name}</b>
+              <p>{j.hint}</p>
+            </div>
+            <Toggle label={j.name} checked={jobs.includes(j.job)} onChange={(on) => setJobs((l) => (on ? [...l, j.job] : l.filter((x) => x !== j.job)))} />
+          </div>
+        ))}
+      </div>
+      <p className="hint">Turning speech into text isn’t part of the plan. That still goes through the provider you chose for it.</p>
     </Dialog>
   );
 }

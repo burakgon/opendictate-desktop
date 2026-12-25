@@ -1,0 +1,50 @@
+/* The strip at the edge of the screen on Linux and Windows. macOS draws it natively, of glass. */
+
+.edge-of-screen { height: 100%; display: flex; align-items: flex-end; justify-content: center; padding: 0 16px 14px; box-sizing: border-box; }
+.strip {
+  position: relative; box-sizing: border-box; width: 292px; height: 54px; border-radius: 27px;
+  color: var(--ink); font: 13px/18px var(--font); -webkit-user-select: none; user-select: none; cursor: default;
+  transition: width 0.55s var(--glide); animation: strip 0.42s var(--glide);
+}
+.strip * { box-sizing: border-box; }
+.strip > .in { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; display: flex; align-items: center; gap: 12px; padding: 0 20px; opacity: 0; transition: opacity 0.14s; white-space: nowrap; }
+.strip > .in.on { opacity: 1; transition: opacity 0.22s 0.12s; }
+.strip b { font-weight: 600; }
+.strip canvas { flex: 1; min-width: 0; height: 30px; }
+.strip .time { font-variant-numeric: tabular-nums; font-weight: 500; }
+.strip .listen { padding-inline-end: 34px; }
+.strip .beam { position: absolute; left: auto; right: 21px; top: 8px; height: 38px; width: 8px; opacity: 0; transition: opacity 0.15s; background: linear-gradient(var(--rec), var(--rec)) 50% 0 / 2.5px 100%, linear-gradient(var(--rec), var(--rec)) 0 0 / 100% 2.5px, linear-gradient(var(--rec), var(--rec)) 0 100% / 100% 2.5px; background-repeat: no-repeat; border-radius: 1.5px; }
+.strip:is([data-state="listen"], [data-state="command"]) .beam { opacity: 1; }
+.strip :is(.think, .done) { justify-content: center; padding: 0; }
+.strip .think .mark { width: 22px; height: 22px; display: block; }
+.strip .think rect { transform-origin: 50% 50%; transform-box: fill-box; animation: talk 0.5s ease-in-out infinite alternate; }
+.strip .think rect:nth-child(2) { animation-delay: -0.32s; }
+.strip .think rect:nth-child(3) { animation-delay: -0.6s; }
+@keyframes talk { from { scale: 1 0.28; } }
+.strip .done.on svg path { stroke-dasharray: 20; animation: tick 0.35s 0.12s both; }
+@keyframes tick { from { stroke-dashoffset: 20; } to { stroke-dashoffset: 0; } }
+@keyframes strip { from { opacity: 0; translate: 0 40px; scale: 0.9 1.06; } }
+.strip[data-state="command"] { width: 336px; }
+.strip[data-state="think"] { width: 92px; }
+.strip[data-state="done"] { width: 54px; }
+.strip[data-state="say"] { width: 212px; }
+.strip[data-state="error"], .strip[data-state="notice"] { width: 380px; }
+.strip[data-short] { width: 246px; }
+/* A longer sentence: two lines of it, and what can be done. */
+.strip[data-state="error"] { height: 72px; border-radius: 22px; }
+.strip .say { justify-content: center; }
+.strip .said-so { min-width: 0; }
+.strip .said-so :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; }
+.strip .error b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; text-wrap: balance; }
+.strip small { font-size: 12px; line-height: 16px; color: var(--ink-2); }
+.strip .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--rec); }
+
+/* Linux: dark and solid in both themes, as the signs that GNOME itself lays over the screen. */
+[data-os="linux"] .strip { background: #242428; box-shadow: 0 0 0 1px rgb(0 0 6 / 0.35), inset 0 0 0 1px rgb(255 255 255 / 0.09), 0 4px 14px rgb(0 0 6 / 0.26); }
+/* Windows: acrylic, with the corners that Windows gives its own flyouts. */
+[data-os="windows"] .strip { border-radius: 8px; background: rgb(249 249 249 / 0.94); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.09), 0 4px 12px rgb(0 0 0 / 0.16); }
+[data-os="windows"][data-theme="dark"] .strip { background: rgb(40 40 40 / 0.95); }
+
+@media (prefers-reduced-motion: reduce) {
+  .strip, .strip * { transition-duration: 0.01s !important; animation: none !important; }
+}

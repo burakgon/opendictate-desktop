@@ -6,7 +6,10 @@ import { useEffect, useRef, useState } from "react";
 // Types (mirror src-tauri/src/settings.rs and friends)
 // ---------------------------------------------------------------------------------------------
 
-export type ProviderId = "chatgpt" | "openrouter" | "openai" | "groq" | "mistral" | "gemini" | "anthropic" | "custom";
+/** Who turns speech into text, or writes texts. `local` is this computer itself. */
+export type ProviderId = "local" | Account;
+/** Those that need an account, a key or an address. */
+export type Account = "chatgpt" | "openrouter" | "openai" | "groq" | "mistral" | "gemini" | "anthropic" | "custom";
 
 export interface ProviderConfig {
   api_key: string;
@@ -36,7 +39,8 @@ export type SelectionMethod = "copy" | "primary" | "none";
 export type OutputMethod = "paste" | "type" | "clipboard";
 export type PasteShortcut = "auto" | "ctrl_v" | "ctrl_shift_v" | "shift_insert";
 export type OverlayPosition = "bottom" | "top";
-export type Reasoning = "off" | "low" | "default";
+/** How much a model thinks before it answers. */
+export type Reasoning = "off" | "low" | "medium" | "high" | "default";
 export type Theme = "system" | "light" | "dark";
 
 /** What kind of meeting it is, and what its record should look like. */
@@ -49,13 +53,14 @@ export interface Template {
 export interface Settings {
   version: number;
   onboarded: boolean;
-  providers: Record<ProviderId, ProviderConfig>;
+  providers: Record<Account, ProviderConfig>;
   dictation: {
     stt: ModelRef;
     language: string;
     vocabulary: string;
     polish: boolean;
     polish_model: ModelRef;
+    polish_reasoning: Reasoning;
     polish_prompt: string;
     replacements: Replacement[];
     trailing_space: boolean;
@@ -85,6 +90,9 @@ export interface Settings {
   meetings: {
     stt: ModelRef;
     llm: ModelRef;
+    /** How much the model thinks about the summary itself. */
+    reasoning: Reasoning;
+    /** Empty = the same as for dictations. */
     language: string;
     /** The language of the record, by its English name; empty = the one people spoke. */
     record_language: string;
@@ -130,7 +138,7 @@ export interface ProviderInfo {
   id: ProviderId;
   name: string;
   base_url: string;
-  stt: "open_router_json" | "multipart" | "none";
+  stt: "open_router_json" | "multipart" | "local" | "none";
   llm: boolean;
   key_url: string;
   key_hint: string;
@@ -224,6 +232,11 @@ export interface Brief {
   overview: string;
   open: number;
   trouble: boolean;
+  /** The small print: who speaks, one sign for each bar. A digit is the number of a colour, `?`
+   *  somebody nobody can tell, `.` nobody. */
+  voices: string;
+  /** How loud it is there, `a` to `z`. Empty when that isn't known. */
+  levels: string;
 }
 
 /** A statement, and the lines of the transcript that show it. */
@@ -300,6 +313,8 @@ export interface Meeting {
   speakers: Person[];
   /** Seconds that are written down. */
   written: number;
+  /** How loud it was, from the beginning to the end, `a` to `z`. Empty when that isn't known. */
+  levels: string;
   sound: boolean;
   work: Progress | null;
   /** The section titles in the language of the record. */
@@ -323,6 +338,36 @@ export interface Hit {
   id: string;
   passage: string;
   line: number | null;
+}
+
+/** What a model on this computer is for. */
+export type LocalTask = "dictation" | "meetings";
+
+/** A speech model that runs on this computer (src-tauri/src/local). */
+export interface LocalModel {
+  id: string;
+  /** Turns speech into text, or tells voices apart. */
+  kind: "speech" | "voices";
+  name: string;
+  by: string;
+  licence: string;
+  languages: string[];
+  /** Bytes. */
+  size: number;
+  state: "missing" | "coming" | "trying" | "here";
+  /** How much of it has been downloaded, in bytes. */
+  done: number;
+  /** What it will be used for as soon as it is here. */
+  tasks: LocalTask[];
+  /** How long it takes for a few seconds of speech. */
+  secs: number | null;
+  problem: string | null;
+}
+
+export interface Local {
+  models: LocalModel[];
+  /** What does the work. `strong`: large models are quick on it. */
+  chip: { name: string; strong: boolean } | null;
 }
 
 export interface ChatGpt {
@@ -406,6 +451,12 @@ export const api = {
   /** A question of the system's own kind. */
   confirm: (title: string, text: string, yes: string) => invoke<boolean>("confirm", { title, text, yes }),
   pickFolder: (start: string) => invoke<string | null>("pick_folder", { start }),
+
+  local: () => invoke<Local>("local_models"),
+  /** Downloads a model, unless it is here, and uses it for these tasks from then on. */
+  localFetch: (id: string, tasks: LocalTask[]) => invoke<void>("local_fetch", { id, tasks }),
+  localStop: (id: string) => invoke<void>("local_stop", { id }),
+  localDelete: (id: string) => invoke<void>("local_delete", { id }),
 
   chatgpt: () => invoke<ChatGpt>("chatgpt_status"),
   /** Opens the browser and waits until the user has signed in there. */
