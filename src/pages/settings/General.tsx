@@ -215,7 +215,8 @@ export const General: PageOf = {
           name: "Typing into other apps",
           when: () => isMac || isLinux,
           hint: ({ system }) => {
-            if (isLinux) return system && !system.injection_ok ? (system.injection_error ?? "Through /dev/uinput.") : "Through /dev/uinput.";
+            if (isLinux && system && !system.environment.uinput_access) return "Through /dev/uinput, which OpenDictate may not use yet.";
+            if (isLinux) return (!system?.injection_ok && system?.injection_error) || "Through /dev/uinput.";
             return system?.environment.accessibility
               ? "Under Accessibility. Also for shortcuts with a single key."
               : "Under Accessibility. Also to read the selected text, and for shortcuts with a single key. If it is switched on and still doesn’t work, macOS has kept an old entry: remove OpenDictate from the list with the minus button, and allow it again.";
