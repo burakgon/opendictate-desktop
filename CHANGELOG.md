@@ -21,7 +21,13 @@ All notable changes to OpenDictate are documented here.
 - How much a model thinks is set beside the model, and for each job: cleaning up, commands and summaries. Your setting is kept.
 - The language you speak is chosen in one place, for dictations and for meetings. Meetings can still have another one.
 - On a Mac, a recording that could not be written down can be tried again right from the strip.
+- A summary is no longer a must. Choose *Nobody* for it, and meetings are written down, and that is all.
 - `opendictate show` also opens `shortcuts`, `microphone` and `general`.
+
+### Fixed
+- What you type right before you close the window or quit is kept.
+- On Windows an update could stop halfway and leave OpenDictate closed, because a virus scanner, or Windows itself, was just reading the program.
+- The `.rpm` can be installed on openSUSE, too.
 
 ## [0.3.1] - 2026-12-25
 

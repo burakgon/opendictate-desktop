@@ -15,5 +15,8 @@ export async function writeWith(id: Exclude<Account, "chatgpt">): Promise<(s: Se
   };
 }
 
+/** Whether what is said becomes clean text. That is asked for, but it also takes a model. */
+export const cleansUp = (s: Settings) => s.dictation.polish && !!s.dictation.polish_model.provider;
+
 /** The models that write. */
 export const writing = (s: Settings) => [s.dictation.polish_model, s.command.llm, s.meetings.llm];

@@ -19,6 +19,7 @@ use crate::{
     history::{Entry, Stats},
     hotkeys::{manager::HotkeyManager, EventTx, HotkeyStatus},
     local,
+    meetings::Meetings,
     platform::{self, Environment},
     providers::{self, Endpoint, ModelInfo, ProviderInfo},
     settings::{ProviderConfig, Settings},
@@ -95,6 +96,11 @@ pub fn save_settings(app: AppHandle, engine: State<'_, Arc<Engine>>, state: Stat
     sync_tray_icon(&app, &settings);
     if old.general.theme != settings.general.theme {
         tray::sync_theme(&app, &settings);
+    }
+    if settings.meetings.llm.is_nobody() && !old.meetings.llm.is_nobody() {
+        if let Some(meetings) = app.try_state::<Arc<Meetings>>() {
+            meetings.nobody_writes();
+        }
     }
     let _ = app.emit("od://settings", &settings);
     Ok(())

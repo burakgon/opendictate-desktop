@@ -591,13 +591,7 @@ impl Meetings {
         }
         self.keep_sound(id).await;
         if !book.lines.is_empty() {
-            if !self.settings.read().meetings.llm.is_nobody() {
-                return self.sum_up(id).await;
-            }
-            self.store.change(id, |m| (m.state, m.trouble) = (State::Ready, None))?;
-            self.write_file(id, true);
-            self.tell(News::Heard(id.into()));
-            return Ok(());
+            return self.sum_up(id).await;
         }
         if meeting.secs < MISTAKE && meeting.notes.is_empty() {
             log::info!("meeting {id}: nothing in it");
@@ -659,6 +653,13 @@ impl Meetings {
         let again = self.store.get(id)?.summary.is_some();
         let mut tries = 0;
         loop {
+            // That may also be chosen while it waits for a connection.
+            if self.settings.read().meetings.llm.is_nobody() {
+                self.insist(id, || self.store.change(id, |m| (m.state, m.trouble) = (State::Ready, None))).await?;
+                self.write_file(id, true);
+                self.tell(News::Heard(id.into()));
+                return Ok(());
+            }
             let Err(e) = self.compose(id, &earlier).await else {
                 self.tell(News::Written(id.into()));
                 return Ok(());
@@ -1078,6 +1079,20 @@ impl Meetings {
         });
         self.tell(News::Changed(id.into()));
         Ok(())
+    }
+
+    /// Nobody is to sum up meetings any more: what was missing for that isn't missing now.
+    pub fn nobody_writes(&self) {
+        for m in self.store.all() {
+            let about_it = m.trouble.as_ref().is_some_and(|t| !t.is_about(FOLDER));
+            if m.state != State::Ready || m.summary.is_some() || !about_it || self.store.transcript(&m.id).lines.is_empty() {
+                continue;
+            }
+            match self.store.change(&m.id, |m| m.trouble = None) {
+                Ok(_) => self.tell(News::Changed(m.id)),
+                Err(e) => log::warn!("meeting {}: {e:#}", m.id),
+            }
+        }
     }
 
     /// Tries again after something went wrong.
