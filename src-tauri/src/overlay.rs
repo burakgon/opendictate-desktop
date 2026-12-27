@@ -75,6 +75,7 @@ pub fn create(app: &AppHandle, position: OverlayPosition) -> tauri::Result<()> {
     {
         // Click-through is applied after the window is shown (see `show`): tao panics when
         // asked to change the input region of a window that isn't realized yet.
+        linux::give_size(&window);
         let layered = linux::init_layer_shell(&window, position);
         LAYER_SHELL.store(layered, std::sync::atomic::Ordering::Relaxed);
     }
@@ -288,6 +289,16 @@ mod linux {
             && std::env::var("GDK_BACKEND").map(|b| !b.starts_with("x11")).unwrap_or(true)
     }
 
+    /// A web view has no size of its own. Without one, GTK begins a window with 200 px on X11 and keeps
+    /// that as the least, and a layer surface collapses.
+    pub fn give_size(window: &WebviewWindow) {
+        let Ok(gtk_window) = window.gtk_window() else { return };
+        gtk_window.set_size_request(WIDTH as i32, HEIGHT as i32);
+        if let Some(child) = gtk_window.child() {
+            child.set_size_request(WIDTH as i32, HEIGHT as i32);
+        }
+    }
+
     pub fn init_layer_shell(window: &WebviewWindow, position: OverlayPosition) -> bool {
         if !is_wayland() || std::env::var_os("OPENDICTATE_NO_LAYER_SHELL").is_some() {
             return false;
@@ -302,12 +313,6 @@ mod linux {
             log::debug!("overlay: realized before layer-shell init: {}", gtk_window.is_realized());
             if gtk_window.is_realized() {
                 gtk_window.unrealize();
-            }
-            // Layer surfaces take their size from the widget's size request; a WebKit view has
-            // no natural size, so without this the surface collapses and nothing is drawn.
-            gtk_window.set_size_request(WIDTH as i32, HEIGHT as i32);
-            if let Some(child) = gtk_window.child() {
-                child.set_size_request(WIDTH as i32, HEIGHT as i32);
             }
             let ptr = gtk_window.as_ptr() as *mut c_void;
             ls.call1(b"gtk_layer_init_for_window\0", ptr);
