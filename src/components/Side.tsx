@@ -1,141 +1,35 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { meetings, type Brief, type Hit } from "../lib/api";
+// Beside the pages: everything there is, how to find it, and the button that records.
+
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useRef, type ReactNode } from "react";
+import maker from "../art/maker.png";
+import { api, type Brief } from "../lib/api";
+import { useCell } from "../lib/cell";
 import { clock, day, length, time } from "../lib/format";
+import { sayKey } from "../lib/keys";
 import { useBriefs, useNow } from "../lib/live";
-import { routeOf, useNav } from "../lib/nav";
+import { quick } from "../lib/move";
+import { TABS, useNav, type Tab } from "../lib/nav";
 import { isMac, keys } from "../lib/platform";
-import { usePaint } from "../lib/theme";
-import { drawBars, smallBars } from "../lib/voices";
-import { SettingsList } from "../pages/Settings";
-import { Find, Marked } from "./Find";
-import { Beam, Gear, Logo } from "./icons";
+import { player } from "../lib/player";
+import { useStore } from "../lib/store";
+import { Cover } from "./Cover";
+import { Back, Chip, Gear, Logo, Mic, People, Search, Wand, Waves } from "./icons";
 import { UpdateNews } from "./Issues";
+import { Swap, Tells } from "./parts";
 import { RecordButton } from "./Recorder";
+import { finding } from "./Search";
+import { cx } from "./ui";
 
 /** What a meeting is called before it has a title. */
 export function titleOf(b: Pick<Brief, "title" | "state" | "kind">): string {
   if (b.title) return b.title;
-  if (b.state === "recording") return "This meeting";
+  if (b.state === "recording") return "New meeting";
   return b.kind === "room" ? "Meeting in the room" : b.kind === "file" ? "Recording" : "Call";
 }
 
-/** Beside the pages: everything there is, how to find it, and the button that records. */
-export function Side({ current }: { current: string | null }) {
-  const { route, go, leave } = useNav();
-  const recorded = useNow((n) => n?.id);
-  const settings = route.page === "settings";
-  const [query, setQuery] = useState("");
-  const list = useRef<HTMLElement>(null);
-  // What is searched for in the settings isn't searched for in the meetings.
-  useEffect(() => setQuery(""), [settings]);
-  const live = !settings && !!recorded && route.page !== "dictations" && current === recorded;
-
-  return (
-    <div className="side" data-view={live ? "live" : route.page}>
-      <div className="bar" data-tauri-drag-region>
-        {!isMac && (
-          <span className="brand" data-tauri-drag-region>
-            <Logo />
-            OpenDictate
-          </span>
-        )}
-        {isMac && <span />}
-        <button
-          type="button"
-          className="gear"
-          aria-label="Settings"
-          title={`Settings ${isMac ? "⌘," : "Ctrl+,"}`}
-          aria-pressed={settings}
-          onClick={() => (settings ? leave() : go(routeOf("settings")!))}
-        >
-          <Gear />
-        </button>
-      </div>
-      <Find
-        value={query}
-        onChange={setQuery}
-        placeholder={settings ? "Search settings" : "Search"}
-        title={keys("F")}
-        onEnter={() => list.current?.querySelector<HTMLElement>("[data-hit]")?.click()}
-        onDown={() => list.current?.querySelector<HTMLElement>("[data-hit]")?.focus()}
-      />
-      <nav ref={list} className="list">
-        {settings ? (
-          <SettingsList query={query} />
-        ) : (
-          <>
-            {!query && <UpdateNews />}
-            <Everything query={query} current={current} />
-          </>
-        )}
-      </nav>
-      <RecordButton />
-    </div>
-  );
-}
-
-/** Asks for the passages in which the words were said. `null` while there is nothing to look for. */
-function useSearch(query: string): Hit[] | null {
-  const [hits, setHits] = useState<Hit[] | null>(null);
-  const briefs = useBriefs();
-  useEffect(() => {
-    if (!query.trim()) return setHits(null);
-    let live = true;
-    const wait = window.setTimeout(() => meetings.search(query).then((h) => live && setHits(h), console.error), 120);
-    return () => {
-      live = false;
-      window.clearTimeout(wait);
-    };
-  }, [query, briefs]);
-  return query.trim() ? hits : null;
-}
-
-function Everything({ query, current }: { query: string; current: string | null }) {
-  const { route, go } = useNav();
-  const briefs = useBriefs() ?? [];
-  const hits = useSearch(query);
-  const recorded = useNow((n) => n?.id);
-  const now = briefs.find((b) => b.id === recorded);
-  const rows = hits
-    ? hits.flatMap((hit) => briefs.filter((b) => b.id === hit.id).map((brief) => ({ brief, hit })))
-    : briefs.filter((b) => b.id !== recorded).map((brief) => ({ brief, hit: undefined }));
-  const here = route.page === "dictations" ? null : current;
-  return (
-    <>
-      <button type="button" className="row plain" aria-current={route.page === "dictations"} onClick={() => go({ page: "dictations" })}>
-        <Beam />
-        <b>Dictations</b>
-      </button>
-      {!hits && now && (
-        <>
-          <h2>Now</h2>
-          <button type="button" className="row" aria-current={here === now.id} onClick={() => go({ page: "meeting", id: now.id })}>
-            <b>{titleOf(now)}</b>
-            <Running />
-          </button>
-        </>
-      )}
-      {hits && !rows.length && <p className="none">Nothing was said about “{query.trim()}”.</p>}
-      {rows.map(({ brief: b, hit }, i) => (
-        <Row key={b.id} brief={b} hit={hit} query={query} here={here === b.id} first={!i || day(rows[i - 1].brief.started) !== day(b.started)} />
-      ))}
-    </>
-  );
-}
-
-function Running() {
-  const secs = useNow((n) => Math.floor(n?.secs ?? 0));
-  const paused = useNow((n) => !!n?.paused);
-  return (
-    <span className="sub rec">
-      {paused ? "Paused" : "Recording"}
-      <span className="left">{clock(secs)}</span>
-    </span>
-  );
-}
-
 /** What stands below the title: when it was and how long, or what is still being done. */
-function about(b: Brief): string {
+export function about(b: Brief): string {
   switch (b.state) {
     case "recording":
       return "Recording";
@@ -144,53 +38,150 @@ function about(b: Brief): string {
     case "summarizing":
       return "Being summed up…";
     case "failed":
-      return b.secs ? "Not written down yet" : "The file could not be read";
-    default:
-      return `${time(b.started)}, ${length(b.secs)}`;
+      return b.secs ? "Not written down yet" : "The file couldn’t be read";
+    default: {
+      const on = day(b.started);
+      // For last year's meetings nobody needs the time, and there is no room for it.
+      return `${/\d{4}/.test(on) ? on : `${on}, ${time(b.started)}`} · ${length(b.secs)}`;
+    }
   }
 }
 
-function Row({ brief: b, hit, query, first, here }: { brief: Brief; hit?: Hit; query: string; first: boolean; here: boolean }) {
+const Glide = ({ id = "here" }: { id?: string }) => <motion.span layoutId={id} className="glide" transition={quick} />;
+/** Rows make room when they come and close it when they go. */
+const room = {
+  initial: { height: 0, opacity: 0, overflow: "hidden" },
+  animate: { height: "auto", opacity: 1, transitionEnd: { overflow: "visible" } },
+  exit: { height: 0, opacity: 0, overflow: "hidden" },
+  transition: { type: "spring", stiffness: 420, damping: 40 },
+} as const;
+
+function Running() {
+  const secs = useNow((n) => Math.floor(n?.secs ?? 0));
+  const paused = useNow((n) => !!n?.paused);
+  return <small className={cx(!paused && "is-live")}>{`${paused ? "Paused" : "Recording"} · ${clock(secs)}`}</small>;
+}
+
+function Row({ b, here }: { b: Brief; here: boolean }) {
   const { go } = useNav();
-  const left = b.open ? `${b.open} to do` : b.state === "ready" && b.trouble && !b.overview ? "No summary yet" : null;
+  const is = useNow((n) => n?.id === b.id);
+  const plays = useCell(player, (p) => p.id === b.id && p.playing);
+  const box = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (here) box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [here]);
+  const title = titleOf(b);
+  return (
+    <button ref={box} type="button" className={cx("row", here && "on")} aria-current={here || undefined} aria-label={plays ? `${title}, playing` : undefined} onClick={() => go({ page: "meeting", id: b.id })}>
+      {here && <Glide />}
+      <Cover b={b} />
+      <span className="two">
+        <b>
+          <Swap text={title} />
+        </b>
+        {is ? <Running /> : <small>{about(b)}</small>}
+      </span>
+    </button>
+  );
+}
+
+function Meetings({ current }: { current: string | null }) {
+  const { route, go } = useNav();
+  const { settings } = useStore();
+  const briefs = useBriefs();
+  const words = route.page === "dictations";
   return (
     <>
-      {first && <h2>{day(b.started)}</h2>}
-      <button type="button" className="row" data-hit={hit ? "" : undefined} aria-current={here} onClick={() => go({ page: "meeting", id: b.id, line: hit?.line ?? undefined })}>
-        <b>{titleOf(b)}</b>
-        <span className="sub">
-          {about(b)}
-          {left && b.state === "ready" && <span className="left">{left}</span>}
-        </span>
-        {hit?.passage ? (
-          <span className="passage">
-            <Marked text={hit.passage} query={query} />
-          </span>
-        ) : (
-          b.voices && <SmallPrint brief={b} />
+      <button type="button" className="find" onClick={() => finding.set(true)}>
+        <Search />
+        <span>Search or ask</span>
+        <kbd>{keys("K")}</kbd>
+      </button>
+      <button type="button" className={cx("way", words && "on")} aria-current={words || undefined} onClick={() => go({ page: "dictations" })}>
+        {words && <Glide />}
+        <Mic />
+        <span>Dictation</span>
+        <kbd>{sayKey(settings.hotkeys.dictate)}</kbd>
+      </button>
+      <h3 className="over-list">Meetings</h3>
+      <div className="list">
+        {briefs && (
+          <AnimatePresence initial={false}>
+            {briefs.map((b) => (
+              <motion.div key={b.id} {...room}>
+                <Row b={b} here={!words && current === b.id} />
+              </motion.div>
+            ))}
+            {!briefs.length && (
+              <motion.p key="none" className="quiet" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }}>
+                Your meetings appear here.
+              </motion.p>
+            )}
+          </AnimatePresence>
         )}
+      </div>
+      <UpdateNews />
+      <div className="foot">
+        <RecordButton />
+        <Tells text="Settings" keys={keys(",")} at="above">
+          <button type="button" className="icon" aria-label="Settings" onClick={() => go({ page: "settings", tab: "general" })}>
+            <Gear size={18} />
+          </button>
+        </Tells>
+      </div>
+    </>
+  );
+}
+
+const ICONS: Record<Tab, ReactNode> = { general: <Gear />, models: <Chip />, dictation: <Mic />, commands: <Wand />, meetings: <People />, microphone: <Waves /> };
+function Pages({ tab }: { tab: Tab }) {
+  const { go, leave } = useNav();
+  return (
+    <>
+      <button type="button" className="find" onClick={leave}>
+        <Back />
+        <span>Back</span>
+        <kbd>esc</kbd>
+      </button>
+      <h3 className="over-list">Settings</h3>
+      <div className="list pages">
+        {TABS.map((x) => (
+          <button key={x.id} type="button" className={cx("way", tab === x.id && "on")} aria-current={tab === x.id || undefined} onClick={() => go({ page: "settings", tab: x.id })}>
+            {tab === x.id && <Glide id="tab-here" />}
+            {ICONS[x.id]}
+            <span>{x.name}</span>
+          </button>
+        ))}
+      </div>
+      <button type="button" className="made" onClick={() => api.openUrl("https://bgnresearch.com")}>
+        <img src={maker} width={28} height={28} alt="" draggable={false} />
+        <span>
+          Made by <b>BGN Research</b>
+        </span>
       </button>
     </>
   );
 }
 
-/** Who spoke, and how much of the time. Longer meetings are longer, though not in proportion. */
-function SmallPrint({ brief }: { brief: Brief }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const { voices, levels, secs, started } = brief;
-  const draw = useMemo(
-    () => () => {
-      const c = canvas.current;
-      if (!c?.clientWidth) return;
-      const width = c.clientWidth;
-      const pitch = 4;
-      const most = Math.floor(width / pitch);
-      const n = Math.max(12, Math.min(most, Math.round(most * (secs / 4200) ** 0.35)));
-      drawBars(c, smallBars(voices, levels, n, (started / 1000) % 9973), { w: width, h: 16, pitch, thick: 2.4, floor: 2.4 });
-    },
-    [voices, levels, secs, started],
+export function Side({ current }: { current: string | null }) {
+  const { route } = useNav();
+  const at = route.page === "settings";
+  const from = at ? 26 : -26;
+  return (
+    <nav className="side" data-tauri-drag-region>
+      <div className="lights" data-tauri-drag-region>
+        {!isMac && (
+          <span className="brand">
+            <Logo />
+            OpenDictate
+          </span>
+        )}
+      </div>
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.div key={String(at)} className="leaf" initial={{ opacity: 0, x: from }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -from, transition: { duration: 0.1 } }} transition={{ ...quick, opacity: { duration: 0.18, delay: 0.06 } }}>
+          {at ? <Pages tab={route.tab} /> : <Meetings current={current} />}
+        </motion.div>
+      </AnimatePresence>
+    </nav>
   );
-  useEffect(draw, [draw]);
-  usePaint(draw);
-  return <canvas ref={canvas} aria-hidden="true" />;
 }

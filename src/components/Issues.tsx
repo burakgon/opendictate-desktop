@@ -1,25 +1,29 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { api, useEvent, type ModelRef, type Status } from "../lib/api";
-import { useLocal, useUpdate } from "../lib/live";
+import { AnimatePresence, motion } from "motion/react";
+import type { ReactNode } from "react";
+import { api, type ModelRef } from "../lib/api";
+import { useLocal, useStatus, useUpdate } from "../lib/live";
+import { quick } from "../lib/move";
 import { useNav } from "../lib/nav";
 import { computer } from "../lib/platform";
 import { useStore, useUsable } from "../lib/store";
 import { Button, Link, Notice } from "./ui";
 
-/** At the top of the sidebar, when there is a newer version. */
+/** In the sidebar, when there is a newer version. */
 export function UpdateNews() {
   const { update, installing, percent, install, failure } = useUpdate();
-  if (!update) return null;
   return (
-    <div className="news" role="status">
-      <b>OpenDictate {update.version} is here</b>
-      <p>{failure ?? (installing ? (percent === null ? "Downloading…" : `Downloading, ${percent} %`) : <Link onClick={() => api.openUrl(update.url)}>What’s new</Link>)}</p>
-      {update.can_install && (
-        <Button busy={installing} onClick={install}>
-          Update and restart
-        </Button>
+    <AnimatePresence initial={false}>
+      {update && (
+        <motion.div className="news" role="status" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={quick}>
+          <div>
+            <b>OpenDictate {update.version}</b>
+            <p>{failure ?? (installing ? (percent === null ? "Downloading…" : `Downloading, ${percent}%`) : <Link onClick={() => api.openUrl(update.url)}>What’s new</Link>)}</p>
+          </div>
+          {update.can_install && !installing && <Button onClick={install}>Update</Button>}
+          {installing && <i style={{ width: `${percent ?? 0}%` }} />}
+        </motion.div>
       )}
-    </div>
+    </AnimatePresence>
   );
 }
 
@@ -29,11 +33,9 @@ export function Issues({ page }: { page: "meetings" | "dictations" }) {
   const { go } = useNav();
   const usable = useUsable();
   const local = useLocal();
-  const [last, setLast] = useState<Status | null>(null);
-  useEffect(() => void api.lastStatus().then(setLast), []);
-  useEvent<Status>("od://status", setLast);
+  const last = useStatus();
 
-  const models = <Button onClick={() => go({ page: "settings", tab: "models" })}>Open Models</Button>;
+  const models = <Button onClick={() => go({ page: "settings", tab: "models" })}>Open settings</Button>;
   const list: { title: string; text?: ReactNode; action?: ReactNode }[] = [];
   /** Why a model can't be used, if it can't. */
   const missing = ({ provider, model }: ModelRef): string | null => {
@@ -42,7 +44,7 @@ export function Issues({ page }: { page: "meetings" | "dictations" }) {
     const m = local.find(model);
     if (!m) return "Its model isn’t known any more.";
     if (m.state === "missing") return m.problem ?? `${m.name} isn’t on this ${computer} yet.`;
-    return m.state === "trying" ? `${m.name} is being tried out.` : `${m.name} is still being downloaded: ${Math.floor((m.done / m.size) * 100)} %.`;
+    return m.state === "trying" ? `${m.name} is being tried out.` : `${m.name} is still being downloaded: ${Math.floor((m.done / m.size) * 100)}%.`;
   };
   const about = (title: string, model: ModelRef) => {
     const text = missing(model);
@@ -72,7 +74,7 @@ export function Issues({ page }: { page: "meetings" | "dictations" }) {
     else if (!system.injection_ok) list.push({ title: "OpenDictate can’t type into other apps yet", action: general });
     if (!system.hotkeys.ok) {
       // On Linux it is mostly the permission to read the keyboard, which is given under General.
-      const shortcuts = <Button onClick={() => go({ page: "settings", tab: "shortcuts" })}>Open Shortcuts</Button>;
+      const shortcuts = <Button onClick={() => go({ page: "settings", tab: "dictation" })}>Open settings</Button>;
       list.push({ title: "The shortcuts don’t work", text: system.hotkeys.message, action: env.os === "linux" && !env.input_access ? general : shortcuts });
     }
     if (last?.phase === "error" && last.retryable)

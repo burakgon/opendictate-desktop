@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { isLinux } from "../lib/platform";
 import { useStore } from "../lib/store";
 import { Close, Maximize, Minimize, Restore } from "./icons";
-import { IconButton } from "./ui";
 
 /** Minimize, maximize, close: macOS draws its own. */
 export function WindowButtons() {
@@ -27,23 +26,21 @@ export function PlainButtons({ all = true, close = "Close" }: { all?: boolean; c
     const heard = w.onResized(sync);
     return () => void heard.then((stop) => stop());
   }, []);
-  // The bar below them keeps clear of them.
-  useEffect(() => void (document.documentElement.dataset.buttons = all ? "3" : "1"), [all]);
   return (
     <div className="wb">
       {all && (
         <>
-          <IconButton label="Minimize" onClick={() => w.minimize()}>
+          <button type="button" aria-label="Minimize" title="Minimize" onClick={() => w.minimize()}>
             <Minimize />
-          </IconButton>
-          <IconButton label={maximized ? "Restore" : "Maximize"} onClick={() => w.toggleMaximize()}>
+          </button>
+          <button type="button" aria-label={maximized ? "Restore" : "Maximize"} title={maximized ? "Restore" : "Maximize"} onClick={() => w.toggleMaximize()}>
             {maximized ? <Restore /> : <Maximize />}
-          </IconButton>
+          </button>
         </>
       )}
-      <IconButton label={close} onClick={() => w.close()}>
+      <button type="button" aria-label={close} title={close} onClick={() => w.close()}>
         <Close />
-      </IconButton>
+      </button>
     </div>
   );
 }

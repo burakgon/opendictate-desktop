@@ -1,9 +1,10 @@
+import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
-import { Back, Down } from "../components/icons";
+import { Fold } from "../components/controls";
 import { Page } from "../components/Page";
-import { Notice } from "../components/ui";
-import { useNav, type Tab } from "../lib/nav";
-import { isMac } from "../lib/platform";
+import { cx, Notice } from "../components/ui";
+import { rise } from "../lib/move";
+import { TABS, useNav, type Tab } from "../lib/nav";
 import { useStore } from "../lib/store";
 import { Commands } from "./settings/Commands";
 import { Dictation } from "./settings/Dictation";
@@ -11,13 +12,9 @@ import { General } from "./settings/General";
 import { Meetings } from "./settings/Meetings";
 import { Microphone } from "./settings/Microphone";
 import { Models } from "./settings/Models";
-import { Below, Line, of, plain, shown, useWorld, type PageOf, type Row } from "./settings/parts";
-import { Shortcuts } from "./settings/Shortcuts";
+import { Line, of, plain, shown, useWorld, type CardOf, type PageOf, type World } from "./settings/parts";
 
-/** `null`: a gap in the list. */
-const PAGES: (PageOf | null)[] = [Shortcuts, Microphone, null, Dictation, Commands, Meetings, null, Models, General];
-const pages = PAGES.filter((p): p is PageOf => !!p);
-const rowsOf = (p: PageOf): [string, Row][] => [...p.cards.flatMap((c) => Object.entries(c.rows)), ...Object.entries(p.rare ?? {})];
+const PAGES: Record<Tab, PageOf> = { general: General, models: Models, dictation: Dictation, commands: Commands, meetings: Meetings, microphone: Microphone };
 
 /** The pages on which what is rarely needed is unfolded. */
 const unfolded = new Set<Tab>();
@@ -26,15 +23,15 @@ export function SettingsPage({ tab, find }: { tab: Tab; find?: string }) {
   const w = useWorld();
   const { route } = useNav();
   const { saveError } = useStore();
-  const p = pages.find((x) => x.tab === tab) ?? pages[0];
+  const p = PAGES[tab];
   const [open, setOpen] = useState(unfolded.has(tab));
   // The setting the user looked for stands out for a moment.
   const [here, setHere] = useState<string | null>(null);
   useEffect(() => {
     if (!find) return;
-    if (p.rare?.[find]) setOpen(true);
+    if (p.rare?.some((c) => c.rows[find])) setOpen(true);
     setHere(find);
-    const wait = window.setTimeout(() => setHere(null), 1600);
+    const wait = window.setTimeout(() => setHere(null), 1700);
     return () => window.clearTimeout(wait);
   }, [route]);
   const first = useRef(true);
@@ -43,108 +40,60 @@ export function SettingsPage({ tab, find }: { tab: Tab; find?: string }) {
     first.current = false;
   }, [open]);
 
-  const lines = (rows: Record<string, Row>) =>
-    Object.entries(rows)
-      .filter(([, row]) => shown(row, w))
-      .map(([id, row]) => <Line key={id} id={id} row={row} here={here === id} />);
-  const rare = Object.values(p.rare ?? {}).filter((row) => shown(row, w));
+  const draw = (cards: CardOf[]) =>
+    cards.map((c, i) => {
+      const rows = Object.entries(c.rows).filter(([, row]) => shown(row, w));
+      const title = c.title && of(c.title, w);
+      const note = c.note && of(c.note, w);
+      if (!rows.length) return null;
+      const lines = rows.map(([id, row]) => <Line key={id} id={id} row={row} here={here === id} />);
+      return (
+        <section key={i} className={cx("group", c.bare && "bare")}>
+          {title && <h2>{title}</h2>}
+          {c.bare ? lines : <div className="card">{lines}</div>}
+          {note && <p className="note">{note}</p>}
+        </section>
+      );
+    });
+  const rare = p.rare?.some((c) => Object.values(c.rows).some((row) => shown(row, w)));
+  const intro = p.intro && of(p.intro, w);
   return (
-    <Page view="settings" name={find ? undefined : `settings/${tab}`} top={<b className="small">{p.name}</b>}>
-      <article className="doc narrow settings">
-        <header>
-          <h1>{p.name}</h1>
-        </header>
+    <Page name={find ? undefined : `settings/${tab}`}>
+      <motion.article className="page settings" {...rise(0)}>
+        <h1>{TABS.find((t) => t.id === tab)!.name}</h1>
+        {intro && <p className="intro">{intro}</p>}
         {saveError && <Notice title="Your settings could not be saved">{saveError}</Notice>}
-        {p.lead && <p className="lead">{p.lead}</p>}
-        {p.picture?.()}
         {p.notices?.()}
-        {p.cards.map((c, i) => {
-          const list = lines(c.rows);
-          const title = c.title && of(c.title, w);
-          const hint = c.hint && of(c.hint, w);
-          return (
-            list.length > 0 && (
-              <section key={i}>
-                {title && <h2>{title}</h2>}
-                {hint && <p className="lead-in">{hint}</p>}
-                <div className="card">{list}</div>
-              </section>
-            )
-          );
-        })}
-        {rare.length > 0 && (
-          <section className="rare">
-            <button type="button" className="opener" aria-expanded={open} onClick={() => setOpen(!open)}>
-              <div>
-                <b>Rarely needed</b>
-                <p>
-                  {rare
-                    .map((row) => of(row.name ?? "", w))
-                    .map((name, i) => (i ? name.replace(/^./, (c) => c.toLowerCase()) : name))
-                    .join(", ")}
-                </p>
-              </div>
-              <Down />
-            </button>
-            <Below open={open}>
-              <div className="card">{lines(p.rare!)}</div>
-            </Below>
-          </section>
+        {draw(p.cards)}
+        {rare && (
+          <Fold name={p.more} open={open} set={setOpen}>
+            {draw(p.rare!)}
+          </Fold>
         )}
-      </article>
+      </motion.article>
     </Page>
   );
 }
 
-/** In the sidebar: the pages with what is set on them, or what a search has found. */
-export function SettingsList({ query }: { query: string }) {
-  const w = useWorld();
-  const { route, go, leave } = useNav();
-  const back = (
-    <button type="button" className="row plain" onClick={leave}>
-      <Back />
-      <b>Back</b>
-      {isMac && <kbd>esc</kbd>}
-    </button>
-  );
-  if (!query.trim())
-    return (
-      <>
-        {back}
-        {PAGES.map((p, i) =>
-          p ? (
-            <button key={p.tab} type="button" className="row" aria-current={route.page === "settings" && route.tab === p.tab} onClick={() => go({ page: "settings", tab: p.tab })}>
-              <b>{p.name}</b>
-              <span className="sub">{p.state(w)}</span>
-            </button>
-          ) : (
-            <hr key={i} />
-          ),
-        )}
-      </>
-    );
-
-  const words = query.trim().toLowerCase().split(/\s+/);
-  const all = (text: string) => words.every((word) => text.toLowerCase().includes(word));
-  const found = pages
-    .flatMap((p) => rowsOf(p).filter(([, row]) => shown(row, w)).map(([id, row]) => ({ p, id, row, title: row.title ?? of(row.name ?? "", w) })))
+export interface Found {
+  tab: Tab;
+  page: string;
+  id: string;
+  title: string;
+}
+/** The settings that fit to what somebody types, the best first. */
+export function findSettings(query: string, w: World): Found[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const all = (text: string) => words.every((word) => text.toLowerCase().split(/[\s–-]+/).some((x) => x.startsWith(word)));
+  const rows = TABS.flatMap(({ id: tab, name: page }) => [...PAGES[tab].cards, ...(PAGES[tab].rare ?? [])].flatMap((c) => Object.entries(c.rows).map(([id, row]) => ({ tab, page, id, row, title: row.title ?? of(row.name ?? "", w), above: c.title ? of(c.title, w) : "" }))));
+  return rows
+    .filter((x) => x.title && shown(x.row, w))
     .map((x) => {
-      const rest = [x.title, x.row.words, plain(x.row.hint && of(x.row.hint, w)), x.p.name].join(" ");
+      const rest = [x.title, x.row.words, x.above, plain(x.row.hint && of(x.row.hint, w)), x.page].join(" ");
       return { ...x, score: all(x.title) ? 3 : all(rest) ? 2 : all((x.row.options ?? []).join(" ")) ? 1 : 0 };
     })
     .filter((x) => x.score)
     .sort((a, b) => b.score - a.score)
-    .slice(0, 9);
-  return (
-    <>
-      {back}
-      {found.map(({ p, id, title }) => (
-        <button key={id} type="button" className="row" data-hit onClick={() => go({ page: "settings", tab: p.tab, find: id })}>
-          <b>{title}</b>
-          <span className="sub">{p.name}</span>
-        </button>
-      ))}
-      {!found.length && <p className="none">There is no setting for “{query.trim()}”.</p>}
-    </>
-  );
+    .map(({ tab, page, id, title }) => ({ tab, page, id, title }));
 }

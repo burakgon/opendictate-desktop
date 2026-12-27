@@ -1,4 +1,5 @@
 import type { Local, LocalModel, ModelRef, ProviderId, Settings } from "./api";
+import { computer } from "./platform";
 
 export interface Suggestion {
   id: string;
@@ -56,7 +57,7 @@ const MEETINGS: Catalog = {
   custom: DICTATION.custom,
 };
 
-const TEXT: Catalog = {
+const TEXTS: Catalog = {
   chatgpt: [
     { id: "gpt-6-luna", name: "GPT-6 Luna", note: "Quick" },
     { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", note: "The best choice for summaries" },
@@ -92,10 +93,22 @@ const TEXT: Catalog = {
 
 /** What a model is needed for. */
 export type Job = "dictation" | "polish" | "command" | "meeting_speech" | "meeting_text";
+/** Those that turn speech into text, and those that write. */
+export const SPEECH: Job[] = ["dictation", "meeting_speech"];
+export const TEXT: Job[] = ["polish", "command", "meeting_text"];
+/** Who does a job. */
+export const doing = (s: Settings, job: Job): ModelRef => ({ dictation: s.dictation.stt, meeting_speech: s.meetings.stt, polish: s.dictation.polish_model, command: s.command.llm, meeting_text: s.meetings.llm })[job];
+export function assign(s: Settings, job: Job, model: ModelRef) {
+  if (job === "dictation") s.dictation.stt = model;
+  else if (job === "meeting_speech") s.meetings.stt = model;
+  else if (job === "polish") s.dictation.polish_model = model;
+  else if (job === "command") s.command.llm = model;
+  else s.meetings.llm = model;
+}
 
 export function suggestions(job: Job, provider: ProviderId | ""): Suggestion[] {
   if (!provider) return [];
-  return (job === "dictation" ? DICTATION : job === "meeting_speech" ? MEETINGS : TEXT)[provider] ?? [];
+  return (job === "dictation" ? DICTATION : job === "meeting_speech" ? MEETINGS : TEXTS)[provider] ?? [];
 }
 
 export function modelName(job: Job, provider: ProviderId | "", id: string): string {
@@ -120,24 +133,21 @@ export function fitModels(s: Settings, usable: (model: Partial<ModelRef>) => boo
   };
   const speech: ProviderId[] = ["local", "openrouter", "openai", "mistral", "groq", "custom"];
   const text: ProviderId[] = ["chatgpt", "openrouter", "anthropic", "openai", "gemini", "mistral"];
-  s.dictation.stt = choose("dictation", s.dictation.stt, speech);
-  s.meetings.stt = choose("meeting_speech", s.meetings.stt, speech);
-  s.dictation.polish_model = choose("polish", s.dictation.polish_model, text);
-  s.command.llm = choose("command", s.command.llm, text);
-  s.meetings.llm = choose("meeting_text", s.meetings.llm, text);
+  for (const job of SPEECH) assign(s, job, choose(job, doing(s, job), speech));
+  for (const job of TEXT) assign(s, job, choose(job, doing(s, job), text));
 }
 
 // Models on this computer (src-tauri/src/local/catalogue.rs) ----------------------------------
 
-/** What each of them is good for, in a few words. */
+/** What each of them is good for, in a few words. Its name says that to nobody. */
 const LOCAL: Record<string, string> = {
-  "whisper-large-v3-turbo": "The best choice where the graphics chip is strong",
-  "cohere-transcribe-2-nano": "Accurate, and quick on any computer",
-  "parakeet-ultra": "The quickest, for European languages",
-  "whisper-small": "The smallest, knows nearly every language",
-  "whisper-large-v3": "The most patient one, for difficult recordings",
+  "whisper-large-v3-turbo": "Accurate, where the graphics chip is strong",
+  "cohere-transcribe-2-nano": `Accurate, and quick on any ${computer}`,
+  "parakeet-ultra": "Fastest, for European languages",
+  "whisper-small": "Smallest, but less accurate",
+  "whisper-large-v3": "For difficult recordings",
 };
-export const localNote = (id: string) => LOCAL[id];
+export const localNote = (m: LocalModel, best?: LocalModel) => (m === best ? `Best for this ${computer}` : (LOCAL[m.id] ?? m.name));
 
 /** The one to begin with, for somebody who speaks `language` ("auto" or a code). */
 export function recommended({ models, chip }: Local, language: string): LocalModel | undefined {

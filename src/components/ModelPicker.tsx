@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, errorText, type LocalModel, type LocalTask, type ModelInfo, type ModelRef, type ProviderId, type Reasoning } from "../lib/api";
-import { localNote, modelName, size, suggestions, type Job } from "../lib/catalog";
+import { assign, doing, localNote, modelName, size, suggestions, type Job } from "../lib/catalog";
 import { isEnter } from "../lib/keys";
 import { useChatGpt, useLocal } from "../lib/live";
 import { useNav } from "../lib/nav";
 import { computer } from "../lib/platform";
+import { serviceOf } from "../lib/services";
 import { useStore, useUsable } from "../lib/store";
-import { Down, Search, Tick } from "./icons";
-import { MenuItem, Pick, Popover } from "./ui";
+import { Pick } from "./controls";
+import { Search, Tick, UpDown } from "./icons";
+import { Mark } from "./logos";
+import { full, Moon } from "./Moon";
+import { Swap } from "./parts";
+import { cx, Popover } from "./ui";
 
 /** What a provider is called next to a model. */
-export function useProviderName(): (id: ProviderId | "") => string {
-  const { providers } = useStore();
-  return (id) => (id === "local" ? `This ${computer}` : id === "custom" ? "Own server" : (providers.find((p) => p.id === id)?.name ?? id));
-}
+export const providerOf = (id: ProviderId | "") => (id === "local" ? `This ${computer}` : (serviceOf(id)?.short ?? serviceOf(id)?.name ?? id));
 
 /** What a model is called, wherever it runs. */
 export function useModelName(): (job: Job, model: ModelRef) => string {
@@ -21,7 +23,7 @@ export function useModelName(): (job: Job, model: ModelRef) => string {
   return (job, { provider, model }) => (!provider ? (job === "meeting_text" ? "Nobody" : "") : provider === "local" ? (local.find(model)?.name ?? model) : modelName(job, provider, model));
 }
 
-const taskOf = (job: Job): LocalTask | null => (job === "dictation" ? "dictation" : job === "meeting_speech" ? "meetings" : null);
+export const taskOf = (job: Job): LocalTask | null => (job === "dictation" ? "dictation" : job === "meeting_speech" ? "meetings" : null);
 
 /** Chooses a model for a job. One that isn't on this computer yet is downloaded first; what does
  *  the job now goes on doing it until then, if it can. */
@@ -30,24 +32,18 @@ export function useChoose(): (job: Job, model: ModelRef) => void {
   const usable = useUsable();
   const local = useLocal();
   return (job, model) => {
-    const now = { dictation: settings.dictation.stt, meeting_speech: settings.meetings.stt, polish: settings.dictation.polish_model, command: settings.command.llm, meeting_text: settings.meetings.llm }[job];
-    if (model.provider !== "local" || local.find(model.model)?.state === "here" || !usable(now))
-      update((s) => {
-        if (job === "dictation") s.dictation.stt = model;
-        else if (job === "meeting_speech") s.meetings.stt = model;
-        else if (job === "polish") s.dictation.polish_model = model;
-        else if (job === "command") s.command.llm = model;
-        else s.meetings.llm = model;
-      });
+    if (model.provider !== "local" || local.find(model.model)?.state === "here" || !usable(doing(settings, job))) update((s) => assign(s, job, model));
     const task = taskOf(job);
     if (task) (model.provider === "local" ? api.localFetch(model.model, [task]) : api.localForget(task)).catch(console.error);
   };
 }
 
-/** Who does a job: a model, and where it runs. */
-export function ModelPicker({ job, value, label }: { job: Job; value: ModelRef; label: string }) {
-  const provider = useProviderName();
-  const name = useModelName()(job, value);
+/** Whose model it is. */
+const Whose = ({ id }: { id: ProviderId }) => (id === "local" ? <Moon size={14} rows={5} goal={full()} dark={0} /> : <Mark of={id} size={14} />);
+
+/** Who does a job: a model, and where it runs. `only`: of this service. */
+export function ModelPicker({ jobs, value, label, only }: { jobs: Job[]; value: ModelRef; label: string; only?: ProviderId }) {
+  const name = useModelName()(jobs[0], value);
   const choose = useChoose();
   return (
     <Popover
@@ -55,22 +51,21 @@ export function ModelPicker({ job, value, label }: { job: Job; value: ModelRef; 
       most={430}
       className="models"
       button={(props) => (
-        <button type="button" className="pick" aria-haspopup="menu" aria-label={`${label}: ${name}`} {...props}>
-          <span>
-            {name || "Choose a model"}
-            {value.provider && <small>{provider(value.provider)}</small>}
-          </span>
-          <Down />
+        <button type="button" className={cx("pick", props["aria-expanded"] && "on")} aria-haspopup="menu" aria-label={`${label}: ${name || "nothing chosen"}`} {...props}>
+          {value.provider && !only && <Whose id={value.provider} />}
+          <Swap text={name || "Choose…"} />
+          <UpDown size={13} />
         </button>
       )}
     >
       {(close) => (
         <Models
-          job={job}
+          job={jobs[0]}
           value={value}
+          only={only}
           choose={(m) => {
             close();
-            choose(job, m);
+            jobs.forEach((job) => choose(job, m));
           }}
           close={close}
         />
@@ -108,19 +103,23 @@ function useLists(able: ProviderId[], speech: boolean) {
   return { of: (id: ProviderId) => seen.get(keyOf(id)), problems };
 }
 
-function Models({ job, value, choose, close }: { job: Job; value: ModelRef; choose: (m: ModelRef) => void; close: () => void }) {
+function Models({ job, value, only, choose, close }: { job: Job; value: ModelRef; only?: ProviderId; choose: (m: ModelRef) => void; close: () => void }) {
   const { providers, settings } = useStore();
   const { go } = useNav();
   const usable = useUsable();
   const local = useLocal();
-  const nameOf = useProviderName();
   const speech = !!taskOf(job);
-  const able = providers.filter((p) => (speech ? p.stt !== "none" : p.llm) && (p.id === "local" || usable({ provider: p.id }))).map((p) => p.id);
+  const able = providers.filter((p) => (speech ? p.stt !== "none" : p.llm) && (only ? p.id === only : p.id === "local" || usable({ provider: p.id }))).map((p) => p.id);
   const lists = useLists(able, speech);
   const [query, setQuery] = useState("");
   const list = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  // Once it is where it belongs: a field that takes the focus before would scroll the page.
   useEffect(() => {
-    list.current?.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "center" });
+    field.current?.focus({ preventScroll: true });
+    const on = list.current?.querySelector<HTMLElement>('[aria-checked="true"]');
+    const box = list.current?.closest<HTMLElement>(".roll");
+    if (on && box) box.scrollTop = on.offsetTop - 120;
   }, []);
 
   const words = query.trim().toLowerCase();
@@ -131,11 +130,12 @@ function Models({ job, value, choose, close }: { job: Job; value: ModelRef; choo
     const good = suggestions(job, id);
     const known = new Set(good.map((s) => s.id));
     const rows = good.filter((s) => fits(s.id, s.name)).map((s) => ({ id: s.id, name: s.name, note: [s.note, price(s.id)].filter(Boolean).join(", ") }));
-    // Without a search the ones worth having, and the one that is used.
-    const others = full.filter((m) => !known.has(m.id) && fits(m.id, m.name) && (words || (value.provider === id && value.model === m.id)));
-    return { id, rows: [...rows, ...others.slice(0, 120).map((m) => ({ id: m.id, name: m.id, note: m.price ?? "" }))] };
+    // Without a search the ones worth having, and the one that is used. Of a service we know
+    // nothing about, some.
+    const others = full.filter((m) => !known.has(m.id) && fits(m.id, m.name) && (words || !good.length || id === "custom" || (value.provider === id && value.model === m.id)));
+    return { id, rows: [...rows, ...others.slice(0, words ? 120 : 12).map((m) => ({ id: m.id, name: m.id, note: m.price ?? "" }))] };
   });
-  const here = local.models.filter((m) => m.kind === "speech" && fits(m.id, m.name, m.by, `this ${computer}`, "local"));
+  const here = only ? [] : local.models.filter((m) => m.kind === "speech" && fits(m.id, m.name, m.by, `this ${computer}`, "local"));
   const exact = groups.some((g) => g.rows.some((r) => r.id.toLowerCase() === words));
   // A model none of the lists knows can still be named.
   const typed = words && !exact ? able.filter((id) => id !== "local" && id !== "chatgpt") : [];
@@ -144,22 +144,22 @@ function Models({ job, value, choose, close }: { job: Job; value: ModelRef; choo
   const row = (provider: ProviderId | "", id: string, name: string, note?: ReactNode, extra?: string) => {
     const on = value.provider === provider && value.model === id;
     return (
-      <button key={`${provider}/${id}`} type="button" role="menuitemradio" aria-checked={on} title={provider === "local" || !id ? undefined : id} onClick={() => choose({ provider, model: id })}>
+      <button key={`${provider}/${id}`} type="button" role="menuitemradio" aria-checked={on} className={cx(!!note && "noted")} title={provider === "local" || !id ? undefined : id} onClick={() => choose({ provider, model: id })}>
+        <span className="ticks">{on && <Tick size={14} />}</span>
         <span>
           {name}
           {note && <small>{note}</small>}
         </span>
         {extra && !on && <kbd>{extra}</kbd>}
-        {on && <Tick />}
       </button>
     );
   };
   return (
     <div ref={list}>
-      <label className="find">
-        <Search />
+      <label className="seeks">
+        <Search size={14} />
         <input
-          autoFocus
+          ref={field}
           type="text"
           value={query}
           spellCheck={false}
@@ -168,17 +168,17 @@ function Models({ job, value, choose, close }: { job: Job; value: ModelRef; choo
           aria-label="Find a model"
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
-            const first = list.current?.querySelector<HTMLElement>("[role^=menuitem]");
-            if (e.key === "ArrowDown") {
-              e.preventDefault();
-              first?.focus();
-            } else if (isEnter(e) && words) first?.click();
+            if (!isEnter(e) || !words) return;
+            e.preventDefault();
+            list.current?.querySelector<HTMLElement>("[role^=menuitem]")?.click();
           }}
         />
       </label>
       {speech && here.length > 0 && (
         <>
-          <h4>On this {computer}</h4>
+          <p className="group-of">
+            <Whose id="local" /> On this {computer}
+          </p>
           {here.map((m) => row("local", m.id, m.name, aboutLocal(m, spoken), m.state === "missing" ? size(m.size) : undefined))}
         </>
       )}
@@ -187,31 +187,37 @@ function Models({ job, value, choose, close }: { job: Job; value: ModelRef; choo
           id !== "local" &&
           (rows.length > 0 || lists.problems[id]) && (
             <div key={id}>
-              <h4>{nameOf(id)}</h4>
+              {!only && (
+                <p className="group-of">
+                  <Whose id={id} /> {serviceOf(id)?.name}
+                </p>
+              )}
               {rows.map((r) => row(id, r.id, r.name, r.note))}
-              {lists.problems[id] && <p className="none">Its other models can’t be listed: {lists.problems[id]}</p>}
+              {lists.problems[id] && <p className="nothing">Its other models can’t be listed: {lists.problems[id]}</p>}
             </div>
           ),
       )}
-      {job === "meeting_text" && !words && (
+      {job === "meeting_text" && !words && !only && (
         <>
           {able.length > 0 && <hr />}
           {row("", "", "Nobody", "Meetings are written down, but not summed up")}
         </>
       )}
-      {typed.length > 0 && <h4>By its ID</h4>}
-      {typed.map((id) => row(id, query.trim(), `“${query.trim()}”`, `From ${nameOf(id)}`))}
-      {!words && (
+      {typed.length > 0 && <p className="group-of">By its ID</p>}
+      {typed.map((id) => row(id, query.trim(), `“${query.trim()}”`, `From ${serviceOf(id)?.name}`))}
+      {!words && !only && (
         <>
           <hr />
-          <MenuItem
+          <button
+            type="button"
+            role="menuitem"
             onClick={() => {
               close();
-              go({ page: "settings", tab: "models", find: "accounts" });
+              go({ page: "settings", tab: "models", find: speech ? "speech" : "services" });
             }}
           >
-            Connect another account…
-          </MenuItem>
+            Connect another service…
+          </button>
         </>
       )}
     </div>
@@ -223,7 +229,7 @@ function aboutLocal(m: LocalModel, spoken: string): string {
   if (m.state === "coming") return `On its way, ${percent(m)} of ${size(m.size)}`;
   if (m.state === "trying") return "Being tried out";
   const strange = spoken && spoken !== "auto" && !m.languages.includes(spoken);
-  return strange ? "Doesn’t know the language you speak" : (localNote(m.id) ?? "");
+  return strange ? "Doesn’t know the language you speak" : localNote(m);
 }
 export const percent = (m: LocalModel) => `${Math.floor((m.done / m.size) * 100)}%`;
 
@@ -231,12 +237,12 @@ export const percent = (m: LocalModel) => `${Math.floor((m.done / m.size) * 100)
 // How much a model thinks
 // ---------------------------------------------------------------------------------------------
 
-const LEVELS: { value: Reasoning; label: string; note: string }[] = [
-  { value: "off", label: "Off", note: "Answers at once" },
-  { value: "low", label: "Low", note: "Thinks briefly" },
-  { value: "medium", label: "Medium", note: "Takes its time" },
-  { value: "high", label: "High", note: "Takes the longest, and the most tokens" },
-  { value: "default", label: "Model’s choice", note: "What it does by itself" },
+const LEVELS: { value: Reasoning; name: string; hint: string }[] = [
+  { value: "off", name: "No thinking", hint: "Answers at once" },
+  { value: "low", name: "Low thinking", hint: "Thinks briefly" },
+  { value: "medium", name: "Medium thinking", hint: "Takes its time" },
+  { value: "high", name: "High thinking", hint: "Takes longest, and most tokens" },
+  { value: "default", name: "Model’s choice", hint: "What it does by itself" },
 ];
 
 /** OpenDictate can tell the models of these three how much to think. Those of the others decide by
@@ -255,24 +261,6 @@ function Level({ value }: { value: Reasoning }) {
 }
 
 /** Beside a model: how much it thinks before it answers. */
-export function Thinking({ value, onChange, label }: { value: Reasoning; onChange: (v: Reasoning) => void; label: string }) {
-  const name = LEVELS.find((l) => l.value === value)?.label ?? value;
-  return (
-    <Pick
-      label={label}
-      value={value}
-      onChange={onChange}
-      icon={<Level value={value} />}
-      shown={
-        value === "default" ? (
-          name
-        ) : (
-          <>
-            {value === "off" ? "No" : name} <small>thinking</small>
-          </>
-        )
-      }
-      options={["Thinking", ...LEVELS.map((l) => ({ ...l, icon: <Level value={l.value} /> }))]}
-    />
-  );
+export function Thinking({ value, set, label }: { value: Reasoning; set: (v: Reasoning) => void; label: string }) {
+  return <Pick label={label} value={value} set={set} options={LEVELS.map((l) => ({ ...l, mark: <Level value={l.value} /> }))} />;
 }

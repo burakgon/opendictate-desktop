@@ -341,6 +341,13 @@ export interface Hit {
   line: number | null;
 }
 
+/** An answer about all meetings. `[1]` in it stands for the first of the sources. */
+export interface Answered {
+  text: string;
+  /** Without a line, the meeting as a whole is meant. */
+  sources: { id: string; line: number | null; at: number }[];
+}
+
 /** What a model on this computer is for. */
 export type LocalTask = "dictation" | "meetings";
 
@@ -419,9 +426,9 @@ export const api = {
   defaultSettings: () => invoke<Settings>("default_settings"),
   defaultPrompts: () => invoke<{ polish: string; selection: string; generate: string }>("default_prompts"),
   providers: () => invoke<ProviderInfo[]>("providers_info"),
-  listModels: (provider: ProviderId, kind: "stt" | "llm") => invoke<ModelInfo[]>("list_models", { provider, kind }),
-  testProvider: (provider: ProviderId, apiKey: string, baseUrl: string) =>
-    invoke<number>("test_provider", { provider, apiKey, baseUrl }),
+  /** `own`: a key, or a server, that isn't saved yet. */
+  listModels: (provider: ProviderId, kind: "stt" | "llm", own?: ProviderConfig) => invoke<ModelInfo[]>("list_models", { provider, kind, own }),
+  testProvider: (provider: ProviderId, own: ProviderConfig) => invoke<number>("test_provider", { provider, own }),
   inputDevices: () => invoke<{ id: string; label: string }[]>("input_devices"),
   systemStatus: () => invoke<SystemStatus>("system_status"),
   reapplyHotkeys: () => invoke<SystemStatus["hotkeys"]>("reapply_hotkeys"),
@@ -502,6 +509,8 @@ export const meetings = {
   summarize: (id: string, template: string | null, wishes: string | null) => invoke<void>("meeting_summarize", { id, template, wishes }),
   retry: (id: string) => invoke<void>("meeting_retry", { id }),
   ask: (id: string, question: string) => invoke<string>("meeting_ask", { id, question }),
+  /** A question about all of them. `before`: earlier questions and answers. Nothing of it is kept. */
+  askAll: (question: string, before: [string, string][]) => invoke<Answered>("meetings_ask", { question, before }),
   forgetAnswer: (id: string, index: number) => invoke<void>("meeting_forget_answer", { id, index }),
   copy: (id: string, what: "record" | "transcript" | "everything") => invoke<void>("meeting_copy", { id, what }),
   /** Returns the path, or null if the user thought better of it. */

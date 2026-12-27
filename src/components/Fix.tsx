@@ -11,7 +11,7 @@ export function Fix({ trouble, primary }: { trouble: Trouble; primary?: boolean 
     case "models":
       return (
         <Button primary={primary} onClick={() => go({ page: "settings", tab: "models" })}>
-          Open Models
+          Choose a model
         </Button>
       );
     case "chatgpt":
@@ -41,7 +41,7 @@ export function Fix({ trouble, primary }: { trouble: Trouble; primary?: boolean 
     case "folder":
       return (
         <Button primary={primary} onClick={() => go({ page: "settings", tab: "meetings" })}>
-          Choose another folder
+          Choose a folder
         </Button>
       );
     default:
