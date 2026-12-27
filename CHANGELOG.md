@@ -2,6 +2,12 @@
 
 All notable changes to OpenDictate are documented here.
 
+## [0.5.2] - 2026-12-27
+
+### Fixed
+- On a Mac, you now see your words fly to where they are typed, in Notes, TextEdit, Safari and Terminal, for example. OpenDictate often didn't find the place before, and then the strip only ended with its tick. That is still so in apps that don't say where the text is, such as Chrome and Firefox.
+- When a Mac is very busy, the strip no longer falls behind what is happening.
+
 ## [0.5.1] - 2026-12-27
 
 ### Fixed
