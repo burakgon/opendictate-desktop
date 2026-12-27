@@ -174,7 +174,7 @@ function Connect({ kind, done, back }: { kind: Kind; done: () => void; back: () 
 /** How much of the window is sky, in percent. The steps need the same room in every window, and
  *  what is left over is sky rather than holes between them. */
 function useSky(): number {
-  const measure = () => Math.round(Math.max(30, Math.min(52, 100 - 45200 / window.innerHeight)));
+  const measure = () => Math.round(Math.max(24, Math.min(52, 100 - 47600 / window.innerHeight)));
   const [sky, set] = useState(measure);
   useEffect(() => {
     const onResize = () => set(measure());
@@ -245,7 +245,8 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   // Who writes: the user's ChatGPT plan, or the service whose key is there already.
   const signedIn = gpt?.access === "ready";
   const other = servicesFor("text").find((s) => s.id !== "chatgpt" && usable({ provider: s.id }));
-  const otherName = other?.short ?? other?.name;
+  const own = other?.id === "custom";
+  const otherName = own ? "your server" : (other?.short ?? other?.name);
   const asked = useRef(false);
   if (gpt?.signing_in) asked.current = true;
   // Whoever has just signed in is told what the plan is used for. Then it goes on.
@@ -356,10 +357,10 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           )}
           {step === "text" && !asks && (
             <>
-              <h1>{other && !signedIn ? `${otherName} can tidy up your words, too` : "Let ChatGPT tidy up your words"}</h1>
+              <h1>{other && !signedIn ? `${own ? "Your server" : otherName} can tidy up your words, too` : "Let ChatGPT tidy up your words"}</h1>
               <p>
                 {other && !signedIn
-                  ? "It also writes your meeting summaries. The key you just added is all it takes."
+                  ? `It also writes your meeting summaries.${own ? "" : " The key you just added is all it takes."}`
                   : `It also writes your meeting summaries. Only the text is sent${stt.provider === "local" ? ", never your voice" : ""}. Your ChatGPT plan is all you need.`}
               </p>
               <Tidies />

@@ -21,7 +21,7 @@
 .step > .card, .step > .tries, .step > .vs, .step > .turned, .connects { margin-block: auto; }
 .step .turned { --line: 24px; width: min(500px, 100%); padding: 0; row-gap: 9px; }
 .step .turned p { font-size: 15px; }
-.step .ways { display: grid; justify-items: center; flex: none; gap: 6px; padding-top: 12px; }
+.step .ways { display: grid; justify-items: center; align-content: end; flex: none; gap: 6px; min-height: 54px; padding-top: 12px; }
 .or { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; }
 .hello .ways { margin-block: auto; }
 .vs.tall { width: min(540px, 100%); gap: 12px; text-align: left; }
@@ -32,7 +32,8 @@
 .services button:hover { background: var(--hover); color: var(--t1); }
 .services .on { color: var(--t1); }
 .services .picked { inset: 0; border-radius: 12px; }
-.key-of { display: grid; gap: 8px; width: min(400px, 100%); }
+/* As high as the one that asks for most, so that nothing moves when another service is chosen. */
+.key-of { display: grid; align-content: start; gap: 8px; width: min(400px, 100%); min-height: 112px; }
 .key-of .put { width: 100%; height: 38px; padding: 0 13px; border-radius: 10px; font-size: 14px; }
 .key-of .about-key { justify-content: center; margin-top: 0; }
 .tries { width: min(560px, 100%); text-align: left; }
@@ -49,4 +50,11 @@
 @media (max-height: 640px) {
   .orb { zoom: 0.84; }
   .step { padding-top: 16px; padding-bottom: 38px; }
+  .connects { gap: 12px; }
+  .services button { gap: 4px; padding: 6px 4px; }
+  .key-of { min-height: 104px; }
+  .key-of .put { height: 34px; }
+}
+@media (max-height: 590px) {
+  .orb { zoom: 0.66; }
 }
