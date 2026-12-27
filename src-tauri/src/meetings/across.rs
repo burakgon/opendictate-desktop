@@ -185,24 +185,27 @@ pub fn context(all: &[Told], question: &str, limit: usize) -> String {
         }
     }
 
-    // Then what was said about it, with what stands around it.
+    // Then what was said about it, with what stands around it. All of it as long as it is that little:
+    // a word tells nothing about where to look in a handful of lines.
+    let mut left = limit * 4 / 10 + left;
+    let size = |i: usize, l: usize| all[i].1.lines[l].text.len() + 40;
+    let everything = (0..all.len()).flat_map(|i| (0..lines[i].len()).map(move |l| size(i, l))).sum::<usize>() <= left;
     let mut hits: Vec<(f32, usize, usize)> = Vec::new();
-    for (i, found) in lines.iter().enumerate() {
-        hits.extend(found.iter().enumerate().map(|(l, f)| (weigh(*f), i, l)).filter(|(w, ..)| *w > 0.3));
+    for (i, found) in lines.iter().enumerate().filter(|_| !everything) {
+        // What is in every fourth line says nothing either.
+        hits.extend(found.iter().enumerate().map(|(l, f)| (weigh(*f), i, l)).filter(|(w, ..)| *w > 0.05));
     }
     hits.sort_by(|a, b| b.0.total_cmp(&a.0));
     let top = hits.first().map_or(0.0, |h| h.0);
-    let mut shown: Vec<Vec<bool>> = lines.iter().map(|l| vec![false; l.len()]).collect();
-    let mut left = limit * 4 / 10 + left;
+    let mut shown: Vec<Vec<bool>> = lines.iter().map(|l| vec![everything; l.len()]).collect();
     for (w, i, l) in hits {
         if w < top * 0.4 {
             break;
         }
         for near in l.saturating_sub(2)..(l + 4).min(shown[i].len()) {
-            let size = all[i].1.lines[near].text.len() + 40;
-            if !shown[i][near] && size <= left {
+            if !shown[i][near] && size(i, near) <= left {
                 shown[i][near] = true;
-                left -= size;
+                left -= size(i, near);
             }
         }
     }
@@ -296,7 +299,7 @@ mod tests {
     const DAY: u64 = 86_400_000;
 
     fn meeting(day: u64, title: &str, said: &[&str]) -> Told {
-        let lines = said.iter().enumerate().map(|(i, t)| Line { speaker: Some(1 + i as u32 % 2), text: (*t).into(), start: i as f32 * 5.0, end: i as f32 * 5.0 + 4.0, ..Default::default() }).collect();
+        let lines = said.iter().enumerate().map(|(i, t)| Line { speaker: Some(1 + i as u32 % 2), text: (*t).into(), start: i as f32 * 5.0, end: i as f32 * 5.0 + 4.0 }).collect();
         let speakers = vec![Speaker { id: 1, name: "Ada".into(), ..Default::default() }, Speaker { id: 2, ..Default::default() }];
         let summary = Summary {
             overview: format!("{title} was talked about."),
@@ -332,6 +335,17 @@ mod tests {
         let text = context(&all, "Neler oldu?", 3_000);
         assert!(text.contains("<meeting>\nM1: Weekly") && !text.contains("<meeting>\nM31:"));
         assert_eq!(context(&[], "Who?", 3_000), "<list>\n</list>\n");
+    }
+
+    #[test]
+    fn shows_everything_as_long_as_it_is_little() {
+        let few = [meeting(1, "First", &["Hello.", "It costs nine euros."])];
+        assert!(context(&few, "How much?", 26_000).contains("Said:\n[M1:1] 00:00 Ada: Hello.\n[M1:2] 00:05 Speaker 2: It costs nine euros.\n"));
+        // What was talked about a lot is found as well.
+        let talk = ["The price again.", "Hm.", "Yes.", "No.", "Right.", "Well.", "Then.", "So.", "Good.", "Bye."];
+        let many: Vec<Told> = (0..40).rev().map(|d| meeting(d, "Weekly", &talk)).collect();
+        let text = context(&many, "Which price?", 6_000);
+        assert!(text.contains("The price again.") && !text.contains("Bye.") && text.len() < 7_500, "{text}");
     }
 
     #[test]
