@@ -34,6 +34,7 @@ export const Someone = draw(<path d="M8 8.2a2.9 2.9 0 1 0 0-5.8 2.9 2.9 0 0 0 0 
 export const People = draw(<><circle cx="6" cy="5.3" r="2.5" /><path d="M1.7 13.2a4.3 4.3 0 0 1 8.6 0M10.6 3.1a2.5 2.5 0 0 1 0 4.5M12 9.5a4.3 4.3 0 0 1 2.3 3.7" /></>);
 export const Chip = draw(<><rect x="4" y="4" width="8" height="8" rx="2" /><path d="M6.3 1.8v2M9.7 1.8v2M6.3 12.2v2M9.7 12.2v2M1.8 6.3h2M1.8 9.7h2M12.2 6.3h2M12.2 9.7h2" /></>);
 export const Keys = draw(<><rect x="1.6" y="4" width="12.8" height="8" rx="2.2" /><path d="M4.4 6.8h.010M7 6.8h.010M9.6 6.8h.010M11.8 6.8h.010M5.5 9.4h5" /></>);
+export const Typing = draw(<path d="M8 4.2v7.6M5.4 2.400c1.500 0 2.600.600 2.600 1.800 0-1.200 1.100-1.800 2.600-1.800M5.400 13.600c1.500 0 2.600-.600 2.600-1.800 0 1.200 1.100 1.800 2.600 1.800" />);
 export const Info = draw(<><circle cx="8" cy="8" r="6" /><path d="M8 7.400v3.400M8 5.100h.010" /></>);
 export const Tick = draw(<path d="m3.4 8.5 3 3 6.2-6.8" />);
 export const Close = draw(<path d="m4.5 4.5 7 7M11.5 4.5l-7 7" />);

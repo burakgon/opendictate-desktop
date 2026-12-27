@@ -33,8 +33,10 @@
 
 .takes { display: flex; align-items: center; gap: 8px; }
 .takes .icon { width: 28px; height: 28px; }
-.pick.key { min-width: 0; padding: 0 5px; overflow: hidden; }
-.pick.key > span { display: block; padding: 0 5px; white-space: nowrap; }
+/* A key is changed by pressing it, so it looks like a button. */
+.pick.key { min-width: 0; padding: 0 5px; overflow: hidden; background: var(--key); }
+.pick.key:hover { background: var(--key-over); }
+.pick.key > span { display: block; padding: 0 8px; white-space: nowrap; }
 .pick.key.asks { max-width: 420px; box-shadow: inset 0 0 0 1.5px rgb(var(--ink) / 0.5); background: rgb(var(--ink) / 0.05); color: var(--t2); }
 .pick.key .caps { vertical-align: baseline; }
 .pick.key .caps kbd { min-width: 0; padding: 0; font-size: 13.5px; background: none; box-shadow: none; }

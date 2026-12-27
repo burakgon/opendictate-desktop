@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { arrows, Toggle } from "../../components/controls";
-import { Keys, Mic, Tick } from "../../components/icons";
+import { Keys, Mic, Tick, Typing } from "../../components/icons";
 import { Button, cx } from "../../components/ui";
 import { api, type Theme } from "../../lib/api";
 import { fitModels } from "../../lib/catalog";
@@ -203,7 +203,7 @@ export const General: PageOf = {
         },
         typing: {
           name: "Typing in other apps",
-          before: glyph(<Keys />),
+          before: glyph(<Typing />),
           when: () => isMac || isLinux,
           hint: ({ system }) => {
             if (isLinux) return (!system?.injection_ok && system?.injection_error) || "So your words appear where your cursor is.";

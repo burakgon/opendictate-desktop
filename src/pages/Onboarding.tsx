@@ -7,7 +7,7 @@ import person from "../art/person.png";
 import { ContinueWithChatGpt, letChatGpt, useSignIn, Welcome } from "../components/ChatGpt";
 import { arrows } from "../components/controls";
 import { Glow } from "../components/Glow";
-import { Back, Keys, Mic } from "../components/icons";
+import { Back, Mic, Typing } from "../components/icons";
 import { Logo } from "../components/logos";
 import { percent } from "../components/ModelPicker";
 import { Moon, upTo, type Goal } from "../components/Moon";
@@ -96,7 +96,7 @@ function Permissions({ mic, type }: { mic: boolean; type: boolean }) {
         <Allow
           name="Typing in other apps"
           hint={isMac ? (asked && !typing ? "Switch on OpenDictate in System Settings." : "So your words appear where your cursor is.") : env.relogin_required ? "Log out and in again, and it works." : "So your words appear where your cursor is. You’re asked for your password once."}
-          icon={<Keys />}
+          icon={<Typing />}
           is={typing}
         >
           {isMac ? (
