@@ -176,9 +176,10 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         true,
         &[
             &MenuItem::with_id(app, "nav:meetings", "Meetings", true, Some("CmdOrCtrl+1"))?,
-            &MenuItem::with_id(app, "nav:dictations", "Dictations", true, Some("CmdOrCtrl+2"))?,
+            &MenuItem::with_id(app, "nav:dictations", "Dictation", true, Some("CmdOrCtrl+2"))?,
             &sep()?,
-            &MenuItem::with_id(app, "nav:find", "Find…", true, Some("CmdOrCtrl+F"))?,
+            &MenuItem::with_id(app, "nav:search", "Search or Ask…", true, Some("CmdOrCtrl+K"))?,
+            &MenuItem::with_id(app, "nav:find", "Find on This Page…", true, Some("CmdOrCtrl+F"))?,
         ],
     )?;
     let window = Submenu::with_items(
@@ -260,9 +261,8 @@ fn open_url(app: &AppHandle, url: &str) {
     }
 }
 
-/// The theme the user chose for the window, or none to follow the system: what the system draws
-/// behind the page goes along with it. On Linux the page does this alone, because there the way
-/// back to the system's theme is lost.
+/// The theme the user chose for the window, or none to follow the system. On Linux the page does this
+/// alone, because there the way back to the system's theme is lost.
 #[cfg(any(target_os = "macos", windows))]
 fn theme(settings: &Settings) -> Option<tauri::Theme> {
     match settings.general.theme.as_str() {
@@ -273,19 +273,22 @@ fn theme(settings: &Settings) -> Option<tauri::Theme> {
 }
 
 pub fn sync_theme(app: &AppHandle, settings: &Settings) {
-    // What the system draws goes along: on macOS and Windows the material behind the page.
     #[cfg(any(target_os = "macos", windows))]
     if let Some(w) = app.get_webview_window(MAIN_WINDOW) {
         let _ = w.set_theme(theme(settings));
+        #[cfg(windows)]
+        lay_ground(&w);
     }
     #[cfg(target_os = "linux")]
     let _ = (app, settings);
 }
 
-/// Windows 11 puts the colours of the wallpaper behind the window (Mica). Windows 10 can't.
+/// Gives the window the ground of its page, `--night` in src/styles/colours.css: it is seen until the page
+/// is there, and beside it while the window grows. On macOS it changes by itself.
 #[cfg(windows)]
-fn has_mica() -> bool {
-    windows_version::OsVersion::current().build >= 22_000
+pub fn lay_ground(window: &tauri::WebviewWindow) {
+    let grey = if matches!(window.theme(), Ok(tauri::Theme::Light)) { 218 } else { 10 };
+    let _ = window.set_background_color(Some(tauri::window::Color(grey, grey, grey, 255)));
 }
 
 /// Shows the main window, creating it on first use: when OpenDictate starts hidden in the tray
@@ -314,7 +317,8 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
         .min_inner_size(780.0, 540.0)
         .center()
         .resizable(true)
-        .visible(true);
+        // On Windows it is shown as soon as it has its ground.
+        .visible(!cfg!(windows));
     #[cfg(any(target_os = "macos", windows))]
     let builder = builder.theme(app.try_state::<std::sync::Arc<crate::engine::Engine>>().and_then(|e| theme(&e.settings.read())));
     // macOS: a regular window with the native traffic lights over the app's own sidebar, native
@@ -329,24 +333,21 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
         builder
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
-            .traffic_light_position(tauri::LogicalPosition::new(19.0, 28.0))
+            .traffic_light_position(tauri::LogicalPosition::new(19.0, 26.0))
             .with_webview_configuration(crate::macos::window::see_through(mtm))
     };
     // Elsewhere the page draws the buttons of the window, and on Linux its corners.
     #[cfg(not(target_os = "macos"))]
-    let builder = builder.decorations(false).transparent(true).shadow(true);
-    #[cfg(windows)]
-    let builder = if has_mica() {
-        use tauri::window::{Effect, EffectsBuilder};
-        // The page leaves its ground out then: src/main.tsx.
-        builder.effects(EffectsBuilder::new().effect(Effect::Mica).build()).initialization_script("window.hasMica = true;")
-    } else {
-        builder
-    };
+    let builder = builder.decorations(false).transparent(cfg!(target_os = "linux")).shadow(true);
     match builder.build() {
         Ok(w) => {
             #[cfg(target_os = "macos")]
-            let _ = w.with_webview(|v| crate::macos::window::lay_sidebar(v.inner()));
+            let _ = w.with_webview(|v| crate::macos::window::lay_ground(v.inner()));
+            #[cfg(windows)]
+            {
+                lay_ground(&w);
+                let _ = w.show();
+            }
             let _ = w.set_focus();
         }
         Err(e) => log::error!("could not open the main window: {e}"),
