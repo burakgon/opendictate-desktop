@@ -20,6 +20,11 @@ All notable changes to OpenDictate are documented here.
 - When a recording begins, the strip reminds you to let everyone know, and one click opens the meeting.
 - On Windows and Linux the strip comes up on the screen you are working on. On Wayland it no longer covers the panels of the desktop.
 
+### Fixed
+- The window fits on small screens, and on those where large text is chosen. Part of it could lie outside before.
+- On Linux desktops without a compositor the strip no longer stands in a black box.
+- When you cancel a dictation while the one before it is still being written, the strip goes on with that one. It said "Cancelled" until then, as if both were lost.
+
 ## [0.4.1] - 2026-12-25
 
 ### Fixed
