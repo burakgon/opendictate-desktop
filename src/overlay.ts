@@ -36,8 +36,14 @@ function start() {
   listen("od://leave", () => strip.hide());
   // The window may have loaded, or come up again, after the last status was sent.
   const catchUp = () => document.visibilityState === "visible" && api.lastStatus().then((s) => s && tell(s), console.error);
+  // On X11 the desktop can be seen through a window only while a compositor runs, and that can change.
+  const cut = () => isLinux && api.cutStrip(null).then((is) => strip.cutOut(is ? (at) => void api.cutStrip(at) : null), console.error);
   catchUp();
-  document.addEventListener("visibilitychange", catchUp);
+  cut();
+  document.addEventListener("visibilitychange", () => {
+    catchUp();
+    cut();
+  });
 }
 
 if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) import("./dev/strips").then((m) => m.show(on));

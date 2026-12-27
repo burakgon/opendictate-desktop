@@ -308,6 +308,7 @@ pub fn run() {
             commands::history_clear,
             commands::stats,
             commands::last_status,
+            overlay::cut_strip,
             commands::trigger,
             commands::copy_text,
             commands::play_sound,

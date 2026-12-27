@@ -132,6 +132,8 @@ export class Strip {
   private off: (() => void) | null = null;
   /** Seconds from one picture to the next, on average, and how many pixels a px may have. */
   private pace = 1 / 60;
+  private cuts: ((at: number[]) => void) | null = null;
+  private cut = "";
   private sharp = 3;
 
   constructor(
@@ -168,6 +170,12 @@ export class Strip {
     this.pop.classList.toggle("plain", !this.light);
   }
 
+  /** Where nothing in its window can be seen through, somebody cuts the window out around it. */
+  cutOut(by: ((at: number[]) => void) | null) {
+    this.cuts = by;
+    this.cut = "";
+    this.draw(0);
+  }
   /** At the upper edge of the screen? It comes from there. */
   place(top: boolean) {
     this.top = top;
@@ -243,9 +251,15 @@ export class Strip {
     pop.style.opacity = `${Math.max(0, Math.min(1, b * 1.7))}`;
     pop.style.visibility = v.there ? "visible" : "hidden";
     pop.style.transformOrigin = `50% ${up ? AROUND : tall - AROUND}px`;
-    pop.style.transform = v.calm ? "none" : `translateY(${((up ? -30 : 30) * (1 - b)).toFixed(2)}px) scale(${(0.55 + 0.45 * b).toFixed(4)})`;
+    pop.style.transform = v.calm || this.cuts ? "none" : `translateY(${((up ? -30 : 30) * (1 - b)).toFixed(2)}px) scale(${(0.55 + 0.45 * b).toFixed(4)})`;
     const y = up ? AROUND : tall - AROUND - h;
-    sheet.style.left = `${(wide / 2 - w / 2 + v.x.x).toFixed(2)}px`;
+    const x = wide / 2 - w / 2 + v.x.x;
+    if (this.cuts) {
+      const at = v.there ? [x + (this.on.clientWidth - wide) / 2, y, w, h].map(Math.round) : [0, 0, 0, 0];
+      if (`${at}` !== this.cut) this.cuts(at);
+      this.cut = `${at}`;
+    }
+    sheet.style.left = `${x.toFixed(2)}px`;
     sheet.style.top = `${y.toFixed(2)}px`;
     sheet.style.width = `${w.toFixed(2)}px`;
     sheet.style.height = `${h.toFixed(2)}px`;
