@@ -157,6 +157,9 @@ async fn a_call_from_start_to_record() {
     let m = &s.meetings;
     let id = m.start(Kind::Computer, false).await.unwrap();
     assert!(m.start(Kind::Room, false).await.is_err(), "one at a time");
+    // The user may only listen, and still be given something to do.
+    let v = m.view(&id).unwrap();
+    assert!(v.speakers.is_empty() && v.me.as_deref() == Some("Grace"));
     s.until("some sound", &id, |_| m.now().is_some_and(|n| n.secs > 2.0 && n.system > 0.3)).await;
     m.set_notes(&id, "Ask about the budget".into()).unwrap();
     m.mute(true);
