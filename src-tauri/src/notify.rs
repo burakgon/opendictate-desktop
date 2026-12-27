@@ -57,6 +57,8 @@ mod linux {
                 biased;
                 Some(m) = pressed.next() => {
                     if m.body().deserialize::<(u32, String)>().is_ok_and(|(which, what)| which == id && what == DO) {
+                        // Not every desktop takes it away by itself, and to those that do this is no news.
+                        let _ = desk.call::<_, _, ()>("CloseNotification", &(id)).await;
                         return Ok(true);
                     }
                 }
