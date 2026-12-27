@@ -7,7 +7,11 @@ set -euo pipefail
 TAG=${1:?usage: scripts/release-page.sh <tag>}
 HOME_PAGE="https://github.com/${GITHUB_REPOSITORY:-burakgon/opendictate-desktop}"
 FILES="$HOME_PAGE/releases/download/$TAG"
-NEW=$("$(dirname "$0")/notes.sh" "${TAG#v}")
+NOTES="$(dirname "$0")/notes.sh"
+NEW=$("$NOTES" "${TAG#v}")
+# A small release often follows a big one, and what came with that one is still what most people want to read about.
+SERIES=$(sed -E 's/^v([0-9]+\.[0-9]+)\..*/\1/' <<< "$TAG")
+[ "$TAG" = "v$SERIES.0" ] || BEFORE=$("$NOTES" "$SERIES.0")
 
 cat <<PAGE
 <table>
@@ -19,4 +23,9 @@ cat <<PAGE
 If you have OpenDictate already, it updates itself. [How to install it]($HOME_PAGE#installing)
 
 ${NEW:-See the [changelog]($HOME_PAGE/blob/main/CHANGELOG.md).}
+${BEFORE:+
+## New in $SERIES
+
+$BEFORE
+}
 PAGE
