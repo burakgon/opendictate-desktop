@@ -1,5 +1,6 @@
 // What the strip does on Windows and Linux, one thing after another: http://localhost:1420/overlay.html
-// `?take=typed` shows only that, `?take=typed&at=4.2` stops at that second, `?ground=250` is another screen behind it.
+// `?take=typed` shows only that, `?take=typed&at=4.2` stops at that second, `?ground=250` is another screen behind it,
+// `?cut` is Linux without a compositor.
 // (On macOS: `OD_STRIPS=/some/folder cargo run`.)
 
 import type { Status } from "../lib/api";
@@ -66,6 +67,10 @@ export function show(on: HTMLElement) {
   const strip = new Strip(on, query.has("top"));
   strip.day = ground > 128;
   if (query.has("plain")) strip.story.plain = true;
+  if (query.has("cut")) {
+    on.style.background = "#000";
+    strip.cutOut(([x, y, w, h]) => (on.style.clipPath = `inset(${y}px ${616 - x - w}px ${168 - y - h}px ${x}px round ${Math.min(h / 2, 28)}px)`));
+  }
   const names = query.has("take") ? [query.get("take")!] : Object.keys(TAKES);
 
   let t = 0;

@@ -198,6 +198,19 @@ fn show_window(app: &AppHandle, position: OverlayPosition) {
     });
 }
 
+/// The strip tells where it is, as `[x, y, width, height]`, or asks with `None`: does its window have to be cut out around
+/// it, because nothing in it can be seen through?
+#[tauri::command]
+pub fn cut_strip(window: tauri::WebviewWindow, at: Option<[i32; 4]>) -> bool {
+    #[cfg(target_os = "linux")]
+    return linux::cut(&window, at);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (window, at);
+        false
+    }
+}
+
 pub fn hide(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     {
@@ -343,11 +356,51 @@ mod linux {
         }
     }
 
+    /// On X11 only a compositor lets the desktop be seen through a window. Without one, all of it but the strip would be
+    /// black, so nothing else is left of it.
+    pub fn cut(window: &WebviewWindow, at: Option<[i32; 4]>) -> bool {
+        let Ok(gtk_window) = window.gtk_window() else { return false };
+        let solid = WidgetExt::screen(&gtk_window).is_some_and(|s| !s.is_composited());
+        if !solid {
+            gtk_window.shape_combine_region(None);
+        } else if let Some(at) = at {
+            let rows: Vec<_> = rows(at).into_iter().map(|[x, y, w, h]| gtk::cairo::RectangleInt::new(x, y, w, h)).collect();
+            gtk_window.shape_combine_region(Some(&gtk::cairo::Region::create_rectangles(&rows)));
+        }
+        solid
+    }
+
+    /// The strip has round ends: src/strip/strip.ts.
+    fn rows([x, y, w, h]: [i32; 4]) -> Vec<[i32; 4]> {
+        let r = f64::from(w.min(h)).min(56.0) / 2.0;
+        let row = |i: i32| {
+            let middle = f64::from(i) + 0.5;
+            let off = (r - middle).max(middle - (f64::from(h) - r)).max(0.0);
+            let less = (r - (r * r - off * off).max(0.0).sqrt()).round() as i32;
+            [x + less, y + i, w - 2 * less, 1]
+        };
+        (0..h).map(row).filter(|r| r[2] > 0).collect()
+    }
+
     /// Lets pointer events fall through the transparent overlay.
     pub fn make_click_through(window: &WebviewWindow) {
         if let Ok(gtk_window) = window.gtk_window() {
             let region = gtk::cairo::Region::create();
             gtk_window.input_shape_combine_region(Some(&region));
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn cuts_the_strip_out() {
+        let all = rows([100, 20, 200, 44]);
+        assert_eq!(all.len(), 44);
+        assert_eq!(all[22], [100, 42, 200, 1]);
+        assert_eq!(all[0][2], all[43][2]);
+        assert!(all[0][2] > 150 && all[0][2] < 180, "{:?}", all[0]);
+        assert!(all.iter().all(|r| r[0] - 100 == 300 - (r[0] + r[2])), "the same on both sides");
+        // With more to read it is higher, and its sides are straight.
+        assert_eq!(rows([0, 0, 500, 112])[30], [0, 30, 500, 1]);
+        assert!(rows([0; 4]).is_empty());
     }
 }
