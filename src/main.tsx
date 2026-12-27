@@ -18,7 +18,8 @@ const box = document.body.appendChild(document.createElement("div"));
 box.style.cssText = "position: absolute; width: 50px; height: 50px; overflow: scroll";
 root.dataset.bars = isMac && box.offsetWidth === box.clientWidth ? "over" : "thin";
 box.remove();
-// Before the settings are there: on Linux the window is told what the user chose, elsewhere it looks like that itself.
+// Before the settings are there. Where the window doesn't look like it itself, it is told: on Linux what the user chose,
+// and everywhere that the first start is dark.
 setTheme((window as { odTheme?: Theme }).odTheme ?? "system");
 
 // The web view's own menu only makes sense where there is text to work with.

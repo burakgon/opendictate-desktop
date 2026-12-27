@@ -308,7 +308,7 @@ pub fn run() {
             if window.label() == tray::MAIN_WINDOW {
                 #[cfg(windows)]
                 if let (WindowEvent::ThemeChanged(_), Some(w)) = (event, tauri::Manager::get_webview_window(window, tray::MAIN_WINDOW)) {
-                    tray::lay_ground(&w);
+                    tray::lay_ground(&w, tray::at_night(window.app_handle()));
                 }
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     // Hide instead of destroying: WebKitGTK keeps a destroyed view's web process

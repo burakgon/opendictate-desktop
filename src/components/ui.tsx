@@ -23,10 +23,11 @@ export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
 }
 
-/** Something that needs the user, and what to do about it. `plain`: nothing is wrong. */
-export function Notice({ title, children, action, plain }: { title?: ReactNode; children?: ReactNode; action?: ReactNode; plain?: boolean }) {
+/** Something that needs the user, and what to do about it. `plain`: nothing is wrong. `sign`: a picture of it. */
+export function Notice({ title, children, action, plain, sign }: { title?: ReactNode; children?: ReactNode; action?: ReactNode; plain?: boolean; sign?: ReactNode }) {
   return (
-    <div role="status" className={cx("notice", plain && "plain")}>
+    <div role="status" className={cx("notice", plain && "plain", !!sign && "shown")}>
+      {sign}
       <div>
         {title && <b>{title}</b>}
         {children && <p>{children}</p>}

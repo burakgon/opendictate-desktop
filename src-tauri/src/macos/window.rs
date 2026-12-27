@@ -20,18 +20,19 @@ pub fn see_through(mtm: MainThreadMarker) -> Retained<WKWebViewConfiguration> {
 }
 
 /// Gives the window the ground of its page: `--night` in src/styles/colours.css. `web` is a WKWebView in its window.
-pub fn lay_ground(web: *mut c_void) {
+/// `night`: it is dark in there, whatever the window looks like.
+pub fn lay_ground(web: *mut c_void, night: bool) {
     // SAFETY: the caller has just been given it by Tauri, on the main thread.
     let web: &NSView = unsafe { &*web.cast() };
     let Some(window) = web.window() else { return };
-    let night = RcBlock::new(|look: NonNull<NSAppearance>| {
+    let shade = RcBlock::new(move |look: NonNull<NSAppearance>| {
         // SAFETY: AppKit hands over the appearance it is about to draw with.
-        let dark = unsafe { look.as_ref() }.name().to_string().contains("Dark");
-        let grey = if dark { 10.0 } else { 218.0 } / 255.0;
+        let dark = night || unsafe { look.as_ref() }.name().to_string().contains("Dark");
+        let grey = if dark { 12.0 } else { 222.0 } / 255.0;
         let colour = Retained::autorelease_ptr(NSColor::colorWithSRGBRed_green_blue_alpha(grey, grey, grey, 1.0));
         NonNull::new(colour).expect("a colour")
     });
     // SAFETY: it always returns a colour.
-    let ground = unsafe { NSColor::colorWithName_dynamicProvider(None, &night) };
+    let ground = unsafe { NSColor::colorWithName_dynamicProvider(None, &shade) };
     window.setBackgroundColor(Some(&ground));
 }

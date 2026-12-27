@@ -1,9 +1,13 @@
+import { AnimatePresence, motion } from "motion/react";
 import type { ReactNode } from "react";
 import { api, type ModelRef } from "../lib/api";
 import { useLocal, useStatus } from "../lib/live";
+import { soft } from "../lib/move";
 import { useNav } from "../lib/nav";
 import { computer } from "../lib/platform";
 import { useStore, useUsable } from "../lib/store";
+import { percent } from "./ModelPicker";
+import { Moon, upTo, writes } from "./Moon";
 import { Button, Notice } from "./ui";
 
 /** What stands in the way of the things a page is about, at the top of it. */
@@ -15,17 +19,33 @@ export function Issues({ page }: { page: "meetings" | "dictations" }) {
   const last = useStatus();
 
   const models = <Button onClick={() => go({ page: "settings", tab: "models" })}>Open settings</Button>;
-  const list: { title: string; text?: ReactNode; action?: ReactNode }[] = [];
+  const list: { id?: string; title: ReactNode; text?: ReactNode; action?: ReactNode; sign?: ReactNode }[] = [];
   /** Why a model can't be used, if it can't. */
   const missing = ({ provider, model }: ModelRef): string | null => {
     if (!provider || usable({ provider, model })) return null;
     if (provider !== "local") return `${providers.find((p) => p.id === provider)?.name ?? provider} isn’t set up.`;
     const m = local.find(model);
-    if (!m) return "Its model isn’t known any more.";
-    if (m.state === "missing") return m.problem ?? `${m.name} isn’t on this ${computer} yet.`;
-    return m.state === "trying" ? `${m.name} is being tried out.` : `${m.name} is still being downloaded: ${Math.floor((m.done / m.size) * 100)}%.`;
+    return m ? (m.problem ?? `${m.name} isn’t on this ${computer} yet.`) : "Its model isn’t known any more.";
   };
-  const about = (title: string, model: ModelRef) => {
+  const about = (title: string, model: ModelRef, soon?: string) => {
+    // What is on its way isn't trouble.
+    const m = model.provider === "local" ? local.find(model.model) : undefined;
+    if (soon && (m?.state === "coming" || m?.state === "trying")) {
+      const part = m.state === "trying" ? 1 : m.done / m.size;
+      list.push({
+        id: "soon",
+        title: (
+          <>
+            Getting ready
+            {/* Not read out with every percent. */}
+            {m.state === "coming" && <span aria-hidden="true">, {percent(m)}</span>}
+          </>
+        ),
+        text: soon,
+        sign: <Moon size={24} rows={7} goal={m.state === "trying" ? writes() : upTo(part)} of={part} live={m.state === "trying"} step={0} />,
+      });
+      return true;
+    }
     const text = missing(model);
     if (text) list.push({ title, text, action: models });
     return !!text;
@@ -35,10 +55,10 @@ export function Issues({ page }: { page: "meetings" | "dictations" }) {
   if (providers.length > 0) {
     if (page === "meetings") {
       const { stt, llm } = settings.meetings;
-      if (!about("Meetings can be recorded, but not written down", stt)) about("Meetings are written down, but not summed up", llm);
+      if (!about("Meetings can be recorded, but not written down", stt, "You can record already. It is written down when the download is done.")) about("Meetings are written down, but not summed up", llm);
     } else {
       const d = settings.dictation;
-      if (!about("OpenDictate can’t write down what you say yet", d.stt) && d.polish) about("What you say isn’t cleaned up", d.polish_model);
+      if (!about("OpenDictate can’t write down what you say yet", d.stt, "You can dictate as soon as the download is done.") && d.polish) about("What you say isn’t cleaned up", d.polish_model);
     }
   }
   if (page === "dictations" && system) {
@@ -60,9 +80,15 @@ export function Issues({ page }: { page: "meetings" | "dictations" }) {
       list.push({ title: "Your last recording was kept, but not written down", text: last.message, action: <Button onClick={() => api.trigger("retry")}>Try again</Button> });
   }
 
-  return list.map((i) => (
-    <Notice key={i.title} title={i.title} action={i.action}>
-      {i.text}
-    </Notice>
-  ));
+  return (
+    <AnimatePresence initial={false}>
+      {list.map((i) => (
+        <motion.div key={i.id ?? String(i.title)} className="issue" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={soft}>
+          <Notice title={i.title} action={i.action} sign={i.sign}>
+            {i.text}
+          </Notice>
+        </motion.div>
+      ))}
+    </AnimatePresence>
+  );
 }

@@ -9,19 +9,16 @@
 :root:not([data-os="mac"]) .plain > .page { padding-top: 40px; }
 :root:not([data-os="mac"]) .to-before { left: 8px; }
 .wb { position: absolute; z-index: 21; top: 0; right: 0; display: flex; color: var(--t2); }
-.win:has(> .setup) .wb { color: #b4b4b4; }
 
 /* Windows */
 [data-os="windows"] .wb button { display: grid; place-items: center; width: 46px; height: 32px; transition: background-color 0.1s; }
 [data-os="windows"] .wb button:hover { color: var(--t1); background: rgb(var(--ink) / 0.09); }
-[data-os="windows"] .win:has(> .setup) .wb button:hover { color: #fff; background: rgb(255 255 255 / 0.12); }
 [data-os="windows"] .wb button:last-child:hover { color: #fff; background: #c42b1c; }
 
 /* Linux: the page also draws the corners of its window. */
 [data-os="linux"] .wb { gap: 4px; padding: 6px 8px; }
 [data-os="linux"] .wb button { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 14px; transition: color 0.15s, background-color 0.15s; }
 [data-os="linux"] .wb button:hover { color: var(--t1); background: rgb(var(--ink) / 0.1); }
-[data-os="linux"] .win:has(> .setup) .wb button:hover { color: #fff; background: rgb(255 255 255 / 0.14); }
 [data-os="linux"][data-window]:not(.maximized) .win { border-radius: 15px; }
 [data-os="linux"][data-window]:not(.maximized) .win::after { content: ""; position: absolute; z-index: 70; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12); pointer-events: none; }
 [data-os="linux"][data-window][data-theme="light"]:not(.maximized) .win::after { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.14); }
