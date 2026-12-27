@@ -356,9 +356,10 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
                 let _ = w.show();
             }
             // Without a graphics card the page is painted at once. In layers, as it is done for one, a
-            // picture of the window takes the processor up to a fifth of a second.
+            // picture of the window takes the processor up to a fifth of a second. (On Wayland nothing
+            // would be seen of it.)
             #[cfg(target_os = "linux")]
-            if crate::platform::without_graphics_card() {
+            if !crate::platform::on_wayland() && crate::platform::without_graphics_card() {
                 let _ = w.with_webview(|v| {
                     use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
                     if let Some(settings) = v.inner().settings() {
