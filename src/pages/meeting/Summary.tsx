@@ -2,7 +2,7 @@
 // every point leads to what was said.
 
 import { AnimatePresence, motion } from "motion/react";
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Answer, withoutMarks, type Ref } from "../../components/Answer";
 import { Avatar } from "../../components/Avatar";
 import { Close, Copy, Down, More, Plus, Tick, Trash } from "../../components/icons";
@@ -280,7 +280,7 @@ export function Summary({ m, change, onShow }: { m: Meeting; change: Change; onS
     return (
       <span
         onKeyDown={(e) => {
-          if (isEnter(e)) window.setTimeout(() => setFresh({ section, at: i + 1 }), 0);
+          if (isEnter(e)) window.setTimeout(() => begin(section, i + 1), 0);
         }}
       >
         <Editable
@@ -300,6 +300,11 @@ export function Summary({ m, change, onShow }: { m: Meeting; change: Change; onS
     );
   };
 
+  const begin = (section: Section, at: number) => {
+    // It wouldn't be seen among those that are folded away.
+    if (section === "decisions") setAll(true);
+    setFresh({ section, at });
+  };
   const adding = (section: Section, at: number) =>
     fresh?.section === section &&
     fresh.at === at && (
@@ -317,13 +322,14 @@ export function Summary({ m, change, onShow }: { m: Meeting; change: Change; onS
   /** At the end of a list, for those who point at it. */
   const add = (section: Section, at: number) =>
     !fixed && (
-      <button type="button" className="add-one" aria-label="Add" title="Add" onClick={() => setFresh({ section, at })}>
+      <button type="button" className="add-one" aria-label="Add" title="Add" onClick={() => begin(section, at)}>
         <Plus size={14} />
       </button>
     );
 
   const statements = (list: Point[], section: Section, few = Infinity) => (
     <ul>
+      {!list.length && adding(section, 0)}
       {list.slice(0, few).map((p, i) => (
         <Fragment key={`${i}:${p.refs.join()}`}>
           <motion.li {...rise(i < FEW ? 0 : Math.min(8, i - FEW))}>
@@ -505,16 +511,32 @@ export function Asked({ m, onShow }: { m: Meeting; onShow: (line: number) => voi
 // What the user wrote down ------------------------------------------------------------------------
 
 /** Saved shortly after the last key. */
+/** When a recording ends, and when its summary is there, another field takes over. Whoever is
+ *  typing just then types on: it gets what isn't saved yet, and the cursor. */
+const unsaved = new Map<string, string>();
+let cursor: { id: string; from: number; to: number; at: number } | null = null;
+
 export function Notes({ m, change, live }: { m: Meeting; change: Change; live?: boolean }) {
-  const [text, setText] = useState(m.notes);
+  const [text, setText] = useState(() => unsaved.get(m.id) ?? m.notes);
   const field = useGrows(text);
   const timer = useRef<number | undefined>(undefined);
-  const latest = useRef(m.notes);
+  const latest = useRef(text);
+  const keep = (el: HTMLTextAreaElement) => void (cursor = { id: m.id, from: el.selectionStart, to: el.selectionEnd, at: performance.now() });
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (el && cursor?.id === m.id && performance.now() - cursor.at < 600) {
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(cursor.from, cursor.to);
+    }
+    cursor = null;
+    return () => void (el && document.activeElement === el && keep(el));
+  }, []);
   const save = () => {
     window.clearTimeout(timer.current);
     if (timer.current === undefined) return;
     timer.current = undefined;
     const notes = latest.current;
+    unsaved.delete(m.id);
     change((x) => ({ ...x, notes }));
     return meetings.notes(m.id, notes).catch(failed);
   };
@@ -535,10 +557,15 @@ export function Notes({ m, change, live }: { m: Meeting; change: Change; live?: 
       onChange={(e) => {
         setText(e.target.value);
         latest.current = e.target.value;
+        unsaved.set(m.id, e.target.value);
         window.clearTimeout(timer.current);
         timer.current = window.setTimeout(save, 600);
       }}
-      onBlur={save}
+      onBlur={(e) => {
+        // What is on its way out can't have the focus any more.
+        if (e.currentTarget.closest("[inert]")) keep(e.currentTarget);
+        save();
+      }}
     />
   );
 }

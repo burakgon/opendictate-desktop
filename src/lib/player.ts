@@ -59,6 +59,7 @@ function free() {
   turn++;
   off?.();
   off = until = loading = null;
+  if (player.value.playing || player.value.from !== null) player.set({ ...player.value, playing: false, from: null });
   const a = audio;
   audio = null;
   if (!a) return;
