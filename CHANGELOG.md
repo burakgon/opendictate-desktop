@@ -26,6 +26,7 @@ All notable changes to OpenDictate are documented here.
 - OpenDictate has a new icon: the moon you know from the strip, sharp at every size.
 - The one in the menu bar, the taskbar and the panel is new as well. It follows light and dark, and turns red while a microphone is on. On Linux a click on it opens the window.
 - Calmer surfaces in the window, without visible bands in the colours.
+- The installer for Windows says what it does in plain words, and goes on by itself when it is done.
 - The first start is dark in the light theme as well, and the window opens from its last button.
 - A model that is still downloading is shown as just that, and not as something that went wrong.
 
