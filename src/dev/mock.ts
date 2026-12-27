@@ -795,7 +795,7 @@ const commands: Record<string, (a: any) => unknown> = {
   meeting_import: () => null,
   meeting_hearing: () => ({ system: scene === "trouble" ? "denied" : "granted" }),
   "plugin:window|is_maximized": () => false,
-  "plugin:autostart|is_enabled": () => true,
+  at_login: () => true,
 };
 
 export function pretend() {

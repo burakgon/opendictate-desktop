@@ -20,7 +20,6 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset"] }
 tauri-plugin-single-instance = "2"
-tauri-plugin-autostart = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-dialog = "2"
@@ -74,6 +73,7 @@ tauri-plugin-global-shortcut = "2"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 arboard = { version = "3", features = ["wayland-data-control"] }
+tauri-plugin-autostart = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 enigo = "0.6"
@@ -88,7 +88,7 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "std", "CGAffineTransform", "CGBitmapContext", "CGColor", "CGColorSpace", "CGContext", "CGGeometry", "CGImage", "CGPath",
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
-    "std", "block2", "objc2-core-foundation", "NSArray", "NSAttributedString", "NSData", "NSDate", "NSDictionary",
+    "std", "block2", "objc2-core-foundation", "NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSAttributedString", "NSData", "NSDate", "NSDictionary",
     "NSDistributedNotificationCenter", "NSError", "NSGeometry", "NSKeyValueCoding", "NSNotification", "NSObject", "NSOperation",
     "NSPathUtilities", "NSProcessInfo", "NSRunLoop", "NSString", "NSTimer", "NSURL", "NSUUID", "NSValue",
 ] }
@@ -108,6 +108,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSRunningApplication", "NSScreen", "NSSound", "NSStringDrawing", "NSText", "NSView",
     "NSWindow", "NSWorkspace",
 ] }
+objc2-service-management = { version = "0.3", default-features = false, features = ["std", "objc2", "objc2-foundation", "SMAppService"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebViewConfiguration"] }
 
 [dev-dependencies]

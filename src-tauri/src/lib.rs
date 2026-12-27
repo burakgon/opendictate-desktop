@@ -11,6 +11,7 @@ mod history;
 mod hotkeys;
 mod llm;
 mod local;
+mod login;
 #[cfg(target_os = "macos")]
 mod macos;
 mod media;
@@ -177,7 +178,6 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(move |app, argv, _cwd| {
             let _ = launch_tx.send((app.clone(), argv.into_iter().skip(1).collect()));
         }))
-        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build());
@@ -185,6 +185,10 @@ pub fn run() {
     #[cfg(not(target_os = "linux"))]
     {
         builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.plugin(tauri_plugin_autostart::Builder::new().arg("--hidden").build());
     }
     // macOS: never grab the focus at launch. A menu bar app started in the background must not
     // activate itself; macOS would otherwise honour that request the first time the overlay
@@ -259,7 +263,6 @@ pub fn run() {
             log::error!("models can't run on this computer: {e:#}");
         }
 
-        // Never hide the first-run setup, even when launched with --hidden at login.
         // Look for a newer release shortly after start and then once a day.
         if current.general.check_updates {
             let engine = engine.clone();
@@ -289,7 +292,12 @@ pub fn run() {
         #[cfg(not(target_os = "windows"))]
         meetings::calls::watch(&handle);
 
-        let hidden = current.onboarded && (args.iter().any(|a| a == "--hidden") || current.general.start_hidden);
+        // Never hide the first-run setup.
+        let hidden = current.onboarded && (login::opened(&args) || current.general.start_hidden);
+        {
+            let handle = handle.clone();
+            std::thread::spawn(move || login::renew(&handle));
+        }
         let acted = handle_args(&handle, &args);
         if !hidden && !acted {
             tray::show_main(&handle, None);
@@ -350,6 +358,8 @@ pub fn run() {
             commands::update_info,
             commands::request_permission,
             commands::open_privacy_settings,
+            commands::at_login,
+            commands::set_at_login,
             commands::check_for_updates,
             commands::install_update,
             commands::chatgpt_status,
