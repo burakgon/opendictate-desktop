@@ -1167,23 +1167,30 @@ impl Meetings {
         let _asking = Counted::among(&self.asking);
         let settings = self.settings();
         let m = &settings.meetings;
-        let limit = if m.llm.provider == "custom" { across::LIMIT_LOCAL } else { across::LIMIT };
-        let (this, asked) = (self.clone(), before.iter().map(|(q, _)| q.as_str()).chain([question]).collect::<Vec<_>>().join(" "));
+        let limits: &[usize] = if m.llm.provider == "custom" { &across::LIMITS_LOCAL } else { &across::LIMITS };
+        let this = self.clone();
         // All transcripts are read for it.
-        let (all, context) = tokio::task::spawn_blocking(move || {
+        let all = tokio::task::spawn_blocking(move || {
             let mut all: Vec<across::Told> = this.store.all().into_iter().map(|m| (this.store.unremembered(&m.id), m)).map(|(t, m)| (m, t)).filter(|(_, t)| !t.lines.is_empty()).collect();
             all.sort_by_key(|(m, _)| std::cmp::Reverse(m.started));
-            let context = across::context(&all, &asked, limit);
-            (all, context)
+            Arc::new(all)
         })
         .await?;
         if all.is_empty() {
             bail!("Nothing of your meetings is written down yet.");
         }
         let me = Some(m.my_name.trim()).filter(|n| !n.is_empty()).unwrap_or("Me");
-        let system = format!("{}\n\nToday is {}. The user is called {me} in the meetings: say \"you\" to them.\n\n{context}", across::ASK, summary::date(now_ms()));
-        let answer = Writer::new(&self.llm, &settings.providers, &m.llm, m.reasoning, false, &self.notebook).reply(system, before, question).await?;
-        Ok(across::read(&answer, &all))
+        let writer = Writer::new(&self.llm, &settings.providers, &m.llm, m.reasoning, false, &self.notebook);
+        let asked = before.iter().map(|(q, _)| q.as_str()).chain([question]).collect::<Vec<_>>().join(" ");
+        for (i, &limit) in limits.iter().enumerate() {
+            let (all2, asked) = (all.clone(), asked.clone());
+            let context = tokio::task::spawn_blocking(move || across::context(&all2, &asked, limit)).await?;
+            match writer.reply(across::brief(&context, me, &summary::date(now_ms())), before, question).await {
+                Err(e) if i + 1 < limits.len() && crate::providers::too_large(&e) => log::info!("{e:#} Asking again with less to read."),
+                answer => return Ok(across::read(&answer?, &all)),
+            }
+        }
+        unreachable!("the last answer is returned, whatever it is")
     }
 
     /// Somebody waits for an answer. Unlike everything else, that can't be taken up again when
