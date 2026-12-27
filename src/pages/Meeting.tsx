@@ -10,13 +10,13 @@ import { Fix } from "../components/Fix";
 import { Issues } from "../components/Issues";
 import { Again, Ask, Copy, More, Out, Pen, Save, Search, Trash, Waves } from "../components/icons";
 import { Copied, Swap, Tells, useMoment } from "../components/parts";
-import { openSearch } from "../components/Search";
+import { finding, openSearch } from "../components/Search";
 import { titleOf } from "../components/Side";
 import { Button, cx, Editable, MenuItem, MenuLine, Notice, Popover } from "../components/ui";
 import { api, meetings, type Brief, type Meeting, type Progress } from "../lib/api";
 import { day, length, names, time } from "../lib/format";
 import { useBriefs, useMeeting, useNow } from "../lib/live";
-import { fade, lands, quick, rise, soft } from "../lib/move";
+import { fade, hazy, lands, quick, rise, soft } from "../lib/move";
 import { useNav, type Route } from "../lib/nav";
 import { computer, keys } from "../lib/platform";
 import { hint, open as play, points, shut, toggle } from "../lib/player";
@@ -63,6 +63,7 @@ export function MeetingPage({ id, line }: { id: string; line?: number }) {
 }
 
 function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number }) {
+  const { route } = useNav();
   const is = m.state === "recording";
   const b = useBrief(m);
   const [tab, setTab] = useState<Tab>(is || line !== undefined ? "words" : "summary");
@@ -96,7 +97,7 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
   useEffect(() => {
     if (!first.current && line !== undefined) toLine(line);
     first.current = false;
-  }, [line]);
+  }, [route]);
   const choose = (t: Tab) => {
     setTab(t);
     setQuery(null);
@@ -131,7 +132,7 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
   }, [m.lines.length, is, seeking]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key !== " " || e.metaKey || e.ctrlKey || e.altKey || is || !m.sound) return;
+      if (e.key !== " " || e.metaKey || e.ctrlKey || e.altKey || is || !m.sound || finding.value) return;
       if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable], dialog, .sheet, .box") || (e.target as HTMLElement).matches("button:not(.row, .way), [role=button]")) return;
       e.preventDefault();
       toggle();
@@ -202,7 +203,7 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
                   </button>
                 </Tells>
               )}
-              {!is && m.lines.length > 0 && <Share m={m} />}
+              {!is && (m.lines.length > 0 || !!m.notes.trim()) && <Share m={m} />}
               <Menu m={m} is={is} open={setDialog} rename={() => name.current?.focus()} pick={setPicked} />
             </>
           )}
@@ -251,7 +252,15 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
             <motion.div key={view} initial={{ opacity: 0, x: side || 0 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, transition: { duration: 0.06 } }} transition={{ ...soft, opacity: { duration: 0.16, ease: "easeOut" } }}>
               {view === "live-words" && <LiveWords m={m} scroll={scroll} />}
               {view === "live-notes" && <Notes m={m} change={change} live />}
-              {view === "writes" && work && <Writing work={work} part={part} />}
+              {view === "writes" && work && (
+                <>
+                  <Writing work={work} part={part} />
+                  <motion.section {...rise(1)}>
+                    <h2>Your notes</h2>
+                    <Notes m={m} change={change} />
+                  </motion.section>
+                </>
+              )}
               {view === "summary" && (
                 <>
                   {unsummed && <Unwritten onWrite={() => setDialog("rewrite")} />}
@@ -263,7 +272,7 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
                   </motion.section>
                 </>
               )}
-              {view === "words" && (m.lines.length ? <Words m={m} scroll={scroll} query={query ?? ""} show={show} more={m.state === "transcribing"} /> : work && !hitch ? <Writing work={work} part={part} /> : !m.trouble && <p className="hint">Nobody said anything.</p>)}
+              {view === "words" && (m.lines.length ? <Words m={m} scroll={scroll} query={query ?? ""} show={show} more={m.state === "transcribing"} /> : work ? !hitch && <Writing work={work} part={part} /> : !m.trouble && <p className="hint">Nobody said anything.</p>)}
             </motion.div>
           </AnimatePresence>
         </article>
@@ -341,7 +350,7 @@ function About({ m, is }: { m: Meeting; is: boolean }) {
       )}
       <AnimatePresence initial={false} mode="popLayout">
         {unknown && (
-          <motion.span key={`${m.id}${unknown.c.name}`} style={{ originX: 0 }} exit={{ opacity: 0, scale: 0.9, filter: "blur(5px)", transition: { duration: 0.17 } }}>
+          <motion.span key={`${m.id}${unknown.c.name}`} style={{ originX: 0 }} exit={{ opacity: 0, scale: 0.9, ...hazy(5), transition: { duration: 0.17 } }}>
             <Who m={m} who={unknown.i} className="who-is">
               Who is {unknown.c.name}?
             </Who>
@@ -423,12 +432,14 @@ function Share({ m }: { m: Meeting }) {
                 Copy summary
               </MenuItem>
             )}
-            <MenuItem icon={<Copy />} onClick={item(() => copy("transcript"))}>
-              Copy transcript
-            </MenuItem>
-            {m.summary && (
+            {m.lines.length > 0 && (
+              <MenuItem icon={<Copy />} onClick={item(() => copy("transcript"))}>
+                Copy transcript
+              </MenuItem>
+            )}
+            {(m.summary || m.notes.trim()) && (
               <MenuItem icon={<Copy />} onClick={item(() => copy("everything"))}>
-                Copy everything
+                {m.summary || m.lines.length ? "Copy everything" : "Copy notes"}
               </MenuItem>
             )}
             <MenuLine />
