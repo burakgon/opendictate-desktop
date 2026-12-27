@@ -5,6 +5,8 @@
 //! or the computer crashes, the recording is still there and the work goes on from where it was.
 
 pub mod across;
+#[cfg(not(target_os = "windows"))]
+pub mod ask;
 pub mod calls;
 pub mod capture;
 pub mod commands;
