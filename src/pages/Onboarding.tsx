@@ -251,7 +251,10 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   if (gpt?.signing_in) asked.current = true;
   // Whoever has just signed in is told what the plan is used for. Then it goes on.
   useEffect(() => {
-    if (step === "text" && !asks && asked.current && signedIn && gpt.welcomed) next();
+    if (step !== "text" || asks || !asked.current || !signedIn || !gpt.welcomed) return;
+    // Only this once: whoever comes back to this page stays on it.
+    asked.current = false;
+    next();
   }, [step, asks, signedIn, gpt?.welcomed]);
   const tidies = () => {
     update((s) => void (s.dictation.polish = true));
