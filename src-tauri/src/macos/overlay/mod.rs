@@ -28,13 +28,15 @@ use std::{
 };
 
 use block2::RcBlock;
-use objc2::{define_class, msg_send, rc::Retained, sel, MainThreadMarker, MainThreadOnly};
+use objc2::{define_class, msg_send, rc::Retained, runtime::AnyObject, sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSBackingStoreType, NSColor, NSEvent, NSFont, NSPanel, NSScreen, NSStatusWindowLevel, NSView,
-    NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask, NSWorkspace,
+    NSAccessibility, NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification, NSAccessibilityButtonRole,
+    NSAccessibilityPostNotificationWithUserInfo, NSAccessibilityPriorityKey, NSAccessibilityPriorityLevel, NSAccessibilityStaticTextRole,
+    NSApplication, NSBackingStoreType, NSColor, NSEvent, NSFont, NSPanel, NSScreen, NSStatusWindowLevel, NSView, NSWindowAnimationBehavior,
+    NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_core_foundation::{CGAffineTransform, CGFloat, CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer};
+use objc2_foundation::{NSDictionary, NSNumber, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer};
 use objc2_quartz_core::{CADisplayLink, CALayer, CATransaction};
 
 use self::{
@@ -343,10 +345,13 @@ define_class!(
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, _event: &NSEvent) {
-            let act = HUD.with(|h| h.borrow_mut().as_mut().and_then(Hud::clicked));
-            if let (Some(act), Some(f)) = (act, ON_CLICK.get()) {
-                f(act);
-            }
+            wanted(Hud::clicked);
+        }
+
+        /// The same for VoiceOver, which has no mouse.
+        #[unsafe(method(accessibilityPerformPress))]
+        fn press(&self) -> bool {
+            wanted(Hud::press)
         }
 
         /// The screen wants another picture.
@@ -367,6 +372,14 @@ impl StripView {
 
 type OnClick = Box<dyn Fn(Act) + Send + Sync>;
 static ON_CLICK: OnceLock<OnClick> = OnceLock::new();
+
+/// Does what somebody wants, if there is something to do.
+fn wanted(what: fn(&mut Hud) -> Option<Act>) -> bool {
+    let act = HUD.with(|h| h.borrow_mut().as_mut().and_then(what));
+    let (Some(act), Some(f)) = (act, ON_CLICK.get()) else { return false };
+    f(act);
+    true
+}
 
 /// What asks for the next picture.
 enum Clock {
@@ -633,12 +646,8 @@ impl Hud {
         });
     }
 
-    /// Puts the panel at the bottom (or top) centre of the screen the mouse is on.
-    fn place(&mut self) {
-        let Some(mtm) = MainThreadMarker::new() else { return };
-        let mouse = NSEvent::mouseLocation();
-        let screens = NSScreen::screens(mtm);
-        let Some(screen) = screens.iter().find(|s| holds(&s.frame(), mouse)).or_else(|| NSScreen::mainScreen(mtm)) else { return };
+    /// Puts the panel at the bottom (or top) centre of a screen.
+    fn place(&mut self, screen: &NSScreen) {
         let vf = screen.visibleFrame();
         let x = (vf.origin.x + (vf.size.width - PANEL.width) / 2.0).round();
         let y = match self.position {
@@ -651,12 +660,17 @@ impl Hud {
     }
 
     fn show(&mut self, position: OverlayPosition) {
-        if self.visible && position == self.position {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        // Where the mouse is, somebody works.
+        let mouse = NSEvent::mouseLocation();
+        let Some(screen) = NSScreen::screens(mtm).iter().find(|s| holds(&s.frame(), mouse)).or_else(|| NSScreen::mainScreen(mtm)) else { return };
+        // It may be there from before, but on another screen, or on one that is gone.
+        let here = self.panel.screen().is_some_and(|s| s.frame() == screen.frame());
+        if self.visible && here && position == self.position {
             return;
         }
         self.position = position;
-        self.place();
-        let Some(mtm) = MainThreadMarker::new() else { return };
+        self.place(&screen);
         self.day = !NSApplication::sharedApplication(mtm).effectiveAppearance().name().to_string().contains("Dark");
         if !self.visible {
             self.visible = true;
@@ -671,8 +685,28 @@ impl Hud {
         if self.story.voice.doing == Doing::Listen && self.story.voice.t == 0.0 {
             self.hints = 0.0;
         }
-        let says = self.story.note.as_ref().map(|n| format!("{} {}", n.title, n.detail)).or_else(|| status.message.clone());
-        self.view.setAccessibilityLabel(says.map(|s| NSString::from_str(&s)).as_deref());
+        self.aloud(status);
+    }
+
+    /// For VoiceOver. It reads aloud at once what there is to read: whoever doesn't see the strip won't look for it.
+    fn aloud(&self, status: &Status) {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let note = Note::of(status);
+        let text = note.as_ref().map(|n| format!("{} {}", n.title, n.detail).trim().to_string()).or_else(|| status.message.clone()).unwrap_or_default();
+        let does = note.as_ref().and_then(|n| n.does.as_ref()).map(|(name, _)| NSString::from_str(&format!("{text} {name}")));
+        let text = NSString::from_str(&text);
+        // SAFETY: a text and a number are what AppKit wants there.
+        unsafe {
+            self.view.setAccessibilityElement(!text.is_empty());
+            self.view.setAccessibilityRole(Some(if does.is_some() { NSAccessibilityButtonRole } else { NSAccessibilityStaticTextRole }));
+            self.view.setAccessibilityLabel(does.as_deref());
+            self.view.setAccessibilityValue(does.is_none().then_some(&text));
+            if note.is_some() {
+                let high = NSNumber::new_isize(NSAccessibilityPriorityLevel::High.0);
+                let info = NSDictionary::from_slices::<NSString>(&[NSAccessibilityAnnouncementKey, NSAccessibilityPriorityKey], &[&text as &AnyObject, &high]);
+                NSAccessibilityPostNotificationWithUserInfo(&NSApplication::sharedApplication(mtm), NSAccessibilityAnnouncementRequestedNotification, Some(&info));
+            }
+        }
     }
 
     fn clicked(&mut self) -> Option<Act> {
@@ -681,12 +715,17 @@ impl Hud {
             return (x <= INSET + self.cancels() + GAP).then_some(Act::Cancel);
         }
         let closes = self.told.as_ref().is_some_and(|t| t.close.as_ref().is_some_and(|b| b.holds(x)));
+        self.press().filter(|_| !closes)
+    }
+
+    /// What the button on it does.
+    fn press(&mut self) -> Option<Act> {
         let (_, act) = self.story.note.as_mut()?.does.take()?;
         // The strip goes on to show how it is getting on.
         if act != Act::Retry {
             self.story.away();
         }
-        (!closes).then_some(act)
+        Some(act)
     }
 
     fn wake(&mut self) {

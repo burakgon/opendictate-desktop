@@ -125,6 +125,12 @@ pub fn open_privacy_settings(pane: &str) -> anyhow::Result<()> {
     }
 }
 
+/// Whether the windows are on Wayland. With `GDK_BACKEND=x11` they aren't, even if the desktop is.
+#[cfg(target_os = "linux")]
+pub fn on_wayland() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some() && !std::env::var("GDK_BACKEND").is_ok_and(|b| b.starts_with("x11"))
+}
+
 /// Whether the processor draws the screen: in many virtual machines, and where there is no driver for
 /// the graphics card.
 #[cfg(target_os = "linux")]
@@ -155,11 +161,12 @@ fn graphics_driver() -> Option<String> {
     const WAYLAND: c_uint = 0x31D8;
     const X11: c_uint = 0x31D5;
     const EXTENSIONS: c_int = 0x3055;
-    let platform = if std::env::var_os("WAYLAND_DISPLAY").is_some() { WAYLAND } else { X11 };
+    let platform = if on_wayland() { WAYLAND } else { X11 };
     // SAFETY: the functions are declared as in EGL/egl.h and EGL/eglext.h. The display is closed after
     // the texts have been copied, and nobody else has it.
     unsafe {
-        let egl = Library::new("libEGL.so.1").ok()?;
+        // It stays: the driver may still have something running.
+        let egl = std::mem::ManuallyDrop::new(Library::new("libEGL.so.1").ok()?);
         let open: Symbol<unsafe extern "C" fn(c_uint, *mut c_void, *const isize) -> Display> = egl.get(b"eglGetPlatformDisplay\0").ok()?;
         let initialize: Symbol<unsafe extern "C" fn(Display, *mut c_int, *mut c_int) -> c_uint> = egl.get(b"eglInitialize\0").ok()?;
         let query: Symbol<unsafe extern "C" fn(Display, c_int) -> *const c_char> = egl.get(b"eglQueryString\0").ok()?;
@@ -175,8 +182,6 @@ fn graphics_driver() -> Option<String> {
         let name = if tells { find(c"eglGetDisplayDriverName".as_ptr()) } else { std::ptr::null_mut() };
         let name = (!name.is_null()).then(|| std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Display) -> *const c_char>(name)).and_then(|name| text(name(display)));
         close(display);
-        // The driver may still have something running.
-        std::mem::forget(egl);
         name
     }
 }
