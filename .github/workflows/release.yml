@@ -25,14 +25,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          version="${TAG#v}"
-          # This version's section of the changelog (without its heading).
-          awk -v v="$version" 'index($0, "## [" v "]") == 1 { f = 1; next } /^## \[/ && f { exit } f' CHANGELOG.md > notes.md
-          [ -s notes.md ] || echo "See the [changelog](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)." > notes.md
-          printf '\nInstallation notes: see the [README](https://github.com/%s#installing). OpenDictate %s and later update themselves.\n' "${{ github.repository }}" "$version" >> notes.md
+          scripts/release-page.sh "$TAG" > page.md
           id=$(gh api "repos/${{ github.repository }}/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -1)
           if [ -z "$id" ]; then
-            id=$(gh api "repos/${{ github.repository }}/releases" -f tag_name="$TAG" -f name="OpenDictate $TAG" -F draft=true -F body=@notes.md --jq .id)
+            id=$(gh api "repos/${{ github.repository }}/releases" -f tag_name="$TAG" -f name="OpenDictate ${TAG#v}" -F draft=true -F body=@page.md --jq .id)
           fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
@@ -188,10 +184,12 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - name: Write latest.json
+      - name: Name the files and write latest.json
         env:
           TAG: ${{ github.ref_name }}
-        run: scripts/latest-json.sh "$TAG"
+        run: |
+          scripts/name-files.sh "$TAG"
+          scripts/latest-json.sh "$TAG"
       # "legacy": the newest version becomes the latest release, also when an older tag is rebuilt.
       - name: Publish
         run: gh api -X PATCH "repos/${{ github.repository }}/releases/${{ needs.create-release.outputs.release_id }}" -F draft=false -f make_latest=legacy --jq '.html_url'
