@@ -1,0 +1,39 @@
+#!/bin/sh
+# Starts OpenDictate from its AppImage.
+#
+# A current GTK and WebKit of the computer's own are better than those in here: they know its graphics chip and its
+# fonts, and don't grow old. Whether they will do, OpenDictate says itself (src-tauri/src/appimage.rs): if one of them is
+# missing, it doesn't even get that far.
+#
+# OPENDICTATE_LIBRARIES=own or =system decides without asking.
+
+here=${APPDIR:-$(dirname "$(readlink -f "$0")")}
+export APPDIR="$here"
+program=$here/usr/bin/opendictate
+
+case ${OPENDICTATE_LIBRARIES:-} in
+  own) own=yes ;;
+  system) own= ;;
+  *) if "$program" --fits @WEBKIT@ >/dev/null 2>&1; then own=; else own=yes; fi ;;
+esac
+
+if [ -n "$own" ]; then
+  lib=$here/usr/lib
+  export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  export XDG_DATA_DIRS="$here/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  export GSETTINGS_SCHEMA_DIR="$here/usr/share/glib-2.0/schemas"
+  export GIO_MODULE_DIR="$lib/gio/modules"
+  export GTK_DATA_PREFIX="$here"
+  export GTK_EXE_PREFIX="$here/usr"
+  export GTK_PATH="$lib/gtk-3.0"
+  export GTK_IM_MODULE_FILE="$lib/gtk-3.0/3.0.0/immodules.cache"
+  export GDK_PIXBUF_MODULE_FILE="$lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+  # What plays the sound of a meeting. Its list of parts is made anew each time, because they are never in the same place.
+  export GST_PLUGIN_SYSTEM_PATH_1_0="$lib/gstreamer-1.0"
+  export GST_REGISTRY_FORK=no
+  export GST_REGISTRY_1_0="${XDG_CACHE_HOME:-$HOME/.cache}/io.github.burakgon.OpenDictate/gstreamer.bin"
+  # WebKit looks for its other programs from here (Tauri has changed the paths in it).
+  cd "$here/usr" || exit
+fi
+
+exec "$program" "$@"

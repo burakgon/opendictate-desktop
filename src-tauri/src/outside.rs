@@ -14,6 +14,9 @@ use tauri_plugin_opener::OpenerExt;
 
 /// To start a program of the system's.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
+    // Not every distribution has the few small ones that are asked for, and then those that come along will do.
+    #[cfg(target_os = "linux")]
+    let program = brought_along(program.as_ref()).unwrap_or_else(|| program.as_ref().to_owned());
     #[allow(unused_mut)]
     let mut command = Command::new(program);
     #[cfg(target_os = "linux")]
@@ -24,6 +27,18 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
         };
     }
     command
+}
+
+/// Where a program is that the computer doesn't have, and the AppImage has.
+#[cfg(target_os = "linux")]
+fn brought_along(name: &OsStr) -> Option<OsString> {
+    use std::path::Path;
+    if Path::new(name).components().count() != 1 {
+        return None;
+    }
+    let ours = crate::appimage::brought(Path::new(name)).filter(|p| p.is_file())?;
+    let theirs = std::env::split_paths(&std::env::var_os("PATH")?).any(|dir| dir.join(name).is_file());
+    (!theirs).then(|| ours.into_os_string())
 }
 
 /// Opens a page in the browser.
@@ -54,11 +69,25 @@ pub fn leave() {
     }
 }
 
+#[cfg(target_os = "linux")]
+static OURS: parking_lot::Mutex<Vec<&str>> = parking_lot::Mutex::new(Vec::new());
+
+/// Sets a variable that is only meant for OpenDictate and its own windows, unless the user has set it.
+#[cfg(target_os = "linux")]
+pub fn set_for_us(name: &'static str, value: &str) {
+    if std::env::var_os(name).is_none() {
+        std::env::set_var(name, value);
+        OURS.lock().push(name);
+    }
+}
+
 /// Variables that have to have another value for programs of the system's, or none.
 #[cfg(target_os = "linux")]
 fn changes() -> Vec<(OsString, Option<String>)> {
     let place = std::env::var("APPDIR").unwrap_or_default();
-    if place.is_empty() { Vec::new() } else { without(&place, std::env::vars_os()) }
+    let mut changes = if place.is_empty() { Vec::new() } else { without(&place, std::env::vars_os()) };
+    changes.extend(OURS.lock().iter().map(|name| (name.into(), None)));
+    changes
 }
 
 /// `place`: where the AppImage is mounted. Most of these variables are lists, and what was in them
@@ -66,7 +95,7 @@ fn changes() -> Vec<(OsString, Option<String>)> {
 #[cfg(any(target_os = "linux", test))]
 fn without(place: &str, vars: impl Iterator<Item = (OsString, OsString)>) -> Vec<(OsString, Option<String>)> {
     vars.filter_map(|(name, value)| {
-        if ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "GTK_THEME"].iter().any(|own| name == *own) {
+        if ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "GST_REGISTRY_1_0", "GST_REGISTRY_FORK"].iter().any(|own| name == *own) {
             return Some((name, None));
         }
         let parts = value.to_str()?.split(':');
@@ -93,7 +122,7 @@ mod tests {
             ("ARGV0", "OpenDictate.AppImage"),
             ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus"),
             ("GDK_PIXBUF_MODULE_FILE", "/tmp/.mount_OpenDi1//usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"),
-            ("GTK_THEME", "Adwaita:light"),
+            ("GST_REGISTRY_FORK", "no"),
             ("HOME", "/home/ada"),
             ("LD_LIBRARY_PATH", "/tmp/.mount_OpenDi1/usr/lib/:/tmp/.mount_OpenDi1/usr/lib64/:"),
             ("PATH", "/tmp/.mount_OpenDi1/usr/bin/:/tmp/.mount_OpenDi1/bin/:/home/ada/bin:/usr/bin"),
@@ -106,7 +135,7 @@ mod tests {
             ("APPIMAGE", None),
             ("ARGV0", None),
             ("GDK_PIXBUF_MODULE_FILE", None),
-            ("GTK_THEME", None),
+            ("GST_REGISTRY_FORK", None),
             ("LD_LIBRARY_PATH", None),
             ("PATH", Some("/home/ada/bin:/usr/bin")),
             ("PYTHONHOME", None),

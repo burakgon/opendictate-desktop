@@ -33,7 +33,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev patchelf
+          sudo apt-get install -y $(cat packaging/linux/needs.txt)
       - uses: ./.github/actions/engine
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -57,12 +57,13 @@ jobs:
         shell: bash
         run: |
           case "$RUNNER_OS" in
-            Linux) bundles=deb,rpm,appimage ;;
+            Linux) bundles=appimage ;;
             macOS) bundles=app ;;
             Windows) bundles=nsis,msi ;;
           esac
           npx tauri build --debug --bundles "$bundles"
           ls -lR src-tauri/engine-libs 2>/dev/null || true
+          if [ "$RUNNER_OS" = Linux ]; then packaging/linux/appimage.sh --debug; fi
       - name: Unpack
         shell: bash
         run: |
@@ -70,11 +71,10 @@ jobs:
           bundle=../src-tauri/target/debug/bundle
           case "$RUNNER_OS" in
             Linux)
-              dpkg -x $bundle/deb/*.deb deb
-              $bundle/appimage/*.AppImage --appimage-extract >/dev/null
-              ls -l $bundle/deb/*.deb $bundle/rpm/*.rpm $bundle/appimage/*.AppImage deb/usr/bin deb/usr/lib/OpenDictate squashfs-root/usr/lib
-              ls {deb,squashfs-root}/usr/lib/OpenDictate/THIRD-PARTY.md
-              echo "ENGINES=$PWD/deb/usr/bin/opendictate-engine $PWD/squashfs-root/usr/bin/opendictate-engine" >> "$GITHUB_ENV"
+              $bundle/OpenDictate-x86_64.AppImage --appimage-extract >/dev/null
+              ls -l $bundle/*.AppImage squashfs-root squashfs-root/usr/{bin,lib,lib/OpenDictate,lib/gstreamer-1.0}
+              ls squashfs-root/usr/lib/OpenDictate/THIRD-PARTY.md
+              echo "ENGINES=$PWD/squashfs-root/usr/bin/opendictate-engine" >> "$GITHUB_ENV"
               ;;
             macOS)
               app=$(echo "$PWD"/$bundle/macos/*.app)

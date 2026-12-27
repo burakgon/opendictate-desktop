@@ -25,7 +25,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "app",
+      "dmg",
+      "nsis",
+      "msi",
+      "appimage"
+    ],
     "category": "Productivity",
     "shortDescription": "Dictate into any app, and get the record of your meetings",
     "longDescription": "OpenDictate turns speech into text. Tap a key to dictate into any app; hold it to say what should happen to the selected text. It also records meetings, on the computer or in the room, and writes down who said what, what was decided and who does what by when. Speech models can run on your own computer. For the rest it works with your ChatGPT plan, with OpenRouter, OpenAI, Groq, Mistral, Gemini or Anthropic, and with any OpenAI-compatible server, also one of your own.",
@@ -42,22 +48,6 @@
       "icons/icon.ico"
     ],
     "linux": {
-      "deb": {
-        "depends": [
-          "libgtk-layer-shell0"
-        ],
-        "recommends": [
-          "pulseaudio-utils"
-        ]
-      },
-      "rpm": {
-        "depends": [
-          "libgtk-layer-shell.so.0()(64bit)"
-        ],
-        "recommends": [
-          "pulseaudio-utils"
-        ]
-      },
       "appimage": {
         "bundleMediaFramework": false
       }

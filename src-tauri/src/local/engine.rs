@@ -198,7 +198,8 @@ impl Engine {
 
     fn start(&self, gpu: bool) -> Result<Running> {
         self.models.lock().clear();
-        let mut command = Command::new(&self.program);
+        // It has its own libraries, and wants the drivers of the computer.
+        let mut command = Command::from(crate::outside::command(&self.program));
         command.args(&self.first);
         if !gpu {
             command.arg(NO_GPU);

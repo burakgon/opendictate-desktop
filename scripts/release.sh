@@ -32,7 +32,6 @@ node -e '
   // The first `version = "…"` is the [package] version.
   edit("src-tauri/Cargo.toml", (s) => s.replace(/^version = "[^"]*"/m, `version = "${v}"`));
   edit("src-tauri/tauri.conf.json", (s) => JSON.stringify({ ...JSON.parse(s), version: v }, null, 2) + "\n");
-  edit("packaging/arch/PKGBUILD", (s) => s.replace(/^pkgver=.*$/m, `pkgver=${v}`));
 ' "$VERSION"
 (cd src-tauri && cargo update --workspace --quiet)
 
@@ -41,7 +40,7 @@ npm run build >/dev/null
 (cd src-tauri && cargo test --quiet >/dev/null)
 
 say "committing and tagging $TAG"
-git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json packaging/arch/PKGBUILD
+git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json
 git commit --quiet -m "Release $VERSION"
 git tag -a "$TAG" -m "OpenDictate $VERSION"
 git push --quiet origin main "$TAG"

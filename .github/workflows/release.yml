@@ -57,7 +57,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev patchelf
+          sudo apt-get install -y $(cat packaging/linux/needs.txt)
       - uses: ./.github/actions/engine
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -135,7 +135,20 @@ jobs:
           else
             echo "::warning::No notarization secrets (APPLE_API_* or APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID): the macOS build is signed but not notarized."
           fi
+      # One file, and it is made in our own way (see packaging/linux/appimage.sh).
+      - name: Linux
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npx tauri build --bundles appimage
+          packaging/linux/appimage.sh
+          gh release upload "$TAG" src-tauri/target/release/bundle/OpenDictate-x86_64.AppImage* --clobber
       - uses: tauri-apps/tauri-action@v0
+        if: runner.os != 'Linux'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

@@ -234,70 +234,97 @@ pub fn fix_permissions(_include_input_group: bool) -> anyhow::Result<String> {
     Ok("Nothing to fix on this platform.".into())
 }
 
-/// Desktop portals identify host apps by their `.desktop` file. Make sure one named after our
-/// app id exists (packages ship `opendictate.desktop`; AppImages and dev builds ship none).
+/// The entry in the menu of applications. Without one, the desktop doesn't know whose the window is, and the portals
+/// don't know who asks. An AppImage has none until it makes it.
 #[cfg(target_os = "linux")]
 pub fn ensure_desktop_entry() {
-    use std::{fs, path::PathBuf};
-
-    const APP_ID: &str = crate::hotkeys::portal_backend::APP_ID;
-    let file_name = format!("{APP_ID}.desktop");
-    let home = match std::env::var_os("HOME") {
-        Some(h) => PathBuf::from(h),
-        None => return,
+    use std::{
+        fs,
+        path::{Path, PathBuf},
     };
-    let data_home = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
-    let data_dirs: Vec<PathBuf> = std::env::var("XDG_DATA_DIRS")
+
+    const ID: &str = crate::hotkeys::portal_backend::APP_ID;
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
+    let share = std::env::var_os("XDG_DATA_HOME").map_or_else(|| home.join(".local/share"), PathBuf::from);
+    let entries = share.join("applications");
+    let mounted = std::env::var("APPDIR").ok().filter(|d| !d.is_empty());
+    let of_the_system: Vec<PathBuf> = std::env::var("XDG_DATA_DIRS")
         .unwrap_or_else(|_| "/usr/local/share:/usr/share".into())
         .split(':')
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
+        .filter(|d| !d.is_empty() && !mounted.as_ref().is_some_and(|m| d.starts_with(m)))
+        .map(|d| Path::new(d).join("applications"))
         .collect();
+    let there = |name: &str| of_the_system.iter().any(|d| d.join(name).exists());
+    let read = |file: &Path| fs::read_to_string(file).unwrap_or_default();
+    let write = |file: &Path, bytes: &[u8]| {
+        if fs::read(file).is_ok_and(|now| now == bytes) {
+            return;
+        }
+        let _ = file.parent().map(fs::create_dir_all);
+        if let Err(e) = fs::write(file, bytes) {
+            log::warn!("{}: {e}", file.display());
+        }
+    };
 
-    let exe = std::env::var_os("APPIMAGE")
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_exe().ok())
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|| "opendictate".into());
-
-    let target = data_home.join("applications").join(&file_name);
-    // A system-wide entry with our id wins. Remove a stale one we generated earlier (e.g. from
-    // an AppImage or a dev build) so it doesn't shadow the packaged entry.
-    if data_dirs.iter().any(|d| d.join("applications").join(&file_name).exists()) {
-        if fs::read_to_string(&target).map(|t| t.contains("X-OpenDictate-Generated=true")).unwrap_or(false) {
-            let _ = fs::remove_file(&target);
+    let ours = entries.join(format!("{ID}.desktop"));
+    let appimage = crate::appimage::file();
+    if appimage.is_none() && there(&format!("{ID}.desktop")) {
+        if read(&ours).contains(MADE_BY_US) {
+            let _ = fs::remove_file(&ours);
         }
         return;
     }
-    let packaged = data_dirs
-        .iter()
-        .any(|d| d.join("applications/opendictate.desktop").exists() || d.join("applications/OpenDictate.desktop").exists());
-
-    if let Ok(existing) = fs::read_to_string(&target) {
-        let ours = existing.contains("X-OpenDictate-Generated=true");
-        let same_exe = existing.contains(&format!("Exec=\"{exe}\""));
-        if !ours || same_exe {
-            return;
+    // Until 0.5 there were packages. While one is still installed, the menu would have two of them.
+    const OF_PACKAGES: [&str; 2] = ["OpenDictate.desktop", "opendictate.desktop"];
+    for name in OF_PACKAGES {
+        let shade = entries.join(name);
+        if appimage.is_some() && there(name) && !shade.exists() {
+            write(&shade, format!("[Desktop Entry]\nType=Application\nName=OpenDictate\nHidden=true\n{MADE_BY_US}\n").as_bytes());
+        } else if !there(name) && read(&shade).contains(MADE_BY_US) {
+            let _ = fs::remove_file(&shade);
         }
     }
+    if ours.exists() && !read(&ours).contains(MADE_BY_US) {
+        return;
+    }
 
-    let icon_dir = data_home.join("icons/hicolor/128x128/apps");
-    let icon_path = icon_dir.join(format!("{APP_ID}.png"));
-    if !icon_path.exists() {
-        let _ = fs::create_dir_all(&icon_dir);
-        let _ = fs::write(&icon_path, include_bytes!("../icons/128x128.png"));
+    let Some(program) = appimage.clone().or_else(|| std::env::current_exe().ok()) else { return };
+    let program = program.display().to_string();
+    // Somebody else may have made one already: a program that looks after AppImages, or a package.
+    let others = fs::read_dir(&entries).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| *p != ours && p.extension().is_some_and(|e| e == "desktop"));
+    let known = if appimage.is_some() { others.map(|p| read(&p)).any(|t| t.contains(&program)) } else { OF_PACKAGES.iter().any(|name| there(name)) };
+    write(&ours, entry(&program, ID, known).as_bytes());
+    for (size, picture) in [("128x128", &include_bytes!("../icons/128x128.png")[..]), ("256x256", &include_bytes!("../icons/128x128@2x.png")[..])] {
+        write(&share.join(format!("icons/hicolor/{size}/apps/{ID}.png")), picture);
     }
-    let entry = format!(
-        "[Desktop Entry]\nType=Application\nName=OpenDictate\nGenericName=Voice Dictation\nComment=Voice dictation and voice commands for your desktop\nExec=\"{exe}\" %U\nIcon={APP_ID}\nTerminal=false\nCategories=Utility;Accessibility;\nKeywords=dictation;speech;voice;transcription;whisper;\nStartupWMClass=opendictate\nNoDisplay={}\nX-OpenDictate-Generated=true\n",
-        if packaged { "true" } else { "false" }
+}
+
+#[cfg(any(target_os = "linux", test))]
+const MADE_BY_US: &str = "X-OpenDictate-Generated=true";
+
+#[cfg(any(target_os = "linux", test))]
+fn entry(program: &str, id: &str, hidden: bool) -> String {
+    let mut exec = String::from("\"");
+    for c in program.chars() {
+        match c {
+            // Each backslash is there twice, as in every text of such a file.
+            '"' | '`' | '$' => exec.extend(["\\\\", c.encode_utf8(&mut [0; 4])]),
+            '\\' => exec.push_str("\\\\\\\\"),
+            '%' => exec.push_str("%%"),
+            c => exec.push(c),
+        }
+    }
+    exec.push('"');
+    let hidden = if hidden { "NoDisplay=true\n" } else { "" };
+    let mut text = format!(
+        "[Desktop Entry]\nType=Application\nName=OpenDictate\nGenericName=Dictation\nComment=Dictate into any app, and get the record of your meetings\n\
+         Exec={exec} %U\nIcon={id}\nTerminal=false\nCategories=Utility;Accessibility;\nKeywords=dictation;speech;voice;transcription;meeting;notes;whisper;\n\
+         StartupWMClass=opendictate\nActions=dictate;meeting;settings;\n{hidden}{MADE_BY_US}\n"
     );
-    if let Some(dir) = target.parent() {
-        let _ = fs::create_dir_all(dir);
+    for (action, name, asks) in [("dictate", "Start Dictating", "toggle"), ("meeting", "Record Meeting", "meeting"), ("settings", "Settings", "show settings")] {
+        text += &format!("\n[Desktop Action {action}]\nName={name}\nExec={exec} {asks}\n");
     }
-    match fs::write(&target, entry) {
-        Ok(()) => log::info!("registered desktop entry {}", target.display()),
-        Err(e) => log::warn!("could not write {}: {e}", target.display()),
-    }
+    text
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -428,4 +455,21 @@ fn sleep_state(flags: u32) {
     }
     // SAFETY: takes flags only; applies to the calling thread.
     unsafe { SetThreadExecutionState(flags) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn makes_an_entry_for_the_menu_of_applications() {
+        let text = entry("/home/ada/.local/bin/opendictate", "io.example.App", false);
+        assert!(text.starts_with("[Desktop Entry]\nType=Application\nName=OpenDictate\n"));
+        assert!(text.contains("\nExec=\"/home/ada/.local/bin/opendictate\" %U\nIcon=io.example.App\n"));
+        assert!(text.contains("\n[Desktop Action meeting]\nName=Record Meeting\nExec=\"/home/ada/.local/bin/opendictate\" meeting\n"));
+        assert!(!text.contains("NoDisplay"));
+        assert!(entry("/opt/od", "io.example.App", true).contains("\nNoDisplay=true\n"));
+        // As the specification has it.
+        assert!(entry(r#"/home/ada/$5 100% "a"\b"#, "x", false).contains(r#"Exec="/home/ada/\\$5 100%% \\"a\\"\\\\b" %U"#));
+    }
 }

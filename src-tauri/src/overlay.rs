@@ -248,6 +248,7 @@ fn hide_window(app: &AppHandle) {
 mod linux {
     use std::{
         ffi::{c_int, c_short, c_ulong, c_ushort, c_void, CString},
+        path::PathBuf,
         sync::{
             atomic::{AtomicBool, Ordering::Relaxed},
             OnceLock,
@@ -272,8 +273,16 @@ mod linux {
     fn lib() -> Option<&'static LayerShell> {
         static LIB: OnceLock<Option<LayerShell>> = OnceLock::new();
         LIB.get_or_init(|| {
-            for name in ["libgtk-layer-shell.so.0", "libgtk-layer-shell.so"] {
-                if let Ok(lib) = unsafe { Library::new(name) } {
+            // The one of the computer goes with its GTK, and the one that comes along with ours.
+            let theirs = [PathBuf::from("libgtk-layer-shell.so.0"), PathBuf::from("libgtk-layer-shell.so")];
+            let ours = crate::appimage::brought("libgtk-layer-shell.so.0");
+            let mut all: Vec<PathBuf> = theirs.into_iter().chain(ours).collect();
+            if crate::appimage::on_its_own() {
+                all.reverse();
+            }
+            for name in all {
+                if let Ok(lib) = unsafe { Library::new(&name) } {
+                    log::debug!("overlay: {}", name.display());
                     return Some(LayerShell { lib });
                 }
             }

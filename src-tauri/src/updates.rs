@@ -53,6 +53,7 @@ pub enum Way {
     /// Whatever brought this one.
     Package,
     /// OpenDictate will, once it isn't run from the disk image it came in.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Moved,
 }
 
@@ -481,7 +482,7 @@ fn way() -> Way {
     #[cfg(target_os = "linux")]
     {
         let _ = program;
-        if std::env::var_os("APPIMAGE").is_some() { Way::Itself } else { Way::Package }
+        if crate::appimage::file().is_some() { Way::Itself } else { Way::Package }
     }
     #[cfg(target_os = "macos")]
     {
