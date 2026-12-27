@@ -84,7 +84,8 @@ export function lineAt(m: Pick<Meeting, "lines">, t: number): number {
 /** Who speaks at a moment, and how loud. */
 export function voiceAt(m: Meeting, t: number): { v: number; who: number } {
   const l = m.lines[lineAt(m, t)];
-  if (!l || t > l.end) return { v: 0, who: -1 };
+  // Before the first line there is nobody yet.
+  if (!l || t < l.start || t > l.end) return { v: 0, who: -1 };
   const p = (t - l.start) / Math.max(0.1, l.end - l.start);
   const loud = m.levels ? Math.max(0.35, kept(m.levels, t / lengthOf(m), t / lengthOf(m))) : 0.8;
   const v = Math.min(1, 1.25 * Math.sin(Math.PI * p ** 0.7) ** 0.7) * loud * Math.max(0.1, Math.min(1, (syllables(t, (l.speaker ?? 9) * 37) - 0.22) * 1.9));
