@@ -91,6 +91,13 @@ jobs:
               echo "ENGINES=$(cygpath -m "$dir")/opendictate-engine.exe" >> "$GITHUB_ENV"
               ;;
           esac
+      - name: Open it
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y xvfb x11-utils
+          for libraries in own system; do
+            packaging/linux/starts.sh src-tauri/target/debug/bundle/OpenDictate-x86_64.AppImage "$libraries"
+          done
       - name: Hear real speech
         shell: bash
         env:

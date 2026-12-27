@@ -496,11 +496,11 @@ export const Dictation: PageOf = {
           name: "From other apps",
           hint: isMac ? (
             <>
-              For Shortcuts, Raycast or a script: <Code>opendictate://toggle</Code> <Code>opendictate://command</Code> <Code>opendictate://meeting/call</Code> <Code>opendictate://meeting/stop</Code>
+              For Shortcuts, Raycast or a script: <Code>opendictate://toggle</Code> <Code>opendictate://command</Code> <Code>opendictate://meeting</Code>
             </>
           ) : (
             <>
-              For your desktop’s own shortcuts or a script: <Code>opendictate toggle</Code> <Code>opendictate command</Code> <Code>opendictate meeting call</Code> <Code>opendictate meeting stop</Code>
+              For your desktop’s own shortcuts or a script: <Code>opendictate toggle</Code> <Code>opendictate command</Code> <Code>opendictate meeting</Code>
             </>
           ),
           words: "automation script url raycast command line cli",

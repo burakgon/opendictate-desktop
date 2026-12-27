@@ -22,6 +22,21 @@ bundle=$PWD/src-tauri/target/$profile/bundle
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
+# Takes a file of this system along.
+brought=()
+bring() {
+  cp -L "$1" "$2"
+  brought+=("$1")
+}
+# Which package it belongs to. Debian's know their files by where they were before /lib became /usr/lib.
+package_of() {
+  local path
+  for path in "$1" "$(readlink -f "$1")" "/usr$1" "${1#/usr}"; do
+    if dpkg-query -S "$path" 2>/dev/null | cut -d : -f 1; then return; fi
+  done
+  echo "Nobody knows where $1 is from" >&2
+  return 1
+}
 
 app=$work/OpenDictate.AppDir
 lib=$app/usr/lib
@@ -52,33 +67,43 @@ tar -xzf "$work/layer-shell.tar.gz" -C "$work/layer-shell" --strip-components=1
 meson setup "$work/layer-shell/build" "$work/layer-shell" --buildtype=release -Dintrospection=false -Dvapi=false >/dev/null
 ninja -C "$work/layer-shell/build" --quiet
 install -s -m 755 "$work/layer-shell/build/src/libgtk-layer-shell.so.0" "$own/libgtk-layer-shell.so.0"
+mkdir -p "$app/usr/share/doc/gtk-layer-shell"
+cp "$work"/layer-shell/LICENSE* "$app/usr/share/doc/gtk-layer-shell/"
 
 say "GStreamer's parts for sound"
 plugins=$(dirname "$(ldconfig -p | awk '/libgstreamer-1\.0\.so\.0 .*x86-64/ && !p { p = $NF } END { print p }')")/gstreamer-1.0
 parts=(coreelements typefindfunctions playback app audioconvert audioresample volume audioparsers flac audiofx autodetect pulseaudio alsa)
 for part in "${parts[@]}"; do
   for name in "libgst$part.so" "libgst${part}_1.0.so"; do
-    [[ -e "$plugins/$name" ]] && cp -L "$plugins/$name" "$lib/gstreamer-1.0/"
+    if [[ -e "$plugins/$name" ]]; then bring "$plugins/$name" "$lib/gstreamer-1.0/"; fi
   done
   compgen -G "$lib/gstreamer-1.0/libgst$part*" >/dev/null || { echo "GStreamer has no $part here" >&2; exit 1; }
 done
 
 say "small programs that not every distribution has"
 for name in pactl parec xprop; do
-  cp -L "$(command -v $name)" "$own/$name"
+  bring "$(command -v $name)" "$own/$name"
 done
 
 # What all of these need and isn't here yet, except for what every computer has.
 everywhere='^(ld-linux.*|lib(c|m|dl|rt|pthread|resolv|util|stdc\+\+|gcc_s|asound|X11|X11-xcb|xcb|drm|gbm|GL|EGL|GLX|GLdispatch|OpenGL|wayland-client|z|expat|fontconfig|freetype|harfbuzz|fribidi|uuid|com_err|p11-kit|gpg-error|usb-1\.0))\.so.*$'
 for file in "$lib"/gstreamer-1.0/*.so "$own"/{pactl,parec,xprop}; do
   while read -r name path; do
-    [[ -e "$lib/$name" || "$name" =~ $everywhere ]] || cp -L "$path" "$lib/$name"
+    [[ -e "$lib/$name" || "$name" =~ $everywhere ]] || bring "$path" "$lib/$name"
   done < <(ldd "$file" | awk '$2 == "=>" && $3 ~ /^\// { print $1, $3 }')
   patchelf --set-rpath '$ORIGIN/..' "$file"
 done
 # Debian has the second half of PulseAudio's library in a folder of its own, where it isn't any more.
 for file in "$lib"/libpulse*.so* "$lib"/libsndfile.so*; do
   if [[ -e "$file" ]]; then patchelf --set-rpath '$ORIGIN' "$file"; fi
+done
+
+say "who made them, and under which licence"
+# Tauri has done that for what it brings along.
+for file in "${brought[@]}"; do
+  package=$(package_of "$file")
+  mkdir -p "$app/usr/share/doc/$package"
+  cp -L "/usr/share/doc/$package/copyright" "$app/usr/share/doc/$package/"
 done
 
 say "how it starts"
