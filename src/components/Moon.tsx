@@ -34,6 +34,12 @@ class Art {
   dark = 0.15;
   /** How the springs are: the stiffer, the more it follows a voice. */
   stiff = 170;
+  /** It is the star of commands, as in the strip. It turns over to become one, and goes on turning while it works. */
+  star = false;
+  turns = false;
+  private face = -1;
+  private fast = 0;
+  private spins = 0;
   private v: Float32Array;
   private d: Float32Array;
   private a: Float32Array;
@@ -69,6 +75,7 @@ class Art {
     if (!this.canvas) return;
     this.ink = rgb(getComputedStyle(this.canvas).color);
     this.since = performance.now();
+    if (this.face < 0) this.face = this.star ? 1 : 0;
     // What is there for the first time without coming in is simply there.
     for (let i = 0; i < this.rows; i++)
       if (this.v[i] < 0) {
@@ -118,6 +125,12 @@ class Art {
       }
       if (far > 0.02) busy = true;
     }
+    const side = this.star ? 1 : 0;
+    if (quiet) this.face = side;
+    this.fast += (95 * (side - this.face) - 15.2 * this.fast) * Math.min(dt, 0.03);
+    this.face += this.fast * Math.min(dt, 0.03);
+    this.spins = this.turns && !quiet ? (this.spins + dt * 0.62) % 1 : this.spins > 0 ? Math.min(1, this.spins + dt * 1.6) % 1 : 0;
+    if (Math.abs(side - this.face) + Math.abs(this.fast) > 0.01 || this.spins > 0) busy = true;
     this.paint();
     if (!busy) {
       this.off?.();
@@ -133,9 +146,11 @@ class Art {
     c.lineCap = "round";
     c.lineWidth = thick;
     const ink = this.ink.join(" ");
+    const over = Math.abs(Math.cos(this.face * Math.PI) * Math.cos(this.spins * Math.PI));
     for (let i = 0; i < n; i++) {
       const y = -r + ((i + 0.5) / n) * s;
-      const half = Math.max(0, Math.sqrt(r * r - y * y) - thick / 2);
+      const wide = this.face < 0.5 ? Math.sqrt(r * r - y * y) - thick / 2 : (1 - Math.abs(y / r) ** 0.7) ** (1 / 0.7) * r;
+      const half = Math.max(0, wide * over);
       const [a, b] = [r - half, r + half];
       const v = Math.max(0, Math.min(1, this.v[i]));
       c.strokeStyle = `rgb(${ink} / ${this.dark})`;
@@ -173,14 +188,17 @@ interface Props {
   tile?: boolean;
   /** A breath over it when the pointer comes. */
   blows?: boolean;
+  /** It is the star of commands, and whether it turns. */
+  star?: boolean;
+  turns?: boolean;
 }
-export function Moon({ size, rows = 9, goal, of, live = false, opens = false, step = 0.03, stiff = 170, dark = 0.15, tile, blows }: Props) {
+export function Moon({ size, rows = 9, goal, of, live = false, opens = false, step = 0.03, stiff = 170, dark = 0.15, tile, blows, star = false, turns = false }: Props) {
   const inner = tile ? size * 0.72 : size;
   const canvas = useRef<HTMLCanvasElement>(null);
   const kept = useRef<Art | null>(null);
   if (kept.current?.rows !== rows) kept.current = new Art(rows, inner, opens);
   const art = kept.current!;
-  Object.assign(art, { goal, live, step, stiff, dark });
+  Object.assign(art, { goal, live, step, stiff, dark, star, turns });
   useLayoutEffect(() => {
     art.attach(canvas.current!, inner);
     return () => art.leave();
@@ -190,7 +208,7 @@ export function Moon({ size, rows = 9, goal, of, live = false, opens = false, st
   useEffect(() => {
     if (first.current) first.current = false;
     else art.wake();
-  }, [of, live, art, day]);
+  }, [of, live, art, day, star, turns]);
   const picture = <canvas ref={canvas} style={{ width: inner, height: inner }} />;
   useEffect(() => {
     if (!blows) return;
@@ -224,6 +242,10 @@ const wave = (() => {
 export const listens =
   (level: () => number, colour?: string): Goal =>
   (i, n, t) => ({ v: 0.13 + Math.min(1, level() * 1.25) * (0.3 + 0.75 * wave(t * 4.6 + i * 0.83 + (i % 2) * 40)) * (1 - 0.12 * Math.abs((2 * i) / (n - 1) - 1)), colour });
+/** A star that is told what to do keeps its points, and shines with the voice. */
+export const shines =
+  (level: () => number, colour?: string): Goal =>
+  () => ({ v: 1, a: 0.6 + 0.4 * Math.min(1, level() * 1.3), colour });
 /** Light goes through it again and again. */
 export const writes =
   (colour?: string): Goal =>

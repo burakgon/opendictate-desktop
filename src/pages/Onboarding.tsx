@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } f
 import person from "../art/person.png";
 import { ContinueWithChatGpt, letChatGpt, useSignIn, Welcome } from "../components/ChatGpt";
 import { arrows } from "../components/controls";
+import { Glow } from "../components/Glow";
 import { Back, Keys, Mic } from "../components/icons";
 import { Logo } from "../components/logos";
 import { percent } from "../components/ModelPicker";
@@ -291,8 +292,8 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     <div ref={box} className={cx("setup", hello && "hello")}>
       <Welcome />
       <motion.div className="sky" data-tauri-drag-region initial={false} animate={{ height: `${hello ? 61 : sky}%` }} transition={soft}>
+        <Glow strong={hello} />
         <motion.span className="orb" initial={{ opacity: 0, scale: 1.12 }} animate={{ opacity: 1, scale: hello ? 1 : sky > 36 ? 0.5 : 0.38 }} transition={{ ...soft, stiffness: 210, damping: 27, opacity: { duration: 0.8 } }} aria-hidden="true">
-          <i className="shine" />
           <Moon size={300} rows={hello ? 21 : 15} goal={hello ? speaks : upTo(Math.min(1, lit))} of={hello ? "hello" : lit} live={hello} opens step={hello ? 0.035 : 0.02} dark={0.11} stiff={hello ? 60 : 120} />
         </motion.span>
         <AnimatePresence>

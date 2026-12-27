@@ -1,10 +1,10 @@
 /* The first start. The sky is dark by day as well. */
 
 .setup { position: absolute; z-index: 10; inset: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--pane); }
-.sky { position: relative; display: grid; place-items: center; flex: none; overflow: hidden; color: #fff; background: radial-gradient(60% 90% at 50% 62%, #232323, #0b0b0b 78%); box-shadow: inset 0 -1px 0 var(--hair); }
+.sky { position: relative; display: grid; place-items: center; flex: none; overflow: hidden; color: #fff; background: #0e0e0e; box-shadow: inset 0 -1px 0 var(--hair); }
 .orb { position: absolute; left: 50%; top: 50%; width: 300px; height: 300px; margin: -146px 0 0 -150px; display: grid; place-items: center; pointer-events: none; }
 .orb .moon { position: relative; color: #fff; }
-.shine { position: absolute; inset: -30%; border-radius: 50%; background: radial-gradient(rgb(255 255 255 / 0.13), transparent 66%); }
+.glow { position: absolute; left: 50%; top: 50%; width: 1200px; height: 1200px; margin: -596px 0 0 -600px; transition: opacity 0.8s; pointer-events: none; }
 .stands { position: absolute; left: 50%; bottom: -26px; height: 78%; translate: -46% 0; pointer-events: none; }
 .comes { position: absolute; bottom: 12px; font-size: 12.5px; color: #a6a6a6; font-variant-numeric: tabular-nums; }
 /* Beside the buttons of the window */
