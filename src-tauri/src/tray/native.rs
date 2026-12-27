@@ -17,6 +17,10 @@ const ID: &str = "main";
 static LAST: Mutex<Option<(Option<Shown>, Drawn)>> = Mutex::new(None);
 
 pub fn show(app: &AppHandle, shown: Option<Shown>) {
+    #[cfg(target_os = "macos")]
+    if press::OPEN.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let last = LAST.lock().clone();
     let drawn = Drawn::for_now(shown.as_ref().map_or(Look::Rests, |s| s.look));
     if last.as_ref().is_some_and(|(s, d)| *s == shown && *d == drawn) {
@@ -38,11 +42,18 @@ fn change(app: &AppHandle, before: Option<&Shown>, now: Option<&Shown>, drawn: &
     let Some(now) = now else {
         return there.map_or(Ok(()), |icon| icon.set_visible(false));
     };
-    let (icon, new) = match there {
-        Some(icon) => (icon, false),
-        None => (create(app, now)?, true),
+    // On a Mac one that was hidden comes back as a new one, without anything that was put on it.
+    let new = before.is_none();
+    let icon = match there {
+        Some(icon) => icon,
+        None => create(app)?,
     };
-    if !new && before.is_none_or(|b| b.menu != now.menu) {
+    if new {
+        icon.set_visible(true)?;
+        #[cfg(target_os = "macos")]
+        press::heed(app, &icon)?;
+    }
+    if before.is_none_or(|b| b.menu != now.menu) {
         icon.set_menu(Some(menu(app, &now.menu)?))?;
     }
     if new || was != Some(drawn) {
@@ -52,14 +63,11 @@ fn change(app: &AppHandle, before: Option<&Shown>, now: Option<&Shown>, drawn: &
     // How long it has been going on.
     #[cfg(target_os = "macos")]
     icon.set_title(now.beside.as_deref())?;
-    if !new && before.is_none() {
-        icon.set_visible(true)?;
-    }
     Ok(())
 }
 
-fn create(app: &AppHandle, now: &Shown) -> tauri::Result<TrayIcon> {
-    let builder = TrayIconBuilder::with_id(ID).menu(&menu(app, &now.menu)?);
+fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
+    let builder = TrayIconBuilder::with_id(ID);
     // On a Mac a click opens the menu, elsewhere the window.
     #[cfg(target_os = "macos")]
     let builder = builder.show_menu_on_left_click(true);
@@ -73,6 +81,67 @@ fn create(app: &AppHandle, now: &Shown) -> tauri::Result<TrayIcon> {
         })
     };
     builder.build(app)
+}
+
+/// The library opens the menu for the mouse. This is for the keyboard and for VoiceOver, which press the icon like a button.
+#[cfg(target_os = "macos")]
+mod press {
+    use std::{
+        cell::RefCell,
+        sync::atomic::{AtomicBool, Ordering},
+    };
+
+    use objc2::{define_class, msg_send, rc::Retained, runtime::AnyObject, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+    use objc2_foundation::NSObject;
+    use tauri::{tray::TrayIcon, AppHandle};
+
+    /// As long as the menu is open, the library allows nobody to change the icon. It is looked at again afterwards.
+    pub static OPEN: AtomicBool = AtomicBool::new(false);
+
+    thread_local! {
+        /// The button doesn't keep it. Main thread only.
+        static PRESS: RefCell<Option<Retained<Press>>> = const { RefCell::new(None) };
+    }
+
+    define_class!(
+        // SAFETY: NSObject has no subclassing requirements, and there is no Drop.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "OpenDictateIcon"]
+        #[ivars = AppHandle]
+        struct Press;
+
+        impl Press {
+            #[unsafe(method(press:))]
+            fn press(&self, _button: &AnyObject) {
+                let app = self.ivars();
+                let Some(icon) = app.tray_by_id(super::ID) else { return };
+                OPEN.store(true, Ordering::Relaxed);
+                let shown = icon.with_inner_tray_icon(|icon| icon.show_menu());
+                OPEN.store(false, Ordering::Relaxed);
+                if let Err(e) = shown {
+                    log::error!("the menu of the tray icon: {e}");
+                }
+                crate::tray::refresh(app);
+            }
+        }
+    );
+
+    pub fn heed(app: &AppHandle, icon: &TrayIcon) -> tauri::Result<()> {
+        let app = app.clone();
+        icon.with_inner_tray_icon(move |icon| {
+            let (Some(item), Some(mtm)) = (icon.ns_status_item(), MainThreadMarker::new()) else { return };
+            let Some(button) = item.button(mtm) else { return };
+            let press = Press::alloc(mtm).set_ivars(app);
+            // SAFETY: the init of NSObject, and a method that takes the button that was pressed.
+            let press: Retained<Press> = unsafe { msg_send![super(press), init] };
+            unsafe {
+                button.setTarget(Some(&press));
+                button.setAction(Some(sel!(press:)));
+            }
+            PRESS.set(Some(press));
+        })
+    }
 }
 
 /// Its items are handled by [`super::on_menu`], like those of the menu bar.
