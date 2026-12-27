@@ -14,7 +14,7 @@ import { clock } from "../../lib/format";
 import { isEnter } from "../../lib/keys";
 import { useLeaving } from "../../lib/leaving";
 import { quick, rise } from "../../lib/move";
-import { castOf, colourOf, inkOf, SOMEONE, type Cast } from "../../lib/people";
+import { castOf, colourOf, inkOf, SOMEONE, YOU, type Cast } from "../../lib/people";
 import { pause, player, points, seek } from "../../lib/player";
 import { failed } from "../../lib/say";
 import { castIn } from "../../lib/sound";
@@ -237,8 +237,11 @@ export function Summary({ m, change, onShow }: { m: Meeting; change: Change; onS
   const [all, setAll] = useState(false);
   const cast = useMemo(() => castIn(m), [m.speakers]);
   const placeOf = (owner: string | null) => m.speakers.findIndex((p) => p.label === owner);
-  /** Also those who weren't there. */
-  const castFor = (owner: string | null): Cast => (owner === null ? { ...SOMEONE, name: "Nobody yet" } : (cast[placeOf(owner)] ?? castOf([...m.speakers, { label: owner, known: true, me: false }])[m.speakers.length]));
+  /** Also those who weren't there, and the user when they only listened. */
+  const castFor = (owner: string | null): Cast => {
+    if (owner === null) return { ...SOMEONE, name: "Nobody yet" };
+    return cast[placeOf(owner)] ?? (owner === m.me ? YOU : castOf([...m.speakers, { label: owner, known: true, me: false }])[m.speakers.length]);
+  };
   const owners = [...new Set((s?.actions ?? []).map((a) => a.owner))].sort((a, b) => Number(castFor(b).me) - Number(castFor(a).me) || Number(a === null) - Number(b === null));
   const [sel, setSel] = useState<string | null | undefined>(undefined);
   if (!s) return null;
