@@ -262,7 +262,7 @@ fn open_url(app: &AppHandle, url: &str) {
 }
 
 /// The theme the user chose for the window, or none to follow the system. On Linux the page does this
-/// alone, because there the way back to the system's theme is lost.
+/// alone, because there the way back to the system's theme is lost. It is told so before its first picture.
 #[cfg(any(target_os = "macos", windows))]
 fn theme(settings: &Settings) -> Option<tauri::Theme> {
     match settings.general.theme.as_str() {
@@ -321,6 +321,11 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
         .visible(!cfg!(windows));
     #[cfg(any(target_os = "macos", windows))]
     let builder = builder.theme(app.try_state::<std::sync::Arc<crate::engine::Engine>>().and_then(|e| theme(&e.settings.read())));
+    #[cfg(target_os = "linux")]
+    let builder = match app.try_state::<std::sync::Arc<crate::engine::Engine>>().map(|e| e.settings.read().general.theme.clone()).as_deref() {
+        Some(chosen @ ("light" | "dark")) => builder.initialization_script(format!("window.odTheme = \"{chosen}\";")),
+        _ => builder,
+    };
     // macOS: a regular window with the native traffic lights over the app's own sidebar, native
     // corners and shadow.
     #[cfg(target_os = "macos")]
@@ -347,6 +352,17 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
             {
                 lay_ground(&w);
                 let _ = w.show();
+            }
+            // Without a graphics card the page is painted at once. In layers, as it is done for one, a
+            // picture of the window takes the processor up to a fifth of a second.
+            #[cfg(target_os = "linux")]
+            if crate::platform::without_graphics_card() {
+                let _ = w.with_webview(|v| {
+                    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+                    if let Some(settings) = v.inner().settings() {
+                        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+                    }
+                });
             }
             let _ = w.set_focus();
         }

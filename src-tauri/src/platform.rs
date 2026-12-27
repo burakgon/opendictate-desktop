@@ -125,6 +125,62 @@ pub fn open_privacy_settings(pane: &str) -> anyhow::Result<()> {
     }
 }
 
+/// Whether the processor draws the screen: in many virtual machines, and where there is no driver for
+/// the graphics card.
+#[cfg(target_os = "linux")]
+pub fn without_graphics_card() -> bool {
+    static ANSWER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ANSWER.get_or_init(|| {
+        let driver = graphics_driver();
+        let without = match &driver {
+            Some(name) => ["swrast", "llvmpipe", "softpipe"].iter().any(|s| name.contains(s)),
+            // Only Mesa tells its driver. The others are for graphics cards.
+            None => {
+                let render = |f: std::fs::DirEntry| f.file_name().to_string_lossy().starts_with("renderD");
+                !std::fs::read_dir("/dev/dri").is_ok_and(|d| d.flatten().any(render)) && !std::path::Path::new("/dev/nvidiactl").exists()
+            }
+        };
+        log::info!("graphics: {}{}", driver.as_deref().unwrap_or("unknown driver"), if without { ", drawn by the processor" } else { "" });
+        without
+    })
+}
+
+/// What draws, asked for on a connection of its own to the screen.
+#[cfg(target_os = "linux")]
+fn graphics_driver() -> Option<String> {
+    use libloading::{Library, Symbol};
+    use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
+
+    type Display = *mut c_void;
+    const WAYLAND: c_uint = 0x31D8;
+    const X11: c_uint = 0x31D5;
+    const EXTENSIONS: c_int = 0x3055;
+    let platform = if std::env::var_os("WAYLAND_DISPLAY").is_some() { WAYLAND } else { X11 };
+    // SAFETY: the functions are declared as in EGL/egl.h and EGL/eglext.h. The display is closed after
+    // the texts have been copied, and nobody else has it.
+    unsafe {
+        let egl = Library::new("libEGL.so.1").ok()?;
+        let open: Symbol<unsafe extern "C" fn(c_uint, *mut c_void, *const isize) -> Display> = egl.get(b"eglGetPlatformDisplay\0").ok()?;
+        let initialize: Symbol<unsafe extern "C" fn(Display, *mut c_int, *mut c_int) -> c_uint> = egl.get(b"eglInitialize\0").ok()?;
+        let query: Symbol<unsafe extern "C" fn(Display, c_int) -> *const c_char> = egl.get(b"eglQueryString\0").ok()?;
+        let find: Symbol<unsafe extern "C" fn(*const c_char) -> *mut c_void> = egl.get(b"eglGetProcAddress\0").ok()?;
+        let close: Symbol<unsafe extern "C" fn(Display) -> c_uint> = egl.get(b"eglTerminate\0").ok()?;
+        let text = |t: *const c_char| (!t.is_null()).then(|| CStr::from_ptr(t).to_string_lossy().into_owned());
+
+        let display = open(platform, std::ptr::null_mut(), std::ptr::null());
+        if display.is_null() || initialize(display, std::ptr::null_mut(), std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let tells = text(query(display, EXTENSIONS)).is_some_and(|all| all.split(' ').any(|e| e == "EGL_MESA_query_driver"));
+        let name = if tells { find(c"eglGetDisplayDriverName".as_ptr()) } else { std::ptr::null_mut() };
+        let name = (!name.is_null()).then(|| std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Display) -> *const c_char>(name)).and_then(|name| text(name(display)));
+        close(display);
+        // The driver may still have something running.
+        std::mem::forget(egl);
+        name
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn user_listed_in_group(group: &str) -> bool {
     let user = std::env::var("USER").unwrap_or_default();
