@@ -82,10 +82,16 @@ fn cursor(field: &Cf) -> Option<Range> {
 }
 
 /// Safari only gets ready to answer when it is asked for the first time, and needs a while for that.
-/// So it is asked something while the user still speaks.
+/// So it is asked everything once while the user still speaks.
 pub fn wake() {
     if super::permissions::accessibility_trusted() {
-        thread::spawn(|| autoreleasepool(|_| focused().and_then(|f| cursor(&f))));
+        thread::spawn(|| {
+            autoreleasepool(|_| {
+                let field = focused()?;
+                let last = (cursor(&field)?.start - 1).max(0);
+                Some((string(&field, last, 1), bounds(&field, last, 1), colour(&field, last)))
+            })
+        });
     }
 }
 
