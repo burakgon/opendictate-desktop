@@ -625,7 +625,12 @@ impl<'a> Writer<'a> {
         }
         let context = format!("{}\n<record>\n{record}\n</record>\n\n<transcript>\n{text}</transcript>", about(input, false));
         let notes = if input.notes.trim().is_empty() { String::new() } else { format!("\n\n<notes>\n{}\n</notes>", input.notes.trim()) };
-        let mut messages: Vec<ChatMessage> = vec![msg("system", format!("{ASK}\n\n{context}{notes}"))];
+        self.reply(format!("{ASK}\n\n{context}{notes}"), before, question).await
+    }
+
+    /// Answers a question about everything in `system`, for somebody who waits for it.
+    pub async fn reply(&self, system: String, before: &[(String, String)], question: &str) -> Result<String> {
+        let mut messages: Vec<ChatMessage> = vec![msg("system", system)];
         for (q, a) in before {
             messages.push(msg("user", q.clone()));
             messages.push(msg("assistant", a.clone()));

@@ -4,6 +4,7 @@
 //! after it ends. Everything is on disk at all times: when the network fails, the model is wrong
 //! or the computer crashes, the recording is still there and the work goes on from where it was.
 
+pub mod across;
 #[cfg(target_os = "macos")]
 pub mod calls;
 pub mod capture;
@@ -1155,6 +1156,31 @@ impl Meetings {
         // Also when it could not be saved: it has been paid for.
         self.tell(News::Changed(id.into()));
         kept.map(|()| answer).map_err(|e| self.unsaved(id, e))
+    }
+
+    /// Answers a question about all meetings. `before`: what was asked right before it, and the
+    /// answers. Nothing of it is kept.
+    pub async fn ask_across(self: &Arc<Self>, question: &str, before: &[(String, String)]) -> Result<across::Answer> {
+        let _asking = Counted::among(&self.asking);
+        let settings = self.settings();
+        let m = &settings.meetings;
+        let limit = if m.llm.provider == "custom" { across::LIMIT_LOCAL } else { across::LIMIT };
+        let (this, asked) = (self.clone(), before.iter().map(|(q, _)| q.as_str()).chain([question]).collect::<Vec<_>>().join(" "));
+        // All transcripts are read for it.
+        let (all, context) = tokio::task::spawn_blocking(move || {
+            let mut all: Vec<across::Told> = this.store.all().into_iter().map(|m| (this.store.unremembered(&m.id), m)).map(|(t, m)| (m, t)).filter(|(_, t)| !t.lines.is_empty()).collect();
+            all.sort_by_key(|(m, _)| std::cmp::Reverse(m.started));
+            let context = across::context(&all, &asked, limit);
+            (all, context)
+        })
+        .await?;
+        if all.is_empty() {
+            bail!("Nothing of your meetings is written down yet.");
+        }
+        let me = Some(m.my_name.trim()).filter(|n| !n.is_empty()).unwrap_or("Me");
+        let system = format!("{}\n\nToday is {}. The user is called {me} in the meetings: say \"you\" to them.\n\n{context}", across::ASK, summary::date(now_ms()));
+        let answer = Writer::new(&self.llm, &settings.providers, &m.llm, m.reasoning, false, &self.notebook).reply(system, before, question).await?;
+        Ok(across::read(&answer, &all))
     }
 
     /// Somebody waits for an answer. Unlike everything else, that can't be taken up again when

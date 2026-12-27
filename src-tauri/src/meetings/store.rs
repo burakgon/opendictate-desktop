@@ -314,7 +314,7 @@ impl Store {
     }
 
     /// For looking at all of them, one after the other.
-    fn unremembered(&self, id: &str) -> Arc<Transcript> {
+    pub(super) fn unremembered(&self, id: &str) -> Arc<Transcript> {
         let known = self.transcripts.lock().iter().find(|(i, _)| i == id).map(|(_, t)| t.clone());
         known.unwrap_or_else(|| Arc::new(files::read_json(&self.dir(id).join(TRANSCRIPT)).unwrap_or_default()))
     }
@@ -338,7 +338,7 @@ fn gone() -> anyhow::Error {
 }
 
 /// For comparing: without case, and with one kind of i.
-fn fold(text: &str) -> String {
+pub(super) fn fold(text: &str) -> String {
     text.to_lowercase().chars().filter(|c| *c != '\u{307}').map(|c| if c == 'ı' { 'i' } else { c }).collect()
 }
 

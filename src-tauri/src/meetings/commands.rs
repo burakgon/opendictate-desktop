@@ -8,7 +8,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 use super::{
-    import,
+    across, import,
     store::{Hit, Kind, Trouble},
     summary::{Summary, Template},
     trouble, Brief, Meetings, News, Now, View, Why,
@@ -330,6 +330,12 @@ pub fn meeting_retry(meetings: Shared, id: String) -> R<()> {
 #[tauri::command]
 pub async fn meeting_ask(meetings: Shared<'_>, id: String, question: String) -> R<String> {
     meetings.ask(&id, &question).await.map_err(say)
+}
+
+/// A question about all of them. `before`: earlier questions and answers.
+#[tauri::command]
+pub async fn meetings_ask(meetings: Shared<'_>, question: String, before: Vec<(String, String)>) -> R<across::Answer> {
+    meetings.ask_across(&question, &before).await.map_err(say)
 }
 
 #[tauri::command]
