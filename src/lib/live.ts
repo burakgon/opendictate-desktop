@@ -13,6 +13,12 @@ const chatgpt = new Cell<ChatGpt | null>(null);
 const local = new Cell<Local>({ models: [], chip: null });
 const status = new Cell<Status | null>(null);
 export const update = new Cell<Update | null>(null);
+/** Whether it opens when somebody logs in. The system knows that, not the settings, and it can be changed there. */
+export const atLogin = new Cell<boolean | null>(null);
+export const askAtLogin = () => void api.atLogin().then(
+  (on) => atLogin.set(on),
+  () => atLogin.set(false),
+);
 
 let waiting: number | undefined;
 function refreshList() {
@@ -38,6 +44,8 @@ export function follow() {
 
   api.updateNow().then((u) => update.set(u), console.error);
   listen<Update>("od://update", (e) => update.set(e.payload));
+  // Asked for early: a switch that is shown before the answer is there would move by itself.
+  askAtLogin();
 }
 
 // What the running recording sounds like ----------------------------------------------------------
