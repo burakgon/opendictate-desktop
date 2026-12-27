@@ -11,10 +11,6 @@
 !define MUI_WELCOMEPAGE_TEXT "Dictate into any app, and get the record of your meetings.$\r$\n$\r$\nIt takes a moment, and is only for you: nobody else on this computer is affected.$\r$\n$\r$\nClick Next to go on."
 !define MUI_FINISHPAGE_TITLE "OpenDictate is installed"
 !define MUI_FINISHPAGE_TEXT "It lives next to the clock, and keeps itself up to date.$\r$\n$\r$\nClick Finish to open it."
-; A list of the files that were copied is nothing to stop at.
-!macro NSIS_HOOK_PREFINISHPAGE
-  !undef MUI_FINISHPAGE_NOAUTOCLOSE
-!macroend
 
 ; An update is begun by OpenDictate, which ends right after that, and with it the helper that runs
 ; models. Waits for them, but not forever.
@@ -57,6 +53,8 @@
 
 ; Somebody may have gone on without a file that couldn't be written.
 !macro NSIS_HOOK_POSTINSTALL
+  ; A list of the files that were copied is nothing to stop at.
+  SetAutoClose true
   ${If} ${FileExists} "$INSTDIR\opendictate.exe"
     Delete "$INSTDIR\opendictate.old"
   ${Else}
