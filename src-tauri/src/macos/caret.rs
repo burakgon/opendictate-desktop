@@ -1,8 +1,8 @@
-//! Where a text was typed: its lines on the screen. Asked through the accessibility API, so only apps
-//! that tell it are known: those made with the system's own text fields, and Safari. Chrome, Firefox
-//! and what is made with Electron tell it only when a screen reader is at work. They could be made to
-//! believe there is one, but that slows them down, and all that is done with it is to draw something
-//! there: nobody misses it where it isn't known.
+//! Where a text was typed: its lines on the screen, and whether they are on something light. Asked
+//! through the accessibility API, so only apps that tell it are known: those made with the system's
+//! own text fields, and Safari. Chrome, Firefox and what is made with Electron tell it only when a
+//! screen reader is at work. They could be made to believe there is one, but that slows them down, and
+//! all that is done with it is to draw something there: nobody misses it where it isn't known.
 //!
 //! It is asked after the text was typed, so nobody waits for it, and the text is looked for before the
 //! cursor. So nothing is ever drawn where the text isn't.
@@ -14,8 +14,9 @@ use std::{
 };
 
 use objc2::rc::{autoreleasepool, Retained};
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::NSString;
+use objc2_core_foundation::{CFType, CGPoint, CGRect, CGSize};
+use objc2_core_graphics::CGColor;
+use objc2_foundation::{NSAttributedString, NSString};
 
 use super::{
     ffi,
@@ -88,34 +89,42 @@ pub fn wake() {
     }
 }
 
-/// The lines of `text`, which was just typed. Counted as macOS counts for this, from the top left of
-/// the first screen. Empty, if the app doesn't tell, or if the text isn't there.
-pub fn lines(text: &str) -> Vec<CGRect> {
+/// A text on the screen.
+pub struct Found {
+    /// Counted as macOS counts for this, from the top left of the first screen.
+    pub lines: Vec<CGRect>,
+    /// Whether what is behind it is light. Not every app tells.
+    pub day: Option<bool>,
+}
+
+/// Looks for `text`, which was just typed. `None`, if the app doesn't tell, or if it isn't there.
+pub fn find(text: &str) -> Option<Found> {
     if !super::permissions::accessibility_trusted() {
-        return vec![];
+        return None;
     }
     let began = Instant::now();
     loop {
-        if let Some(found) = autoreleasepool(|_| find(&focused()?, text)) {
-            log::debug!("the text is in {} lines, found after {} ms", found.len(), began.elapsed().as_millis());
-            return found;
+        if let Some(found) = autoreleasepool(|_| look(&focused()?, text)) {
+            log::debug!("the text is in {} lines, by day: {:?}, found after {} ms", found.lines.len(), found.day, began.elapsed().as_millis());
+            return Some(found);
         }
         if began.elapsed() > WAITS {
             log::debug!("the app doesn't say where the text is");
-            return vec![];
+            return None;
         }
         thread::sleep(Duration::from_millis(20));
     }
 }
 
-fn find(field: &Cf, text: &str) -> Option<Vec<CGRect>> {
+fn look(field: &Cf, text: &str) -> Option<Found> {
     let end = cursor(field)?.start;
     let from = (end - text.encode_utf16().count() as isize - ROOM).max(0);
     let (first, last) = place(&string(field, from, end - from)?, text)?;
     let (first, long) = (from + first, last - first + 1);
     let (a, z) = (bounds(field, first, 1)?, bounds(field, first + long - 1, 1)?);
     let frame = frame(field);
-    Some(between(a, z, bounds(field, first, long), frame).into_iter().filter(|r| seen(frame.as_ref(), r)).collect())
+    let lines = between(a, z, bounds(field, first, long), frame).into_iter().filter(|r| seen(frame.as_ref(), r)).collect();
+    Some(Found { lines, day: colour(field, first).as_deref().and_then(is_dark) })
 }
 
 /// Where the first letter of `text` is in what is before the cursor, and its last one, in UTF-16
@@ -162,6 +171,38 @@ fn string(field: &Cf, start: isize, long: isize) -> Option<String> {
     let found = about(field, "AXStringForRange", start, long)?;
     // SAFETY: a CFString is an NSString, and it is looked at before it is one.
     unsafe { (ffi::CFGetTypeID(found.0) == ffi::CFStringGetTypeID()).then(|| (*found.0.cast::<NSString>()).to_string()) }
+}
+
+/// What the colour of a letter is made of: red, green and blue, or only one part for a grey. Last comes
+/// how much of it is seen.
+fn colour(field: &Cf, at: isize) -> Option<Vec<f64>> {
+    let found = about(field, "AXAttributedStringForRange", at, 1)?;
+    // SAFETY: a CFAttributedString is an NSAttributedString, and it is looked at before it is one. The
+    // same goes for the colour, whose parts are copied while it is there.
+    unsafe {
+        if ffi::CFGetTypeID(found.0) != ffi::CFAttributedStringGetTypeID() {
+            return None;
+        }
+        let letter = &*found.0.cast::<NSAttributedString>();
+        if letter.length() == 0 {
+            return None;
+        }
+        let colour = letter.attribute_atIndex_effectiveRange(&NSString::from_str("AXForegroundColor"), 0, ptr::null_mut())?;
+        let colour = (*Retained::as_ptr(&colour).cast::<CFType>()).downcast_ref::<CGColor>();
+        let parts = CGColor::components(colour);
+        (!parts.is_null()).then(|| std::slice::from_raw_parts(parts, CGColor::number_of_components(colour)).to_vec())
+    }
+}
+
+/// Dark letters are on a light ground. Something in between can be on either.
+fn is_dark(parts: &[f64]) -> Option<bool> {
+    let (seen, parts) = parts.split_last()?;
+    let light = match *parts {
+        [grey] => grey,
+        [r, g, b] => 0.2126 * r + 0.7152 * g + 0.0722 * b,
+        _ => return None,
+    };
+    (*seen > 0.5 && (light - 0.5).abs() > 0.1).then_some(light < 0.5)
 }
 
 /// Whether something can be seen, as far as the text field goes.
@@ -212,6 +253,22 @@ mod tests {
         assert_eq!(place("Can we meet at 10? A", "Can we meet at 10? "), None);
         // Nothing that could be found.
         assert_eq!(place("Hello 👍", "👍"), None);
+    }
+
+    #[test]
+    fn knows_what_letters_are_on() {
+        // A web page, Notes by day and by night, a grey made of one part.
+        assert_eq!(is_dark(&[0.0, 0.0, 0.0, 1.0]), Some(true));
+        assert_eq!(is_dark(&[0.271, 0.271, 0.271, 1.0]), Some(true));
+        assert_eq!(is_dark(&[0.863, 0.863, 0.863, 1.0]), Some(false));
+        assert_eq!(is_dark(&[1.0, 1.0]), Some(false));
+        // A link.
+        assert_eq!(is_dark(&[0.0, 0.0, 0.933, 1.0]), Some(true));
+        // It can be on both, it isn't what is seen, or it is something else.
+        assert_eq!(is_dark(&[0.5, 0.5, 0.5, 1.0]), None);
+        assert_eq!(is_dark(&[0.0, 0.0, 0.0, 0.0]), None);
+        assert_eq!(is_dark(&[0.0, 0.0, 0.0, 1.0, 1.0]), None);
+        assert_eq!(is_dark(&[]), None);
     }
 
     #[test]
