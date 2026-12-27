@@ -355,6 +355,16 @@ fn entry(program: &str, id: &str, hidden: bool) -> String {
 #[cfg(not(target_os = "linux"))]
 pub fn ensure_desktop_entry() {}
 
+/// Windows keeps icons in memory, and would go on showing the one of the version before: on the desktop, in the start
+/// menu and on the taskbar. (OpenDictate says it itself because it does nothing when the installer does.)
+#[cfg(target_os = "windows")]
+pub fn tell_of_new_icon() {
+    use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_FLUSH};
+    // It waits until everybody has heard it, which nobody else has to.
+    // SAFETY: this event comes without anything it would point to.
+    std::thread::spawn(|| unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_FLUSH, std::ptr::null(), std::ptr::null()) });
+}
+
 /// Opens the desktop's own keyboard-shortcut settings (where portal shortcuts are assigned).
 pub fn open_shortcut_settings() -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]

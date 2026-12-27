@@ -72,6 +72,10 @@ pub struct Update {
     pub news: bool,
 }
 
+/// The version that brought the icon there is now.
+#[cfg(any(target_os = "windows", test))]
+const ICON_SINCE: &str = "0.6.0";
+
 /// What is remembered from one start to the next.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -98,6 +102,12 @@ pub struct Back {
 }
 
 impl Kept {
+    /// The version that ran last had another icon than this one.
+    #[cfg(any(target_os = "windows", test))]
+    fn has_another_icon(&self) -> bool {
+        self.ran.as_ref().is_none_or(|ran| is_newer(ICON_SINCE, ran))
+    }
+
     /// `known`: OpenDictate has been used on this computer before.
     fn begin(mut self, version: &str, known: bool, now: u64) -> (Self, Option<Back>) {
         let back = self.back.take().filter(|b| now.abs_diff(b.at) < SOON);
@@ -134,7 +144,12 @@ impl Updates {
     /// start again.
     pub fn new(app: &AppHandle, path: PathBuf, http: reqwest::Client, known: bool) -> (Arc<Self>, Option<Back>) {
         let version = env!("CARGO_PKG_VERSION");
-        let (kept, back) = files::read_json::<Kept>(&path).unwrap_or_default().begin(version, known, now_ms());
+        let kept = files::read_json::<Kept>(&path).unwrap_or_default();
+        #[cfg(target_os = "windows")]
+        if kept.has_another_icon() {
+            crate::platform::tell_of_new_icon();
+        }
+        let (kept, back) = kept.begin(version, known, now_ms());
         let now = Update {
             step: Step::Current,
             way: way(),
@@ -649,6 +664,16 @@ mod tests {
         assert_eq!(from_before.begin("0.6.1", true, 0).0.news.as_deref(), Some("0.6.1"));
         // Going back isn't.
         assert_eq!(seen.begin("0.5.0", true, 0).0.news, None);
+    }
+
+    #[test]
+    fn tells_of_a_new_icon_once() {
+        let ran = |version: &str| Kept { ran: Some(version.into()), ..Default::default() };
+        // Before 0.6 nobody took note of which version ran, and they all had the icon before this one.
+        assert!(Kept::default().has_another_icon());
+        assert!(ran("0.5.3").has_another_icon());
+        assert!(!ran(ICON_SINCE).has_another_icon());
+        assert!(!ran("1.0.0").has_another_icon());
     }
 
     #[test]
