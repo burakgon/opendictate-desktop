@@ -62,6 +62,9 @@ pub fn copy_attribute(element: CFTypeRef, name: &str) -> Option<Cf> {
     let mut value: CFTypeRef = ptr::null();
     // SAFETY: `element` is a live AXUIElement, `attr` a CFString (toll-free bridged NSString).
     let err = unsafe { ffi::AXUIElementCopyAttributeValue(element, Retained::as_ptr(&attr) as ffi::CFStringRef, &mut value) };
+    if err != ffi::kAXErrorSuccess {
+        log::trace!("{name}: error {err}");
+    }
     (err == ffi::kAXErrorSuccess && !value.is_null()).then_some(Cf(value))
 }
 

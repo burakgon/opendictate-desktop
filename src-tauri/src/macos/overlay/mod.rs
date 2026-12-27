@@ -916,6 +916,7 @@ impl Hud {
         let v = &self.story.voice;
         // It took too long to find out, or something else happens already.
         if self.story.session != session || !matches!(v.doing, Doing::Goes | Doing::Done) || v.own() > 0.3 {
+            log::debug!("too late to fly: {:?} for {:.2} s", v.doing, v.own());
             return;
         }
         let Some(mtm) = MainThreadMarker::new() else { return };
