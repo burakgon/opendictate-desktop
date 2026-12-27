@@ -360,8 +360,12 @@ pub fn refused(who: &str, status: u16, body: &str) -> Refused {
         .unwrap_or_else(|| body.trim().to_string());
     let detail: String = detail.chars().take(300).collect();
     log::warn!("{who} answered {status}: {detail}");
-    // OpenAI says so with the status for too many requests.
-    let status = if body.contains("insufficient_quota") { 402 } else { status };
+    // OpenAI says both with the status for too many requests.
+    let status = match status {
+        _ if body.contains("insufficient_quota") => 402,
+        429 if detail.starts_with("Request too large") => 413,
+        _ => status,
+    };
     let text = match status {
         401 => format!("{who} didn't accept the key."),
         402 => format!("There is no credit left at {who}."),
@@ -373,6 +377,14 @@ pub fn refused(who: &str, status: u16, body: &str) -> Refused {
         _ => format!("{who} refused: {detail}"),
     };
     Refused { status, text }
+}
+
+/// Whether there was more to read than the model, or what is paid for, allows.
+pub fn too_large(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<Refused>().is_some_and(|r| {
+        let text = r.text.to_lowercase();
+        r.status == 413 || matches!(r.status, 400 | 422) && ["context", "too long", "too large", "tokens", "reduce the length"].iter().any(|w| text.contains(w))
+    })
 }
 
 pub async fn error_from(resp: reqwest::Response, ep: &Endpoint) -> anyhow::Error {
@@ -837,6 +849,22 @@ mod tests {
         assert_eq!(say(404, r#"{"error":{"message":"No such model"}}"#).to_string(), "OpenAI doesn't know this model or address: No such model");
         assert_eq!(say(400, r#"{"detail":["too short"]}"#).to_string(), r#"OpenAI refused: ["too short"]"#);
         assert_eq!(say(403, "").to_string(), "OpenAI refused (403).");
+    }
+
+    #[test]
+    fn knows_when_it_was_too_much() {
+        let too_large = |status, message: &str| too_large(&refused("Groq", status, &json!({ "error": { "message": message } }).to_string()).into());
+        for (status, message) in [
+            (413, "Request too large for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000, Requested 31204"),
+            (429, "Request too large for gpt-5.6 on tokens per min (TPM): Limit 30000, Requested 33120."),
+            (400, "This model's maximum context length is 32768 tokens. However, your messages resulted in 41002 tokens."),
+            (400, "prompt is too long: 215000 tokens > 200000 maximum"),
+            (400, "the request exceeds the available context size, try increasing it"),
+            (400, "Please reduce the length of the messages or completion."),
+        ] {
+            assert!(too_large(status, message), "{message}");
+        }
+        assert!(!too_large(429, "Rate limit reached for gpt-5.6 on tokens per min (TPM)") && !too_large(400, "No such voice") && !too_large(401, "Invalid key"));
     }
 
     /// What a form sends, as text.
