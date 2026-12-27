@@ -81,6 +81,11 @@ pub struct Grey {
     pub wide: CGFloat,
 }
 
+/// How wide a word is.
+pub fn wide(text: &str, font: &NSFont) -> CGFloat {
+    attributed(text, font, &NSColor::whiteColor(), None).size().width
+}
+
 /// Draws a word with some room to its left and right. `base` is where its letters stand, from below.
 pub fn grey(text: &str, font: &NSFont, room: CGFloat, high: CGFloat, base: CGFloat, scale: CGFloat) -> Option<Grey> {
     let text = attributed(text, font, &NSColor::whiteColor(), None);

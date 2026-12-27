@@ -31,15 +31,33 @@ const typed = said.map((w) => ({ ...w, typed: RIGHT[w.said] ?? w.said }));
 const step = (step: Status["step"], more: Partial<Status> = {}) => status({ phase: "processing", step, ...more });
 const done = (message: string, more: Partial<Status> = {}) => status({ phase: "done", message, ...more });
 
-/** What happens when, until when somebody speaks, and when it is over. */
-const TAKES: Record<string, { tells: [number, Status][]; talks?: number; ends: number }> = {
+const asked = words("make this shorter and a bit more friendly");
+const asks = words("write a short thank you note to the whole support team for the long weekend and tell them that the customers have noticed it too");
+const longer = words("so um i went through the numbers with kate this morning and the pro price is what people ask about most when they write to us we should answer that on the page itself and not in the help center where nobody looks and then i would like to try it for two weeks and see whether fewer people write");
+
+/** What happens when, from when until when somebody speaks, and when it is over. */
+const TAKES: Record<string, { tells: [number, Status][]; from?: number; talks?: number; ends: number }> = {
   typed: { tells: [[0, status({})], [4, step("transcribing")], [4.7, step("polishing", { words: said })], [6, step("inserting", { words: typed })], [6.02, done("Inserted")]], talks: 4, ends: 9 },
   quick: { tells: [[0, status({})], [2.5, step("transcribing")], [2.8, step("inserting", { words: words("See you on Friday.") })], [2.82, done("Inserted")]], talks: 2.5, ends: 6 },
+  // A long text that is cleaned up: there is time to read it. And one that is typed as soon as it is written down.
+  long: { tells: [[0, status({})], [4, step("transcribing")], [4.9, step("polishing", { words: longer })], [7.8, step("inserting", { words: longer.map((w) => ({ ...w, typed: RIGHT[w.said] ?? w.said })) })], [7.82, done("Inserted")]], talks: 4, ends: 10.5 },
+  longest: { tells: [[0, status({})], [4, step("transcribing")], [4.9, step("polishing", { words: [...longer, ...longer, ...longer] })], [9.8, step("inserting", { words: [...longer, ...longer, ...longer] })], [9.82, done("Inserted")]], talks: 4, ends: 12.5 },
+  "long-quick": { tells: [[0, status({})], [4, step("transcribing")], [4.9, step("inserting", { words: longer })], [4.92, done("Inserted")]], talks: 4, ends: 7.5 },
+  // The key is held: it becomes a command after a moment. Then somebody speaks.
   command: {
-    tells: [[0, status({ mode: "command" })], [2.5, step("transcribing", { mode: "command" })], [3.1, step("thinking", { mode: "command", words: words("make this shorter and more friendly") })], [4.4, step("inserting", { mode: "command", words: words("make this shorter and more friendly") })], [4.42, done("Inserted", { mode: "command" })]],
-    talks: 2.5,
-    ends: 7.5,
+    tells: [[0, status({ mode: "pending" })], [0.35, status({ mode: "command" })], [4.5, step("transcribing", { mode: "command" })], [5.1, step("thinking", { mode: "command", words: asked })], [5.4, step("thinking", { mode: "command", selection_chars: 214, words: asked })], [7.6, step("inserting", { mode: "command", words: asked })], [7.62, done("Inserted", { mode: "command" })]],
+    from: 1.6,
+    talks: 4.5,
+    ends: 10,
   },
+  // With a key of its own, and nothing is selected.
+  writes: {
+    tells: [[0, status({ mode: "command", hint: "Tap right Alt when you’re done" })], [6, step("transcribing", { mode: "command" })], [6.6, step("thinking", { mode: "command", selection_chars: 0, words: asks })], [8.6, step("inserting", { mode: "command", words: asks })], [8.62, done("Inserted", { mode: "command" })]],
+    from: 1.2,
+    talks: 3.4,
+    ends: 11,
+  },
+  action: { tells: [[0, step("thinking", { mode: "action", selection_chars: 90, words: words("Fix grammar") })], [2, step("inserting", { mode: "action", words: words("Fix grammar") })], [2.02, done("Inserted", { mode: "action" })]], ends: 4.5 },
   bare: { tells: [[0, status({})], [2.5, step("transcribing")], [3.2, step("inserting")], [3.22, done("Inserted")]], talks: 2.5, ends: 6 },
   hint: { tells: [[0, status({ hint: "Tap right Ctrl when you’re done" })]], ends: 4 },
   copied: { tells: [[0, step("transcribing")], [0.5, step("inserting", { words: words("See you on Friday.") })], [0.52, done("Copied to clipboard")]], ends: 5 },
@@ -86,7 +104,7 @@ export function show(on: HTMLElement) {
     const take = TAKES[names[turn % names.length]];
     for (; told < take.tells.length && take.tells[told][0] <= t; told++) strip.tell({ ...take.tells[told][1], session: turn + take.tells[told][1].session });
     if (t >= take.ends - 0.6) strip.hide();
-    strip.step(dt, t < (take.talks ?? 0) ? murmur(t) : { level: 0, hiss: 0 });
+    strip.step(dt, t >= (take.from ?? 0) && t < (take.talks ?? 0) ? murmur(t) : { level: 0, hiss: 0 });
     t += dt;
     if (t > take.ends) {
       turn++;

@@ -6,21 +6,38 @@
 
 use std::collections::VecDeque;
 
-use super::voice::{Doing, Glyphs, Hue, Mood, Voice, LEAVES};
+use super::voice::{Doing, Hue, Mood, Sheet, Voice, LEAVES};
 use crate::{
     ear::Heard,
     engine::{Act, Mode, Status},
     words::Word,
 };
 
-/// Seconds until the voice has come together, and until all of the words are there.
+/// Seconds until the voice has come together, and until all of the words are there: when somebody has
+/// to wait anyway, and when the text is typed already.
 const GATHERS: f32 = 0.5;
 const READS: f32 = 0.66;
+const READS_QUICK: f32 = 0.38;
+/// A long text is only opened when there is time to read it. If it isn't typed after that many
+/// seconds, there is.
+const WAITS: f32 = 0.35;
 /// Seconds until the words are put right.
 const TURNS: f32 = 0.24;
 /// Seconds the tick is there, and the tick with something to read.
-const TICK: f32 = 0.72;
+const TICK: f32 = 0.6;
 const TICK_SAYS: f32 = 1.9;
+
+/// What whoever holds the key for a command is asked.
+pub const ASKS: &str = "Say what you want";
+
+/// What a command is about, as soon as that is known.
+fn task(s: &Status) -> Option<&'static str> {
+    if s.step != Some("thinking") {
+        return None;
+    }
+    let selected = s.mode == Mode::Action || s.selection_chars? > 0;
+    Some(if selected { "Changing the selected text" } else { "Writing something new" })
+}
 
 /// Something to read beside the moon.
 #[derive(Debug, Clone, PartialEq)]
@@ -40,7 +57,7 @@ impl Note {
     /// What a status says where there is no light to show it.
     fn plain(s: &Status) -> Option<Self> {
         Some(match (s.phase, s.step) {
-            ("recording", _) => Self::say(Mood::None, "Listening"),
+            ("recording", _) => Self::say(Mood::None, if s.mode == Mode::Command { ASKS } else { "Listening" }),
             ("processing", Some("thinking")) => Self::say(Mood::None, "Thinking"),
             ("processing", _) => Self::say(Mood::None, "Writing it down"),
             ("done", _) => return Self::of(s).or_else(|| Some(Self::say(Mood::Tick, "Inserted"))),
@@ -97,6 +114,8 @@ pub struct Story {
     pub note: Option<Note>,
     /// How to end it.
     pub hint: Option<String>,
+    /// What there is to read under what somebody told it to do.
+    pub under: Option<&'static str>,
     /// Of whom all this is told.
     pub session: u64,
     /// There is no light, so everything is said in words.
@@ -105,8 +124,10 @@ pub struct Story {
     /// Until then, what is there has to be seen.
     until: f64,
     next: VecDeque<Next>,
-    /// The words are there, or about to be.
+    /// The words are there, or about to be. If they are long, it is waited whether they are typed
+    /// first.
     words: bool,
+    waits: bool,
     /// The text is typed. So it goes by itself when all is told.
     typed: bool,
     /// Something that needs its size measured before it can be shown.
@@ -128,12 +149,14 @@ impl Story {
             voice: Voice::new(max),
             note: None,
             hint: None,
+            under: None,
             session: 0,
             plain: false,
             now: 0.0,
             until: 0.0,
             next: VecDeque::new(),
             words: false,
+            waits: false,
             typed: false,
             measure: false,
         }
@@ -198,13 +221,15 @@ impl Story {
                     self.shows(GATHERS);
                 }
                 Some("polishing" | "thinking") => {
-                    if self.voice.doing != Doing::Write || self.voice.leaves() {
+                    let told = matches!(self.voice.doing, Doing::Write | Doing::Words) && s.session == self.session;
+                    if !told || self.voice.leaves() {
                         // Nobody spoke: something was chosen from the menu.
                         self.fresh(s.session);
                         self.voice.write(hue);
                         self.shows(0.1);
                     }
                     self.voice.colour(hue, false);
+                    self.under = task(s).or(self.under);
                     if !s.words.is_empty() && !self.words {
                         self.words = true;
                         self.next.push_back(Next::Words(s.words.clone()));
@@ -220,9 +245,8 @@ impl Story {
                             self.next.push_back(Next::Right(s.words.clone()));
                         }
                     }
-                    if self.next.is_empty() {
-                        // Nothing was put right. The words stay for as long as that would have taken.
-                        self.until = self.until.max(self.now + f64::from(TURNS));
+                    if self.waits {
+                        self.until = self.now;
                     }
                     self.note = None;
                     self.typed = true;
@@ -253,9 +277,9 @@ impl Story {
 
     fn fresh(&mut self, session: u64) {
         self.session = session.max(self.session);
-        self.note = None;
+        (self.note, self.under) = (None, None);
         self.next.clear();
-        (self.words, self.typed) = (false, false);
+        (self.words, self.waits, self.typed) = (false, false, false);
         self.until = self.now;
     }
 
@@ -286,8 +310,10 @@ impl Story {
         }
     }
 
-    pub fn step(&mut self, dt: f32, heard: Heard, sheet: &mut dyn FnMut(&str) -> Glyphs) -> Option<Cue> {
+    pub fn step(&mut self, dt: f32, heard: Heard, sheet: &mut dyn Sheet) -> Option<Cue> {
         self.now += f64::from(dt);
+        let spelt = matches!(self.voice.doing, Doing::Words | Doing::Right);
+        self.voice.under.to = if self.under.is_some() && self.voice.star() && spelt { 1.0 } else { 0.0 };
         self.voice.step(dt, heard);
         if self.measure && self.note.is_some() {
             return Some(Cue::Measure);
@@ -300,8 +326,22 @@ impl Story {
         }
         match self.next.pop_front()? {
             Next::Words(all) => {
-                self.voice.words(&all, sheet);
-                self.shows(READS);
+                let waited = std::mem::take(&mut self.waits);
+                if !self.voice.fits(&all, sheet) {
+                    if self.typed {
+                        // It is read where it was typed. The voice goes there as it is.
+                        self.next.retain(|n| !matches!(n, Next::Right(_)));
+                        return None;
+                    }
+                    if !waited {
+                        self.waits = true;
+                        self.next.push_front(Next::Words(all));
+                        self.shows(WAITS);
+                        return None;
+                    }
+                }
+                self.voice.words(&all, sheet, self.typed);
+                self.shows(if self.typed { READS_QUICK } else { READS });
             }
             Next::Right(all) => {
                 self.voice.right(&all, sheet);
@@ -331,7 +371,7 @@ impl Story {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::voice::Glyphs, *};
 
     fn status(phase: &'static str, session: u64, more: impl FnOnce(&mut Status)) -> Status {
         let mut s = Status {
@@ -355,6 +395,16 @@ mod tests {
     fn step(name: &'static str, session: u64, words: Vec<Word>) -> Status {
         status("processing", session, |s| (s.step, s.words) = (Some(name), words))
     }
+    /// Every letter is as wide.
+    struct Even;
+    impl Sheet for Even {
+        fn wide(&mut self, word: &str, small: bool) -> f32 {
+            word.chars().count() as f32 * if small { 7.0 } else { 9.0 }
+        }
+        fn word(&mut self, word: &str, small: bool) -> Glyphs {
+            Glyphs { w: self.wide(word, small), ..Default::default() }
+        }
+    }
     struct Played {
         story: Story,
         /// What was seen, and for how many seconds.
@@ -369,7 +419,7 @@ mod tests {
             let dt = 1.0 / 120.0;
             for _ in 0..(secs / dt) as usize {
                 let heard = Heard { level: 0.7, hiss: 0.0 };
-                match self.story.step(dt, heard, &mut |w| Glyphs { w: w.chars().count() as f32 * 9.0, ..Default::default() }) {
+                match self.story.step(dt, heard, &mut Even) {
                     Some(Cue::Measure) => self.story.measured(160.0, 56.0),
                     Some(Cue::Flies) => self.flew += 1,
                     None => {}
@@ -381,9 +431,10 @@ mod tests {
                 }
                 let mut scene = super::super::voice::Scene::default();
                 self.story.voice.scene(&mut scene);
-                let whole = |c: &super::super::voice::Column| [c.x, c.along, c.u, c.v, c.gone, c.set, c.level, c.hiss, c.bright].iter().all(|x| x.is_finite());
+                let whole = |c: &super::super::voice::Column| [c.x, c.along, c.u, c.v, c.gone, c.set, c.level, c.hiss, c.bright, c.y].iter().all(|x| x.is_finite());
                 assert!(scene.columns.iter().all(whole), "{d:?}: {:?}", scene.columns.iter().find(|c| !whole(c)));
                 assert!(scene.w >= 40.0 && scene.w <= 600.0, "{d:?}: {}", scene.w);
+                assert!(scene.h >= 40.0 && scene.h <= 113.0, "{d:?}: {}", scene.h);
             }
             self
         }
@@ -409,7 +460,7 @@ mod tests {
         p.story.hide();
         p.run(4.0);
         assert_eq!(p.order(), [Doing::Listen, Doing::Write, Doing::Words, Doing::Right, Doing::Goes, Doing::Done]);
-        assert!(p.secs(Doing::Write) > 0.45 && p.secs(Doing::Words) > 0.6, "{:?}", p.seen);
+        assert!(p.secs(Doing::Write) > 0.45 && p.secs(Doing::Words) > 0.35, "{:?}", p.seen);
         assert_eq!(p.flew, 1);
         assert!(!p.story.voice.there());
     }
@@ -571,6 +622,90 @@ mod tests {
         assert_eq!(p.order(), [Doing::Write, Doing::Words, Doing::Goes, Doing::Done, Doing::Note]);
         assert!(p.secs(Doing::Note) > 1.8);
         assert!(!p.story.voice.there());
+    }
+
+    fn long() -> String {
+        "the pro price is what people ask about most and so we should answer that on the page itself ".repeat(4)
+    }
+
+    #[test]
+    fn a_long_text_is_read_only_while_somebody_waits() {
+        let mut p = Played::new();
+        p.story.tell(&status("recording", 1, |_| {}));
+        p.run(2.0);
+        p.story.tell(&step("transcribing", 1, vec![]));
+        p.run(1.0);
+        // It is typed as soon as it is there.
+        p.story.tell(&step("inserting", 1, crate::words::said(&long())));
+        p.story.tell(&status("done", 1, |s| s.message = Some("Inserted".into())));
+        p.run(3.0);
+        assert_eq!(p.order(), [Doing::Listen, Doing::Write, Doing::Goes, Doing::Done]);
+        assert_eq!(p.flew, 1);
+
+        // Cleaning it up takes no time worth the name.
+        let mut p = Played::new();
+        p.story.tell(&status("recording", 1, |_| {}));
+        p.run(2.0);
+        p.story.tell(&step("transcribing", 1, vec![]));
+        p.run(1.0);
+        p.story.tell(&step("polishing", 1, crate::words::said(&long())));
+        p.run(0.2);
+        p.story.tell(&step("inserting", 1, crate::words::typed(&long(), &long().replace("pro", "Pro"))));
+        p.story.tell(&status("done", 1, |s| s.message = Some("Inserted".into())));
+        p.run(0.05);
+        assert_eq!(p.order(), [Doing::Listen, Doing::Write, Doing::Goes]);
+
+        // It takes a while.
+        let mut p = Played::new();
+        p.story.tell(&status("recording", 1, |_| {}));
+        p.run(2.0);
+        p.story.tell(&step("transcribing", 1, vec![]));
+        p.run(1.0);
+        p.story.tell(&step("polishing", 1, crate::words::said(&long())));
+        p.run(4.0);
+        assert!(p.story.voice.h.x > 100.0, "there are several lines");
+        p.story.tell(&step("inserting", 1, crate::words::typed(&long(), &long().replace("pro", "Pro"))));
+        p.story.tell(&status("done", 1, |s| s.message = Some("Inserted".into())));
+        p.run(3.0);
+        assert_eq!(p.order(), [Doing::Listen, Doing::Write, Doing::Words, Doing::Right, Doing::Goes, Doing::Done]);
+        assert!(p.secs(Doing::Right) + p.secs(Doing::Goes) < 0.8, "{:?}", p.seen);
+        assert!(!p.story.voice.there());
+    }
+
+    #[test]
+    fn a_command_says_what_it_is_about() {
+        let mut p = Played::new();
+        let command = |mut s: Status, selected| {
+            (s.mode, s.selection_chars) = (Mode::Command, selected);
+            s
+        };
+        // The key is held, so it isn't dictated.
+        p.story.tell(&status("recording", 1, |s| s.mode = Mode::Pending));
+        p.run(0.3);
+        assert!(!p.story.voice.star());
+        p.story.tell(&command(status("recording", 1, |_| {}), None));
+        p.run(1.5);
+        assert!(p.story.voice.star() && p.story.voice.doing == Doing::Listen);
+        p.story.tell(&command(step("transcribing", 1, vec![]), None));
+        p.run(1.0);
+        let words = || crate::words::said("make this shorter");
+        // What is selected isn't known yet, and then it is.
+        p.story.tell(&command(step("thinking", 1, words()), None));
+        p.run(0.3);
+        assert_eq!((p.story.voice.doing, p.story.under), (Doing::Words, None));
+        p.story.tell(&command(step("thinking", 1, words()), Some(12)));
+        p.run(1.5);
+        assert_eq!(p.story.under, Some("Changing the selected text"));
+        assert!(p.story.voice.under.x > 0.9);
+        p.story.tell(&command(step("inserting", 1, words()), None));
+        p.story.tell(&command(status("done", 1, |_| {}), None));
+        p.run(3.0);
+        assert_eq!(p.order(), [Doing::Listen, Doing::Write, Doing::Words, Doing::Goes, Doing::Done]);
+        // The next one is dictated again.
+        p.story.tell(&status("recording", 2, |_| {}));
+        p.run(0.1);
+        assert!(!p.story.voice.star() && p.story.under.is_none());
+        assert_eq!(task(&command(step("thinking", 1, vec![]), Some(0))), Some("Writing something new"));
     }
 
     #[test]

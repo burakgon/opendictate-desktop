@@ -27,6 +27,10 @@ pub fn landing() -> Option<Vec<CGRect>> {
 const EACH: f32 = 1.0 / 60.0;
 const RAW: &str = "um so let’s meet on thursday no wait friday at ten and bring the numbers";
 const CLEAN: &str = "Let’s meet on Friday at ten, and bring the numbers.";
+const LONG: &str = "so the pro price is what people ask about most and I think we should answer that on the page itself not in an email the page has \
+    to say what it costs before anybody has to look for it and maya can write that part until thursday then we go through it together";
+const LONG_CLEAN: &str = "The Pro price is what people ask about most, and I think we should answer that on the page itself, not in an email. The page has \
+    to say what it costs before anybody has to look for it. Maya can write that part until Thursday. Then we go through it together.";
 
 fn status(phase: &'static str, message: &str, more: impl FnOnce(&mut Status)) -> Status {
     let mut s = Status {
@@ -73,6 +77,13 @@ fn takes() -> Vec<Take> {
     let take = |name, tells, talks, shots: &[f32]| Take { name, tells, mouse: None, talks, shots: shots.to_vec() };
     let told = |name, s| take(name, vec![(0.0, s)], 0.0, &[1.2]);
     let words = || typed(RAW, CLEAN);
+    // What a command does, and whether something is selected.
+    let does = |name, mode, selected, words| {
+        let mut s = step(name, mode, said(words));
+        s.selection_chars = selected;
+        s
+    };
+    let long = |text: &str, again: usize| (0..again).map(|_| text).collect::<Vec<_>>().join(" ");
     let mut all = vec![
         take(
             "typed",
@@ -97,17 +108,78 @@ fn takes() -> Vec<Take> {
             2.5,
             &[2.5, 2.7, 2.9, 3.1, 3.3, 3.5, 3.7, 3.9, 4.1, 4.5, 4.9],
         ),
+        // The key is held, so it is a command.
         take(
             "command",
             vec![
-                (0.0, records(Mode::Command, None)),
-                (2.5, step("transcribing", Mode::Command, vec![])),
-                (3.1, step("thinking", Mode::Command, said("make this shorter and more friendly"))),
-                (4.4, step("inserting", Mode::Command, said("make this shorter and more friendly"))),
-                (4.42, status("done", "Inserted", |s| s.mode = Mode::Command)),
+                (0.0, records(Mode::Pending, None)),
+                (0.35, records(Mode::Command, None)),
+                (2.9, step("transcribing", Mode::Command, vec![])),
+                (3.5, does("thinking", Mode::Command, None, "make this shorter and more friendly")),
+                (3.6, does("thinking", Mode::Command, Some(214), "make this shorter and more friendly")),
+                (5.8, does("inserting", Mode::Command, None, "make this shorter and more friendly")),
+                (5.82, status("done", "Inserted", |s| s.mode = Mode::Command)),
             ],
-            2.5,
-            &[1.5, 2.4, 2.8, 3.3, 3.8, 4.3, 4.6, 5.0],
+            2.9,
+            &[0.3, 0.4, 0.45, 0.5, 0.55, 0.62, 0.7, 0.9, 1.3, 2.0, 2.8, 3.2, 3.6, 3.8, 4.1, 4.6, 5.2, 5.7, 5.9, 6.0, 6.1, 6.4, 6.6],
+        ),
+        take(
+            "writes",
+            vec![
+                (0.0, records(Mode::Command, Some("Tap right ⌥ when you’re done"))),
+                (4.0, step("transcribing", Mode::Command, vec![])),
+                (4.6, does("thinking", Mode::Command, Some(0), "write a short answer that says thank you and that we will be there on friday at ten with the numbers for the first quarter")),
+                (8.0, does("inserting", Mode::Command, None, "")),
+                (8.02, status("done", "Inserted", |s| s.mode = Mode::Command)),
+            ],
+            3.0,
+            &[0.6, 1.2, 2.9, 3.9, 4.3, 5.0, 5.6, 6.6, 7.9, 8.1, 8.2, 8.3, 8.6, 9.0],
+        ),
+        take(
+            "action",
+            vec![
+                (0.0, does("thinking", Mode::Action, None, "Fix grammar")),
+                (2.0, does("inserting", Mode::Action, None, "Fix grammar")),
+                (2.02, status("done", "Inserted", |s| s.mode = Mode::Action)),
+            ],
+            0.0,
+            &[0.2, 0.5, 1.0, 1.8, 2.2, 2.6],
+        ),
+        take(
+            "long",
+            vec![
+                (0.0, records(Mode::Dictate, None)),
+                (3.0, step("transcribing", Mode::Dictate, vec![])),
+                (3.7, step("polishing", Mode::Dictate, said(LONG))),
+                (6.6, step("inserting", Mode::Dictate, typed(LONG, LONG_CLEAN))),
+                (6.62, status("done", "Inserted", |_| {})),
+            ],
+            3.0,
+            &[3.6, 4.1, 4.2, 4.3, 4.5, 5.0, 5.6, 6.5, 6.7, 6.8, 6.9, 7.0, 7.1, 7.2, 7.5],
+        ),
+        take(
+            "longest",
+            vec![
+                (0.0, records(Mode::Dictate, None)),
+                (3.0, step("transcribing", Mode::Dictate, vec![])),
+                (3.7, step("polishing", Mode::Dictate, said(&long(LONG, 4)))),
+                (9.0, step("inserting", Mode::Dictate, typed(&long(LONG, 4), &long(LONG_CLEAN, 4)))),
+                (9.02, status("done", "Inserted", |_| {})),
+            ],
+            3.0,
+            &[4.5, 5.5, 6.5, 7.5, 8.9, 9.1, 9.2, 9.3, 9.5],
+        ),
+        // It is there at once, so nobody has to read it here.
+        take(
+            "long-quick",
+            vec![
+                (0.0, records(Mode::Dictate, None)),
+                (3.0, step("transcribing", Mode::Dictate, vec![])),
+                (3.7, step("inserting", Mode::Dictate, said(LONG))),
+                (3.72, status("done", "Inserted", |_| {})),
+            ],
+            3.0,
+            &[3.6, 3.75, 3.85, 3.95, 4.05, 4.3, 4.6],
         ),
         take("hint", vec![(0.0, records(Mode::Dictate, Some("Tap right ⌘ when you’re done")))], 0.0, &[0.4, 1.2, 1.7, 2.2, 3.5]),
         take("copied", vec![(0.0, step("transcribing", Mode::Dictate, vec![])), (0.5, step("inserting", Mode::Dictate, said("See you on Friday."))), (0.52, status("done", "Copied to clipboard", |_| {}))], 0.0, &[2.5, 3.4]),

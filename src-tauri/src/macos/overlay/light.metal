@@ -8,7 +8,6 @@ using namespace metal;
 
 constant int N = 13;
 constant float THICK = .60;
-constant float TEXT = 7.4;
 
 // All in points, from the middle of the picture, y down.
 struct Frame {
@@ -22,12 +21,17 @@ struct Frame {
   float4 fade;   // how much goes into the dark, over how many points, and from where. w: how much thinner the voice gets
   float4 cell;   // how high a row of letters is: in the sheet, in points. How far the voice goes. Half a pixel
   float4 states; // how loud, what isn't lit, how far it is a tick, how far it is broken
-  float4 shade;  // of the two shadows. How far the voice has come loose from the moon
+  float4 shade;  // of the two shadows. How far the voice has come loose from the moon. How high the letters are, from
+                 // their middle
+  float4 aura;   // the light of the star: how much of it, how far its wave has come, how strong that is. How much less
+                 // room there is for the voice in one of several lines
+  float4 stars;  // how large the two small ones are
+  float4 arms[4]; // how far each line of the moon goes to both sides. They are a moon or a star
   float4 lit[4];
   float4 bright[4];
 };
 struct Column {
-  float x, along, u, v, gone, set, level, hiss, bright, rest;
+  float x, along, u, v, gone, set, level, hiss, bright, y;
 };
 
 static float row(int i) { return (float(i) + .5) / float(N) * 2. - 1.; }
@@ -76,19 +80,27 @@ fragment float4 glass_f(Full in [[stage_in]], constant Frame &f [[buffer(0)]]) {
   float away = length(at - f.moon) / 44.;
   float sky = .085 + .20 * pow(max(0., dot(n, normalize(float2(-.35, -1.)))), 3.) + .06 * pow(max(0., dot(n, normalize(float2(.35, 1.)))), 4.);
   c += mix(float3(1.), f.ink.xyz, .5) * rim * (sky + exp(-away * away) * (.12 + .75 * loud)) * inside;
+  // The star lights all of the edge, and from time to time a wave of its light runs over the glass.
+  float far = length(at - f.moon), behind = f.aura.y - far, wave = f.aura.z * smooth(-22., 8., behind) * exp(-max(behind, 0.) / 52.);
+  c += f.ink.xyz * inside * (rim * (.34 * f.aura.x + .95 * wave) + .055 * f.aura.x * exp(-far * far / 2600.) + .07 * wave);
   c += (fract(sin(dot(in.pos.xy, float2(12.9898, 78.233))) * 43758.5453) - .5) / 255. * inside;
   return float4(max(c, 0.), max(inside, dark));
 }
 
 static float line(float2 p, float2 a, float2 b) { float2 q = p - a, k = b - a; return length(q - k * clamp(dot(q, k) / dot(k, k), 0., 1.)); }
 
+// How far it is to the edge of a small star. There is no room for lines in it.
+static float spark(float2 p, float big) {
+  float2 q = max(abs(p) / big, .004), k = pow(q, float2(.62));
+  return (k.x + k.y - 1.) / length(.62 * k / q) * big;
+}
+
 fragment float4 moon_f(Full in [[stage_in]], constant Frame &f [[buffer(0)]]) {
   float2 at = in.at;
   float px = f.cell.w, loud = f.states.x, dark = f.states.y, tick = f.states.z, broken = f.states.w, r = f.ink.w, t = f.near.w;
   float core = 0., glow = 0., track = 0.;
   for (int i = 0; i < N; i++) {
-    float s = row(i), half_ = sqrt(max(0., 1. - s * s)) * r - THICK;
-    if (half_ <= 0.) continue;
+    float s = row(i), half_ = f.arms[i >> 2][i & 3];
     float lit = f.lit[i >> 2][i & 3];
     float y = f.moon.y + s * r + hums(f.moon.x - at.x, s, t, loud);
     float off = broken * 5. * sin(float(i) * 2.7 + 1.) * step(.2, fract(float(i) * .41));
@@ -99,6 +111,13 @@ fragment float4 moon_f(Full in [[stage_in]], constant Frame &f [[buffer(0)]]) {
     float on = f.bright[i >> 2][i & 3] * smooth(0., .05, lit);
     core += smooth(px, -px, g) * on;
     glow += exp(-max(g, 0.) / 2.6) * on;
+  }
+  for (int k = 0; k < 2; k++) {
+    float big = f.stars[k];
+    if (big < .02) continue;
+    float q = spark(at - f.moon - (k == 0 ? float2(14.2, -12.6) : float2(12.6, 13.4)), big * (k == 0 ? 5.6 : 3.8)), on = smooth(0., .25, big);
+    core = max(core, smooth(px, -px, q) * on);
+    glow += exp(-max(q, 0.) / 2.6) * on;
   }
   if (tick > 0.) {
     // One thread of it draws the tick.
@@ -121,11 +140,12 @@ struct Ribbon {
   float2 at;
   float4 a; // along the text, u and v in the sheet, how much it is gone
   float4 b; // how far it is letters, how loud, how much hiss, how bright
+  float mid; // of its line
 };
 vertex Ribbon voice_v(uint i [[vertex_id]], constant Frame &f [[buffer(0)]], const device Column *all [[buffer(1)]]) {
   const device Column &c = all[i >> 1];
-  float2 at = f.box_at + float2(c.x, i & 1 ? 28. : -28.);
-  return {float4(at.x / f.size.x * 2., -at.y / f.size.y * 2., 0., 1.), at, float4(c.along, c.u, c.v, c.gone), float4(c.set, c.level, c.hiss, c.bright)};
+  float2 at = f.box_at + float2(c.x, c.y + (i & 1 ? 28. : -28.));
+  return {float4(at.x / f.size.x * 2., -at.y / f.size.y * 2., 0., 1.), at, float4(c.along, c.u, c.v, c.gone), float4(c.set, c.level, c.hiss, c.bright), f.moon.y + c.y};
 }
 // How far the body has turned. At the moon it has not, so there each thread lies on a line of it.
 static float turned(float dx, float r, float flow) {
@@ -134,29 +154,30 @@ static float turned(float dx, float r, float flow) {
 fragment float4 voice_f(Ribbon in [[stage_in]], constant Frame &f [[buffer(0)]], texture2d<float> sheet [[texture(0)]]) {
   constexpr sampler s_(filter::linear, mip_filter::linear, address::clamp_to_edge);
   float2 at = in.at;
-  float px = f.cell.w, r = f.ink.w, t = f.near.w;
+  float px = f.cell.w, r = f.ink.w, t = f.near.w, letters = f.shade.w, slim = f.aura.w;
   // Beyond 1, letters fall flat and are a thread again.
   float q = min(in.b.x, 1.), falls = smoothstep(0., 1., in.b.x - 1.), loud = in.b.y, hiss = in.b.z;
   float X = in.a.x, dx = f.moon.x - at.x;
   float still = 1. - smoothstep(0., .62, q), ends = 1. - smoothstep(.25, .85, q);
   // As wide as the moon where it leaves it, then as wide as the voice was, and as high as the letters in the end.
-  float way = mix(smoothstep(r * .98, r * 3., dx), 1., f.shade.z), body = 2.6 + 19.5 * loud;
-  float S = mix(mix(r, body, way), TEXT, 1. - still) * (1. - f.fade.w * smoothstep(0., f.cell.z, dx));
-  float turn = turned(dx, r, f.far.w) * mix(.25, 1., still);
+  float way = mix(smoothstep(r * .98, r * 3., dx), 1., f.shade.z), body = (2.6 + 19.5 * loud) * slim;
+  float S = mix(mix(r, body, way), letters, 1. - still) * (1. - f.fade.w * smoothstep(0., f.cell.z, dx));
+  // Where there is less room, there are fewer threads.
+  float turn = turned(dx, r, f.far.w) * mix(.25, 1., still), few = mix(1., smoothstep(.5, 1., slim), way);
   float each = dfdx(at.x), dS = dfdx(S) / each, dT = dfdx(turn) / each;
   float threads = 0., glow = 0., pattern = 0.;
   float3 tone = 0.;
   for (int i = 0; i < N; i++) {
-    float s = row(i), a = asin(s), half_ = sqrt(max(0., 1. - s * s)) * r - THICK;
+    float s = row(i), a = asin(s), half_ = f.arms[i >> 2][i & 3];
     // The moon draws its own part of the line.
-    float mine = smoothstep(half_ - .5, half_ + .5, dx);
+    float mine = smoothstep(half_ - .5, half_ + .5, dx) * (i % 2 == 0 ? 1. : few);
     if (mine <= 0.) continue;
     float hum = hums(dx, s, t, mix(f.states.x, loud, way)) + hiss * loud * still * way * 1.2 * sin(X * .95 + t * 47. + s * 9.);
     for (int k = 0; k < 2; k++) {
       float w = (k == 0 ? a : M_PI_F - a) + turn, z = cos(w), y = S * sin(w) + hum;
       // How steep it is, for the same thickness everywhere.
       float up = dS * sin(w) + S * z * dT;
-      float d = abs(at.y - f.moon.y - y) / sqrt(1. + min(9., up * up));
+      float d = abs(at.y - in.mid - y) / sqrt(1. + min(9., up * up));
       float front = smoothstep(-1., 1., z);
       float b = mix(1., mix(.16, .95, front * front), way) * mine;
       // Both lie on the same line at the moon: it is drawn once.
@@ -169,8 +190,8 @@ fragment float4 voice_f(Ribbon in [[stage_in]], constant Frame &f [[buffer(0)]],
     }
   }
   float power = max(smoothstep(.02, .30, loud), (1. - way) * smoothstep(.02, .2, loud));
-  float tall = mix(clamp(S / TEXT, .6, 2.6), 1., smoothstep(.1, .9, q)) * mix(1., .05, falls);
-  float yy = (at.y - f.moon.y) / f.cell.y / tall, v = in.a.z + yy * f.cell.x, inrow = step(abs(yy), .5);
+  float tall = mix(clamp(S / letters, .6, 2.6), 1., smoothstep(.1, .9, q)) * mix(1., .05, falls);
+  float yy = (at.y - in.mid) / f.cell.y / tall, v = in.a.z + yy * f.cell.x, inrow = step(abs(yy), .5);
   float word = sheet.sample(s_, float2(in.a.y, v)).r * inrow * (1. + 1.6 * falls);
   float blur = sheet.sample(s_, float2(in.a.y, v), level(3.2)).r * inrow;
   word *= mix(min(1., pattern * .9), 1., smoothstep(.35, 1., q)) * smoothstep(.12, .5, q);

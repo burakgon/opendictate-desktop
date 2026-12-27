@@ -165,7 +165,7 @@ pub struct Status {
     pub message: Option<String>,
     pub preview: Option<String>,
     pub session: u64,
-    /// Characters of selected text a command operates on.
+    /// Characters of selected text a command operates on. `None`: that isn't known yet.
     pub selection_chars: Option<usize>,
     /// Pipeline step while processing: transcribing | thinking | inserting
     pub step: Option<&'static str>,
@@ -399,7 +399,7 @@ impl Engine {
     /// What there is to see while the user speaks.
     fn listening(&self, id: u64, mode: Mode) -> Status {
         let mut st = self.status("recording", mode, id);
-        st.message = Some(if mode == Mode::Command { "Speak your command".into() } else { "Listening".into() });
+        st.message = Some(if mode == Mode::Command { "Say what you want".into() } else { "Listening".into() });
         let done = self.history.stats();
         if done.dictations + done.commands < TOLD {
             let how = match &*self.phase.lock() {
@@ -1195,7 +1195,7 @@ impl Engine {
         if instruction.trim().is_empty() {
             return Ok(Outcome::Nothing("No speech detected".into()));
         }
-        self.step(id, mode, "thinking", selection.as_ref().map(|s| s.chars().count()), words::said(&instruction));
+        self.step(id, mode, "thinking", Some(selection.as_ref().map_or(0, |s| s.chars().count())), words::said(&instruction));
         let c = &settings.command;
         let (system, user) = match &selection {
             Some(sel) => (

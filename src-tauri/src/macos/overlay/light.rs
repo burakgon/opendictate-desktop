@@ -18,7 +18,7 @@ use objc2_quartz_core::{CALayer, CAMetalDrawable, CAMetalLayer};
 
 use super::{
     text,
-    voice::{Column, Glyphs, Scene, N, R},
+    voice::{Column, Glyphs, Scene, Sheet, N, R},
 };
 
 type Device = ProtocolObject<dyn MTLDevice>;
@@ -40,6 +40,9 @@ struct Frame {
     cell: [f32; 4],
     states: [f32; 4],
     shade: [f32; 4],
+    aura: [f32; 4],
+    stars: [f32; 4],
+    arms: [f32; 16],
     lit: [f32; 16],
     bright: [f32; 16],
 }
@@ -54,13 +57,19 @@ pub struct Knot {
     pub colour: [f32; 4],
 }
 
-/// The sheet of letters: how large it is, how high a row of it is, how much room there is around a
-/// word, and where the letters stand in their row.
+/// The letters of one line, and those of a long text.
+struct Letters {
+    font: Retained<NSFont>,
+    /// How high their row in the sheet is, and where they stand in it.
+    row: CGFloat,
+    base: CGFloat,
+    /// The words that are in the sheet.
+    kept: HashMap<String, Glyphs>,
+}
+
+/// The sheet of letters: how large it is, and how much room there is around a word.
 const SHEET: (usize, usize) = (2048, 1024);
-const ROW: CGFloat = 32.0;
 const ROOM: CGFloat = 4.0;
-const BASE: CGFloat = ROW / 2.0 - 5.9;
-const LETTERS: CGFloat = 17.0;
 const LEVELS: usize = 5;
 /// No more is ever sent to the graphics card at once.
 const COLUMNS: usize = 8192;
@@ -79,9 +88,11 @@ pub struct Light {
     knots: Vec<Buffer>,
     turn: usize,
     sheet: Retained<ProtocolObject<dyn MTLTexture>>,
-    font: Retained<NSFont>,
-    kept: HashMap<String, Glyphs>,
+    large: Letters,
+    small: Letters,
+    /// Where the next word comes, and how high the row is.
     pen: (usize, usize),
+    row: usize,
     /// There are words in the sheet that are not in its smaller copies yet.
     fresh: bool,
     scale: CGFloat,
@@ -144,6 +155,8 @@ impl Light {
             d.setMipmapLevelCount(LEVELS);
         }
         let sheet = device.newTextureWithDescriptor(&d).ok_or("no room for letters")?;
+        // SAFETY: an AppKit constant.
+        let font = |size| NSFont::systemFontOfSize_weight(size, unsafe { NSFontWeightMedium });
         Ok(Self {
             glass: pipeline("full_v", "glass_f", true)?,
             moon: pipeline("full_v", "moon_f", false)?,
@@ -153,10 +166,10 @@ impl Light {
             knots: vec![],
             turn: 0,
             sheet,
-            // SAFETY: an AppKit constant.
-            font: NSFont::systemFontOfSize_weight(LETTERS, unsafe { NSFontWeightMedium }),
-            kept: HashMap::new(),
+            large: Letters { font: font(17.0), row: 32.0, base: 16.0 - 5.9, kept: HashMap::new() },
+            small: Letters { font: font(14.0), row: 24.0, base: 12.0 - 4.9, kept: HashMap::new() },
             pen: (0, 0),
+            row: 0,
             fresh: false,
             scale: 2.0,
             queue: device.newCommandQueue().ok_or("no queue")?,
@@ -191,8 +204,9 @@ impl Light {
     }
 
     fn forget(&mut self) {
-        self.kept.clear();
-        self.pen = (0, 0);
+        self.large.kept.clear();
+        self.small.kept.clear();
+        (self.pen, self.row) = ((0, 0), 0);
     }
 
     /// Makes room for new words, when there is little left.
@@ -202,19 +216,28 @@ impl Light {
         }
     }
 
-    /// A word, drawn once and kept.
-    pub fn word(&mut self, text: &str) -> Glyphs {
-        if let Some(g) = self.kept.get(text) {
-            return *g;
+    fn letters(&mut self, small: bool) -> &mut Letters {
+        if small {
+            &mut self.small
+        } else {
+            &mut self.large
         }
-        let Some(word) = text::grey(text, &self.font, ROOM, ROW, BASE, self.scale) else { return Glyphs::default() };
+    }
+
+    /// Draws a word into the sheet.
+    fn draws(&mut self, text: &str, small: bool) -> Glyphs {
+        let scale = self.scale;
+        let with = self.letters(small);
+        let Some(word) = text::grey(text, &with.font, ROOM, with.row, with.base, scale) else { return Glyphs::default() };
         let (across, down) = (word.across.min(SHEET.0), word.down);
-        if self.pen.0 + across > SHEET.0 {
-            self.pen = (0, self.pen.1 + down);
+        // All in one row are as high.
+        if self.pen.0 + across > SHEET.0 || (self.pen.0 > 0 && self.row != down) {
+            self.pen = (0, self.pen.1 + self.row);
         }
         if self.pen.1 + down > SHEET.1 {
             self.forget();
         }
+        self.row = down;
         let (x, y) = self.pen;
         let region = MTLRegion { origin: MTLOrigin { x, y, z: 0 }, size: MTLSize { width: across, height: down, depth: 1 } };
         // SAFETY: that many pixels are there, and the region is inside of the sheet.
@@ -231,27 +254,36 @@ impl Light {
             v: ((y as CGFloat + down as CGFloat / 2.0) / SHEET.1 as CGFloat) as f32,
             w: wide as f32,
         };
-        self.kept.insert(text.into(), g);
+        self.letters(small).kept.insert(text.into(), g);
         g
     }
 
     /// Draws the strip. `at` is where its middle is, from the middle of the picture, y down.
     pub fn strip(&mut self, canvas: &Canvas, s: &Scene, at: [f32; 2], bright_day: bool) {
         let size = [canvas.size.width as f32, canvas.size.height as f32];
+        let row = if s.small { self.small.row } else { self.large.row };
         let mut f = Frame {
             size,
             box_at: at,
             half: [s.w / 2.0, s.h / 2.0],
-            moon: [at[0] + s.moon.0, at[1] + s.moon.1],
-            ink: [s.ink[0], s.ink[1], s.ink[2], R],
+            // A star makes some room for the small ones beside it, and is a little larger, as there is
+            // less of it.
+            moon: [at[0] + s.moon.0 - 2.5 * s.star, at[1] + s.moon.1 + 1.2 * s.star],
+            ink: [s.ink[0], s.ink[1], s.ink[2], R * (1.0 + 0.08 * s.star + 0.1 * s.star * s.loud)],
             near: [s.near[0], s.near[1], s.near[2], s.t],
             far: [s.far[0], s.far[1], s.far[2], s.flow],
             fade: [s.fade[0], s.fade[1], s.fade[2], s.deep],
-            cell: [((ROW * self.scale) / SHEET.1 as CGFloat) as f32, ROW as f32, s.reach, 0.5 / self.scale as f32 + 0.05],
+            cell: [((row * self.scale) / SHEET.1 as CGFloat) as f32, row as f32, s.reach, 0.5 / self.scale as f32 + 0.05],
             states: [s.loud, s.dark, s.tick, s.broken],
-            shade: if bright_day { [0.3, 0.22, s.apart, 0.0] } else { [0.42, 0.3, s.apart, 0.0] },
+            shade: {
+                let [far, close] = if bright_day { [0.3, 0.22] } else { [0.42, 0.3] };
+                [far, close, s.apart, if s.small { 6.1 } else { 7.4 }]
+            },
+            aura: [s.aura[0], s.aura[1], s.aura[2], s.slim],
+            stars: [s.sparks[0], s.sparks[1], 0.0, 0.0],
             ..Default::default()
         };
+        f.arms[..N].copy_from_slice(&s.arms);
         f.lit[..N].copy_from_slice(&s.lit);
         f.bright[..N].copy_from_slice(&s.bright);
         let turn = self.next();
@@ -378,6 +410,20 @@ impl Light {
     }
 }
 
+impl Sheet for Light {
+    fn wide(&mut self, text: &str, small: bool) -> f32 {
+        let with = self.letters(small);
+        let known = with.kept.get(text).map(|g| g.w);
+        known.unwrap_or_else(|| text::wide(text, &with.font) as f32)
+    }
+
+    /// A word, drawn once and kept.
+    fn word(&mut self, text: &str, small: bool) -> Glyphs {
+        let known = self.letters(small).kept.get(text).copied();
+        known.unwrap_or_else(|| self.draws(text, small))
+    }
+}
+
 /// Gives the same to both shaders.
 unsafe fn bytes<T>(pen: &ProtocolObject<dyn MTLRenderCommandEncoder>, all: &T, at: usize) {
     let from = std::ptr::NonNull::from(all).cast();
@@ -427,19 +473,21 @@ mod tests {
 
     #[test]
     fn both_sides_mean_the_same() {
-        // Eight numbers, then twelve groups of four and two of sixteen: as Metal lays it out.
-        assert_eq!(size_of::<Frame>(), 32 + 7 * 16 + 2 * 64);
+        // Eight numbers, then nine groups of four and three of sixteen: as Metal lays it out.
+        assert_eq!(size_of::<Frame>(), 32 + 9 * 16 + 3 * 64);
         assert_eq!((size_of::<Column>(), size_of::<Knot>()), (40, 32));
     }
 
     #[test]
     fn it_can_be_drawn() {
         let Some(mut light) = Light::new() else { return eprintln!("no graphics card here") };
-        let (a, b) = (light.word("Hello,"), light.word("Hello, everybody"));
+        let (a, b) = (light.word("Hello,", false), light.word("Hello, everybody", false));
         assert!(a.w > 30.0 && b.w > a.w * 2.0 && b.u0 > a.u1, "{a:?} {b:?}");
-        assert_eq!(light.word("Hello,"), a);
+        assert_eq!(light.word("Hello,", false), a);
+        let c = light.word("Hello,", true);
+        assert!(c.w < a.w && c.v > a.v, "{a:?} {c:?}");
         for i in 0..2000 {
-            let g = light.word(&format!("number {i}"));
+            let g = light.word(&format!("number {i}"), i % 7 > 2);
             assert!(g.u1 <= 1.0 && g.v <= 1.0, "{g:?}");
         }
     }
