@@ -3,7 +3,7 @@
 
 import { AnimatePresence, motion, PresenceContext, useIsPresent } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { quick } from "../lib/move";
+import { hazy, quick } from "../lib/move";
 import { calm } from "../lib/tick";
 import { Copy } from "./icons";
 import { cx } from "./ui";
@@ -43,7 +43,7 @@ export function Swap({ text }: { text: string }) {
 }
 function Says({ text }: { text: string }) {
   return (
-    <motion.span className={useIsPresent() ? undefined : "gone"} initial={{ opacity: 0, y: 9, filter: "blur(4px)" }} animate={{ opacity: 1, y: 0, filter: "blur(0px)" }} exit={{ opacity: 0, y: -9, filter: "blur(4px)" }} transition={quick}>
+    <motion.span className={useIsPresent() ? undefined : "gone"} initial={{ opacity: 0, y: 9, ...hazy(4) }} animate={{ opacity: 1, y: 0, ...hazy(0) }} exit={{ opacity: 0, y: -9, ...hazy(4) }} transition={quick}>
       {text}
     </motion.span>
   );
