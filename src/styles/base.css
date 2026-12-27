@@ -99,7 +99,7 @@ code { padding: 1px 5px; border-radius: 5px; font: 12px/16px ui-monospace, "Casc
 .pick { position: relative; display: flex; align-items: center; gap: 7px; min-height: 30px; max-width: 260px; padding: 0 8px 0 11px; border-radius: 8px; font-size: 13.5px; font-weight: var(--medium); transition: background-color 0.15s; }
 .pick:hover, .pick.on { background: var(--on); }
 .pick svg { flex: none; color: var(--t3); }
-.does > .pick:last-child { margin-right: -8px; }
+.does > .pick:last-child, .uses .pick:last-child { margin-right: -8px; }
 .pick > svg:first-child, .pick > .moon:first-child { color: var(--t1); }
 .pick .swap { min-width: 0; white-space: nowrap; }
 .pick small { flex: none; font-size: 12.5px; font-weight: var(--book); color: var(--t2); }

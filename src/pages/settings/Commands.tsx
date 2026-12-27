@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Pairs, Pick, Segments, Slide } from "../../components/controls";
 import { HotkeyRecorder } from "../../components/HotkeyRecorder";
-import { listens, Moon, none, writes } from "../../components/Moon";
+import { full, Moon, none, shines } from "../../components/Moon";
 import { Keys, Text } from "../../components/ui";
 import { useDefaultPrompts, type HotkeyMode, type SelectionMethod } from "../../lib/api";
 import { isCopilotKey } from "../../lib/keys";
@@ -44,7 +44,7 @@ function Shows() {
     return () => window.clearTimeout(t);
   }, [step]);
   const a = ASKS[turn % ASKS.length];
-  const goal = step === "hears" ? listens(() => says((performance.now() - at.current) / 1000), blue()) : step === "works" ? writes(blue()) : none;
+  const goal = step === "hears" ? shines(() => says((performance.now() - at.current) / 1000), blue()) : step === "works" ? full(blue()) : none;
   return (
     <div className="turned" role="img" aria-label="A selected text is changed by saying what should happen to it">
       <span className="label">Your text</span>
@@ -57,7 +57,7 @@ function Shows() {
       </p>
       <span className="label">You say</span>
       <div className="heard-as">
-        <Moon tile size={30} rows={7} stiff={step === "hears" ? 420 : 170} step={0.012} goal={goal} of={step} live={step === "hears" || step === "works"} />
+        <Moon tile size={30} rows={7} star turns={step === "works"} stiff={step === "hears" ? 420 : 170} step={0.012} dark={0.24} goal={goal} of={step} live={step === "hears" || step === "works"} />
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.span key={step === "marks" && !calm() ? "none" : `${turn}`} initial={{ opacity: 0, x: -6 }} animate={{ opacity: step === "marks" && !calm() ? 0 : step === "done" ? 0.55 : 1, x: 0 }} exit={{ opacity: 0, transition: { duration: 0.12 } }} transition={quick}>
             {step === "marks" && !calm() ? "" : a.say}
