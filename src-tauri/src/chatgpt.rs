@@ -139,12 +139,12 @@ pub enum Problem {
 impl std::fmt::Display for Problem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Problem::SignedOut => "You're signed out of ChatGPT. Sign in again under Models.",
-            Problem::PlanOff => "OpenDictate isn't allowed to use your ChatGPT plan yet. Turn it on under Models.",
+            Problem::SignedOut => "You're signed out of ChatGPT. Sign in again under Speech and AI.",
+            Problem::PlanOff => "OpenDictate isn't allowed to use your ChatGPT plan yet. Turn it on under Speech and AI.",
             Problem::UsageLimit => {
                 "ChatGPT usage limit reached. Check your plan and OpenDictate's own limit at chatgpt.com/settings/usage, or choose another model."
             }
-            Problem::NotEligible => "This ChatGPT account or workspace can't be used by other apps. Choose another model under Models.",
+            Problem::NotEligible => "This ChatGPT account or workspace can't be used by other apps. Choose another model under Speech and AI.",
         })
     }
 }

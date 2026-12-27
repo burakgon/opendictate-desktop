@@ -275,7 +275,7 @@ pub struct Endpoint {
 impl Endpoint {
     pub fn resolve(providers: &Providers, id: &str) -> Result<Self> {
         if id.is_empty() {
-            return Err(Refused::until_settled("No model is chosen for this. Choose one in the settings, under Models.".into()).into());
+            return Err(Refused::until_settled("No model is chosen for this. Choose one in the settings, under Speech and AI.".into()).into());
         }
         let info = info(id).ok_or_else(|| anyhow!("unknown provider '{id}'"))?;
         if info.stt == SttStyle::Local {
@@ -285,7 +285,7 @@ impl Endpoint {
         let base_url = if cfg.base_url.trim().is_empty() { info.base_url.to_string() } else { normalize_base_url(&cfg.base_url) };
         let api_key = cfg.api_key.trim().to_string();
         if info.needs_key && api_key.is_empty() {
-            return Err(Refused { status: 401, text: format!("There is no key for {} yet. Add it in the settings, under Models.", info.name) }.into());
+            return Err(Refused { status: 401, text: format!("There is no key for {} yet. Add it in the settings, under Speech and AI.", info.name) }.into());
         }
         Ok(Self { info, base_url: base_url.trim_end_matches('/').to_string(), api_key })
     }
