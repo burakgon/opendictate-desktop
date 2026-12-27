@@ -52,6 +52,8 @@
   ${Else}
     Rename "$INSTDIR\opendictate.old" "$INSTDIR\opendictate.exe"
   ${EndIf}
+  ; Windows keeps icons in memory, and would go on showing the one of the version before. (SHCNE_ASSOCCHANGED, SHCNF_FLUSH)
+  System::Call "shell32::SHChangeNotify(i,i,i,i) (0x08000000, 0x1000, 0, 0)"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL

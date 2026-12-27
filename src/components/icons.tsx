@@ -59,14 +59,11 @@ export const Globe = draw(<><circle cx="8" cy="8" r="6" /><path d="M2.2 8h11.6M8
 export const Days = draw(<><rect x="2.300" y="3.200" width="11.400" height="10.500" rx="2.200" /><path d="M2.500 6.700h11M5.400 1.900v2.300M10.600 1.900v2.300" /></>);
 export const Book = draw(<path d="M8 4.1C6.6 3 4.7 2.6 2.3 2.7v9.6c2.4-.1 4.3.3 5.7 1.4 1.4-1.1 3.3-1.5 5.7-1.4V2.7C11.3 2.6 9.4 3 8 4.1ZM8 4.1v9.5" />);
 
-/** The logo: three bars, and the cursor they run into. */
+/** The moon of the app's icon, small: the same lines as in the system tray (src-tauri/src/tray/moon.rs). */
 export const Logo = ({ size = 16 }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
-    <g fill="currentColor">
-      <rect x="0.6" y="5.4" width="2.2" height="5.2" rx="1.1" />
-      <rect x="4" y="3" width="2.2" height="10" rx="1.1" />
-      <rect x="7.4" y="4.6" width="2.2" height="6.8" rx="1.1" />
-    </g>
-    <path d="M11.4 2h3.4M13.1 2v12M11.4 14h3.4" fill="none" stroke="var(--red)" strokeWidth="1.5" strokeLinecap="round" />
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+    {[8, 12, 14, 12, 8].map((w, i) => (
+      <rect key={i} x={8 - w / 2} y={1 + 3 * i} width={w} height="2" rx="1" />
+    ))}
   </svg>
 );

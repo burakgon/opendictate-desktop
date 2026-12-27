@@ -87,7 +87,7 @@ function State() {
     );
   return (
     <div className="this-one">
-      <Moon tile size={76} rows={13} goal={goal} of={u.step === "fetching" ? u.share : u.step} live={u.step !== "fetching" && u.step !== "ready"} opens stiff={120} step={u.step === "fetching" ? 0 : 0.03} />
+      <Moon own size={76} goal={goal} of={u.step === "fetching" ? u.share : u.step} live={u.step !== "fetching" && u.step !== "ready"} opens stiff={120} step={u.step === "fetching" ? 0 : 0.03} />
       <span className="says">
         <b>OpenDictate {system?.version}</b>
         <span className="p" aria-live="polite">

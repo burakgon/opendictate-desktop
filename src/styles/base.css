@@ -232,6 +232,8 @@ label.asks-for + p.hint { margin: 7px 0 0 120px; }
 .moon.tile { color: #fff; border-radius: var(--r); background: rgb(var(--ink) / 0.055); }
 /* By day it is drawn with ink. */
 [data-theme="light"] .moon.tile { color: #000; background: #fafafa; }
+/* The app's icon is the same by day and by night. */
+.moon.own, [data-theme="light"] .moon.own { color: #fff; background: linear-gradient(#2c2c2c, #131313); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07), inset 0 1px 0 rgb(255 255 255 / 0.1); }
 .glyph { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 8px; color: var(--t1); background: rgb(var(--ink) / 0.06); }
 .logo { display: grid; place-items: center; flex: none; width: var(--s); height: var(--s); border-radius: calc(var(--s) * 0.26); color: rgb(255 255 255 / 0.5); background: rgb(var(--ink) / 0.06); transition: color 0.4s; }
 .logo.lit { color: #fff; }

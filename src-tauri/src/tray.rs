@@ -456,6 +456,16 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
                     }
                 });
             }
+            // On X11 a window brings its own icon along: this way in every size, and not only in one.
+            #[cfg(target_os = "linux")]
+            let _ = w.with_webview(|v| {
+                use gtk::prelude::*;
+                const NAME: &str = crate::hotkeys::portal_backend::APP_ID;
+                let window = v.inner().toplevel().and_then(|w| w.downcast::<gtk::Window>().ok());
+                if let Some(window) = window.filter(|_| gtk::IconTheme::default().is_some_and(|t| t.has_icon(NAME))) {
+                    window.set_icon_name(Some(NAME));
+                }
+            });
             if may_come_forward {
                 let _ = w.show();
             }

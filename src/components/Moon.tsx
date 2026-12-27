@@ -17,6 +17,20 @@ export interface Lit {
 /** What line `i` of `rows` goes to. `t` are seconds. */
 export type Goal = (i: number, rows: number, t: number) => Lit;
 
+/** The moon of the app's icon, as parts of its width: how thick a line is, and how far it is to the next one. */
+const [THICK, STEP] = [56 / 584, 88 / 584];
+/** Its light comes from above and falls off slowly. */
+function lightOf(c: CanvasRenderingContext2D, s: number): CanvasGradient {
+  const r = s / 2;
+  const g = c.createRadialGradient(r * 0.68, r * 0.54, 0, r * 0.68, r * 0.54, r * 1.83);
+  for (let i = 0; i <= 12; i++) {
+    const f = Math.max(0, (i / 12 - 0.32) / 0.68);
+    const v = Math.round(255 - 109 * f * f * (3 - 2 * f));
+    g.addColorStop(i / 12, `rgb(${v} ${v} ${v})`);
+  }
+  return g;
+}
+
 const rgb = (c: string): [number, number, number] => {
   if (c[0] === "#") {
     const n = parseInt(c.slice(1), 16);
@@ -37,6 +51,8 @@ class Art {
   /** It is the star of commands, as in the strip. It turns over to become one, and goes on turning while it works. */
   star = false;
   turns = false;
+  /** It is the one of the app's icon. */
+  own = false;
   private face = -1;
   private fast = 0;
   private spins = 0;
@@ -142,14 +158,15 @@ class Art {
     const [n, s] = [this.rows, this.size];
     const c = fitted(this.canvas, s, s);
     const r = s / 2;
-    const thick = (s * 0.5) / n;
+    const thick = this.own ? s * THICK : (s * 0.5) / n;
+    const lit = this.own ? lightOf(c, s) : null;
     c.lineCap = "round";
     c.lineWidth = thick;
     const ink = this.ink.join(" ");
     const over = Math.abs(Math.cos(this.face * Math.PI) * Math.cos(this.spins * Math.PI));
     for (let i = 0; i < n; i++) {
-      const y = -r + ((i + 0.5) / n) * s;
-      const wide = this.face < 0.5 ? Math.sqrt(r * r - y * y) - thick / 2 : (1 - Math.abs(y / r) ** 0.7) ** (1 / 0.7) * r;
+      const y = this.own ? (i - (n - 1) / 2) * STEP * s : -r + ((i + 0.5) / n) * s;
+      const wide = this.face < 0.5 ? Math.sqrt(r * r - (this.own ? 0.87 : 1) * y * y) - thick / 2 : (1 - Math.abs(y / r) ** 0.7) ** (1 / 0.7) * r;
       const half = Math.max(0, wide * over);
       const [a, b] = [r - half, r + half];
       const v = Math.max(0, Math.min(1, this.v[i]));
@@ -161,11 +178,13 @@ class Art {
       const there = this.a[i] * Math.min(1, v * 22);
       if (there < 0.005) continue;
       const at = i * 3;
-      c.strokeStyle = `rgb(${this.c[at] | 0} ${this.c[at + 1] | 0} ${this.c[at + 2] | 0} / ${there})`;
+      c.strokeStyle = lit ?? `rgb(${this.c[at] | 0} ${this.c[at + 1] | 0} ${this.c[at + 2] | 0} / ${there})`;
+      c.globalAlpha = lit ? there : 1;
       c.beginPath();
       c.moveTo(a, r + y);
       c.lineTo(a + (b - a) * v + 0.01, r + y);
       c.stroke();
+      c.globalAlpha = 1;
     }
   }
 }
@@ -186,19 +205,22 @@ interface Props {
   dark?: number;
   /** On a piece of night of its own. */
   tile?: boolean;
+  /** The app's icon, alive. */
+  own?: boolean;
   /** A breath over it when the pointer comes. */
   blows?: boolean;
   /** It is the star of commands, and whether it turns. */
   star?: boolean;
   turns?: boolean;
 }
-export function Moon({ size, rows = 9, goal, of, live = false, opens = false, step = 0.03, stiff = 170, dark = 0.15, tile, blows, star = false, turns = false }: Props) {
-  const inner = tile ? size * 0.72 : size;
+export function Moon({ size, rows = 9, goal, of, live = false, opens = false, step = 0.03, stiff = 170, dark = 0.15, tile, own = false, blows, star = false, turns = false }: Props) {
+  if (own) rows = 7;
+  const inner = own ? size * 0.6 : tile ? size * 0.72 : size;
   const canvas = useRef<HTMLCanvasElement>(null);
   const kept = useRef<Art | null>(null);
   if (kept.current?.rows !== rows) kept.current = new Art(rows, inner, opens);
   const art = kept.current!;
-  Object.assign(art, { goal, live, step, stiff, dark, star, turns });
+  Object.assign(art, { goal, live, step, stiff, dark, star, turns, own });
   useLayoutEffect(() => {
     art.attach(canvas.current!, inner);
     return () => art.leave();
@@ -218,7 +240,7 @@ export function Moon({ size, rows = 9, goal, of, live = false, opens = false, st
     return () => box.removeEventListener("pointerenter", over);
   }, [blows, art]);
   return (
-    <span className={`moon${tile ? " tile" : ""}`} style={{ width: size, height: size, "--r": `${size * 0.26}px` } as CSSProperties} aria-hidden="true">
+    <span className={`moon${own ? " tile own" : tile ? " tile" : ""}`} style={{ width: size, height: size, "--r": `${size * 0.26}px` } as CSSProperties} aria-hidden="true">
       {picture}
     </span>
   );

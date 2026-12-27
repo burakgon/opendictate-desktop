@@ -110,7 +110,7 @@ src-tauri/src/
     store.rs           the files, and searching them
     across.rs          questions about all meetings at once
     export.rs          Markdown and rich text
-assets/icons/          the drawings behind src-tauri/icons (Assets.car is made of OpenDictate.icon with actool)
+assets/icons/          the drawings behind src-tauri/icons, small sizes drawn for themselves (Assets.car is made of OpenDictate.icon with actool)
 ```
 
 ## Releasing

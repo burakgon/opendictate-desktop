@@ -256,14 +256,13 @@ pub fn ensure_desktop_entry() {
         .collect();
     let there = |name: &str| of_the_system.iter().any(|d| d.join(name).exists());
     let read = |file: &Path| fs::read_to_string(file).unwrap_or_default();
+    // Says whether something is there now that wasn't before.
     let write = |file: &Path, bytes: &[u8]| {
         if fs::read(file).is_ok_and(|now| now == bytes) {
-            return;
+            return false;
         }
         let _ = file.parent().map(fs::create_dir_all);
-        if let Err(e) = fs::write(file, bytes) {
-            log::warn!("{}: {e}", file.display());
-        }
+        fs::write(file, bytes).inspect_err(|e| log::warn!("{}: {e}", file.display())).is_ok()
     };
 
     let ours = entries.join(format!("{ID}.desktop"));
@@ -294,8 +293,28 @@ pub fn ensure_desktop_entry() {
     let others = fs::read_dir(&entries).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| *p != ours && p.extension().is_some_and(|e| e == "desktop"));
     let known = if appimage.is_some() { others.map(|p| read(&p)).any(|t| t.contains(&program) && is_in_the_menu(&t)) } else { OF_PACKAGES.iter().any(|name| there(name)) };
     write(&ours, entry(&program, ID, known).as_bytes());
-    for (size, picture) in [("128x128", &include_bytes!("../icons/128x128.png")[..]), ("256x256", &include_bytes!("../icons/128x128@2x.png")[..])] {
-        write(&share.join(format!("icons/hicolor/{size}/apps/{ID}.png")), picture);
+    let icons: [(&str, &[u8]); 7] = [
+        ("16x16", include_bytes!("../icons/16x16.png")),
+        ("24x24", include_bytes!("../icons/24x24.png")),
+        ("32x32", include_bytes!("../icons/32x32.png")),
+        ("48x48", include_bytes!("../icons/48x48.png")),
+        ("64x64", include_bytes!("../icons/64x64.png")),
+        ("128x128", include_bytes!("../icons/128x128.png")),
+        ("256x256", include_bytes!("../icons/128x128@2x.png")),
+    ];
+    let mut new = false;
+    for (size, picture) in icons {
+        new |= write(&share.join(format!("icons/hicolor/{size}/apps/{ID}.png")), picture);
+    }
+    // KDE keeps icons in memory, and would show the one of the version before until the next login. It is told before
+    // the window comes: a window that is there already keeps its icon.
+    if new {
+        std::thread::spawn(|| {
+            let told = zbus::blocking::Connection::session().and_then(|c| c.emit_signal(None::<&str>, "/KIconLoader", "org.kde.KIconLoader", "iconChanged", &(0i32,)));
+            if let Err(e) = told {
+                log::debug!("KDE wasn't told about the icon: {e}");
+            }
+        });
     }
 }
 
