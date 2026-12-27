@@ -34,11 +34,11 @@ export function News() {
     if (u.step === "installing") return { id: "next", title: "Restarting…", text: `Version ${u.version}`, goal: writes(), live: true };
     // What comes by itself comes without a word.
     if (u.step === "fetching") return u.asked ? { id: "next", title: "Downloading update", text: percent(u), goal: upTo(u.share) } : null;
-    if (u.step === "ready") return { id: "next", title: u.trouble ? "Update failed" : "Update ready", text: `Version ${u.version}`, goal: full(), does: button("Restart") };
+    if (u.step === "ready") return { id: "next", title: u.trouble ? "Update failed" : "Update ready", text: `Version ${u.version}`, goal: full(), does: button(u.trouble ? "Try again" : "Restart") };
     if (u.step === "found") {
       if (u.way !== "itself") return { id: "next", title: `${u.version} is out`, text: u.way === "moved" ? "How to get it" : "See what’s new", goal: full() };
       if (u.quiet && settings.general.check_updates) return null;
-      return { id: "next", title: u.trouble ? "Update failed" : `${u.version} is out`, text: u.trouble ? `Version ${u.version}` : "See what’s new", goal: full(), does: button("Update") };
+      return { id: "next", title: u.trouble ? "Update failed" : `${u.version} is out`, text: u.trouble ? `Version ${u.version}` : "See what’s new", goal: full(), does: button(u.trouble ? "Try again" : "Update") };
     }
     if (u.news && system)
       return {

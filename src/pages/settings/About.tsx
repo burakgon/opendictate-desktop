@@ -70,14 +70,14 @@ function State() {
   const act: ReactNode =
     u.way === "moved" || u.step === "fetching" || u.step === "installing" ? null : u.step === "ready" ? (
       <Button primary disabled={recording} onClick={() => goOn("about")}>
-        Restart now
+        {u.trouble ? "Try again" : "Restart now"}
       </Button>
     ) : u.step === "found" ? (
       u.way === "package" ? (
         <Button onClick={() => api.openUrl(`${HOME}/releases/tag/v${u.version}`)}>See it on GitHub</Button>
       ) : (
         <Button primary disabled={recording} onClick={() => goOn("about")}>
-          Update and restart
+          {u.trouble ? "Try again" : "Update and restart"}
         </Button>
       )
     ) : (
