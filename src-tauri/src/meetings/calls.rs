@@ -60,8 +60,8 @@ pub fn watch(app: &AppHandle) {
             let call = tauri::async_runtime::spawn_blocking(in_call).await.unwrap_or(false);
             if watch.look(call) && !meetings.recording() {
                 engine.notify(Notice {
-                    text: "Are you in a call?".into(),
-                    detail: Some("Click here to record it.".into()),
+                    text: "Record this call?".into(),
+                    detail: Some("OpenDictate can take notes.".into()),
                     act: Some(Act::RecordCall),
                     ..Default::default()
                 });

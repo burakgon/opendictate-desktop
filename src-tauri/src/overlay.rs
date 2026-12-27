@@ -10,9 +10,15 @@
 
 #[cfg(not(target_os = "macos"))]
 use tauri::{LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use std::time::Duration;
+
 use tauri::AppHandle;
 
-use crate::{engine::Status, settings::OverlayPosition};
+use crate::{ear::Heard, engine::Status, settings::OverlayPosition};
+
+/// After this time the strip is gone in any case. It goes by itself when it has shown everything:
+/// the words, how they run to where they are typed, and the tick.
+pub const LINGERS: Duration = Duration::from_millis(3600);
 
 #[cfg(not(target_os = "macos"))]
 pub const LABEL: &str = "overlay";
@@ -30,11 +36,13 @@ pub fn create(app: &AppHandle, position: OverlayPosition) -> tauri::Result<()> {
         engine::{Act, Engine, Input, Trigger},
         meetings, tray,
     };
+    let ear = tauri::Manager::state::<std::sync::Arc<Engine>>(app).recorder().ear.clone();
     let app = app.clone();
-    crate::macos::overlay::create(position, move |act| match act {
+    crate::macos::overlay::create(position, ear, move |act| match act {
         Act::RecordCall => meetings::commands::toggle(&app, Some(meetings::store::Kind::Computer)),
         Act::Show(page) => tray::show_main(&app, Some(&page)),
         Act::Retry => tauri::Manager::state::<std::sync::Arc<Engine>>(&app).send(Input::Trigger(Trigger::Retry)),
+        Act::Cancel => tauri::Manager::state::<std::sync::Arc<Engine>>(&app).send(Input::Trigger(Trigger::Cancel)),
     });
     Ok(())
 }
@@ -80,12 +88,17 @@ pub fn update(_app: &AppHandle, status: &Status) {
     let _ = status;
 }
 
-/// Feeds the native overlay's waveform (the web overlay listens to `od://level`).
-pub fn level(_app: &AppHandle, value: f32) {
+/// What was heard since the last time, for the web overlay. The native one listens for itself.
+pub fn hear(_app: &AppHandle, steps: &[Heard]) {
     #[cfg(target_os = "macos")]
-    crate::macos::overlay::level(value);
+    let _ = steps;
     #[cfg(not(target_os = "macos"))]
-    let _ = value;
+    {
+        use tauri::Emitter;
+        // Three places are more than anybody can see.
+        let all: Vec<f32> = steps.iter().flat_map(|h| [h.level, h.hiss]).map(|x| (x * 1000.0).round() / 1000.0).collect();
+        let _ = _app.emit_to(LABEL, "od://heard", all);
+    }
 }
 
 #[cfg(target_os = "linux")]

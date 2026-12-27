@@ -4,6 +4,7 @@ mod active_app;
 mod audio;
 mod chatgpt;
 mod commands;
+mod ear;
 mod engine;
 mod files;
 mod history;
@@ -25,6 +26,7 @@ mod settings;
 mod testing;
 mod tray;
 mod updates;
+mod words;
 
 use std::sync::Arc;
 
@@ -125,7 +127,7 @@ pub fn run() {
     }
     #[cfg(all(debug_assertions, target_os = "macos"))]
     if let Some(dir) = std::env::var_os("OD_STRIPS") {
-        return macos::overlay::draw_every_state(dir.as_ref());
+        return macos::overlay::photos::draw_every_state(dir.as_ref());
     }
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("opendictate_lib=info,warn"))

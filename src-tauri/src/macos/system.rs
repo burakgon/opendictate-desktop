@@ -42,7 +42,7 @@ pub fn frontmost_app() -> Option<String> {
 }
 
 /// An owned CoreFoundation reference, released on drop.
-struct Cf(CFTypeRef);
+pub struct Cf(pub CFTypeRef);
 
 impl Drop for Cf {
     fn drop(&mut self) {
@@ -53,7 +53,7 @@ impl Drop for Cf {
     }
 }
 
-fn copy_attribute(element: CFTypeRef, name: &str) -> Option<Cf> {
+pub fn copy_attribute(element: CFTypeRef, name: &str) -> Option<Cf> {
     let attr = NSString::from_str(name);
     let mut value: CFTypeRef = ptr::null();
     // SAFETY: `element` is a live AXUIElement, `attr` a CFString (toll-free bridged NSString).

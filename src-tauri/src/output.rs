@@ -249,6 +249,10 @@ impl Output {
         if text.is_empty() {
             return Ok(InsertOutcome::Inserted);
         }
+        if let Some(file) = test_output() {
+            std::fs::write(file, text)?;
+            return Ok(InsertOutcome::Inserted);
+        }
         match cfg.method {
             OutputMethod::Clipboard => {
                 // The user wants this one on the clipboard (and in its history).
@@ -476,6 +480,12 @@ impl Output {
         }
         Ok(InsertOutcome::Inserted)
     }
+}
+
+/// `OPENDICTATE_TEST_OUTPUT`: a file that gets the text, instead of whatever app somebody works in
+/// (for testing the pipeline).
+fn test_output() -> Option<std::ffi::OsString> {
+    std::env::var_os("OPENDICTATE_TEST_OUTPUT").filter(|p| !p.is_empty())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
