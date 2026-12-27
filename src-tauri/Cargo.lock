@@ -3320,6 +3320,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "transcribe-cpp",
+ "webkit2gtk",
  "windows-sys 0.61.2",
  "zbus",
 ]
