@@ -18,7 +18,7 @@ import { Back, Chip, Gear, Logo, Mic, People, Search, Wand, Waves } from "./icon
 import { UpdateNews } from "./Issues";
 import { Swap, Tells } from "./parts";
 import { RecordButton } from "./Recorder";
-import { finding } from "./Search";
+import { openSearch } from "./Search";
 import { cx } from "./ui";
 
 /** What a meeting is called before it has a title. */
@@ -62,6 +62,9 @@ function Running() {
   return <small className={cx(!paused && "is-live")}>{`${paused ? "Paused" : "Recording"} · ${clock(secs)}`}</small>;
 }
 
+/** WebKit doesn't focus what is clicked. From here the arrow keys go on through the list. */
+const takes = (e: { currentTarget: HTMLElement }) => e.currentTarget.focus({ preventScroll: true });
+
 function Row({ b, here }: { b: Brief; here: boolean }) {
   const { go } = useNav();
   const is = useNow((n) => n?.id === b.id);
@@ -72,7 +75,7 @@ function Row({ b, here }: { b: Brief; here: boolean }) {
   }, [here]);
   const title = titleOf(b);
   return (
-    <button ref={box} type="button" className={cx("row", here && "on")} aria-current={here || undefined} aria-label={plays ? `${title}, playing` : undefined} onClick={() => go({ page: "meeting", id: b.id })}>
+    <button ref={box} type="button" className={cx("row", here && "on")} aria-current={here || undefined} aria-label={plays ? `${title}, playing` : undefined} onClick={(e) => (takes(e), go({ page: "meeting", id: b.id }))}>
       {here && <Glide />}
       <Cover b={b} />
       <span className="two">
@@ -92,12 +95,12 @@ function Meetings({ current }: { current: string | null }) {
   const words = route.page === "dictations";
   return (
     <>
-      <button type="button" className="find" onClick={() => finding.set(true)}>
+      <button type="button" className="find" onClick={() => openSearch()}>
         <Search />
         <span>Search or ask</span>
         <kbd>{keys("K")}</kbd>
       </button>
-      <button type="button" className={cx("way", words && "on")} aria-current={words || undefined} onClick={() => go({ page: "dictations" })}>
+      <button type="button" className={cx("way", words && "on")} aria-current={words || undefined} onClick={(e) => (takes(e), go({ page: "dictations" }))}>
         {words && <Glide />}
         <Mic />
         <span>Dictation</span>

@@ -64,7 +64,7 @@ function Commands({ current }: { current: string | null }) {
         return act.current.run("search");
       }
       // Buttons keep their own keys. Only in the list, one means the row above or below.
-      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !mod && !e.altKey && !busy && route.page !== "settings" && (on === document.body || on.matches?.(".row, .way"))) {
+      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !mod && !e.altKey && !busy && route.page !== "settings" && on.matches?.(".row, .way")) {
         e.preventDefault();
         return act.current.step(e.key === "ArrowUp" ? -1 : 1);
       }
