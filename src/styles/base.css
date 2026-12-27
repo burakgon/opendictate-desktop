@@ -21,7 +21,7 @@ svg { flex: none; }
 input:focus-visible, textarea:focus-visible, .editable:focus-visible { outline: none; }
 input, textarea, .editable { caret-color: var(--strong); }
 ::selection { background: var(--lit-mark); }
-mark { margin: 0 -2px; padding: 1px 2px; border-radius: 4px; background: rgb(var(--ink) / 0.16); color: var(--strong); }
+mark { margin: 0 -1px; padding: 1px; border-radius: 3px; background: rgb(var(--ink) / 0.14); color: var(--strong); }
 .hint { font-size: 14px; color: var(--t2); }
 .wrong { color: var(--bad-text); }
 .is-live { color: var(--live) !important; font-variant-numeric: tabular-nums; }
