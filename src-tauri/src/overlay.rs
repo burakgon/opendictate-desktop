@@ -117,9 +117,7 @@ static LAYER_SHELL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 pub fn available() -> bool {
     #[cfg(target_os = "linux")]
     {
-        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
-            && std::env::var("GDK_BACKEND").map(|b| !b.starts_with("x11")).unwrap_or(true);
-        uses_layer_shell() || !wayland || std::env::var_os("OPENDICTATE_FORCE_OVERLAY").is_some()
+        uses_layer_shell() || !crate::platform::on_wayland() || std::env::var_os("OPENDICTATE_FORCE_OVERLAY").is_some()
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -146,8 +144,12 @@ fn place(window: &WebviewWindow, position: OverlayPosition) {
         linux::set_edge(window, position);
         return;
     }
-    // Where the pointer is, somebody works.
-    let pointer = window.cursor_position().ok().and_then(|p| window.monitor_from_point(p.x, p.y).ok().flatten());
+    // Where the pointer is, somebody works. (`monitor_from_point` counts in other pixels on Linux.)
+    let pointer = window.cursor_position().ok().and_then(|p| {
+        let within = |p: f64, from: i32, size: u32| p >= from.into() && p < f64::from(from) + f64::from(size);
+        let holds = |m: &tauri::Monitor| within(p.x, m.position().x, m.size().width) && within(p.y, m.position().y, m.size().height);
+        window.available_monitors().ok()?.into_iter().find(holds)
+    });
     let monitor = pointer
         .or_else(|| window.current_monitor().ok().flatten())
         .or_else(|| window.primary_monitor().ok().flatten());
@@ -184,12 +186,13 @@ fn show_window(app: &AppHandle, position: OverlayPosition) {
     let app2 = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(w) = app2.get_webview_window(LABEL) {
+            // It may still be there from before, on another screen.
+            place(&w, position);
+            let _ = w.set_size(LogicalSize::new(WIDTH, HEIGHT));
+            // There a pixel may have another size.
+            place(&w, position);
             if !w.is_visible().unwrap_or(false) {
                 log::debug!("overlay: show");
-                place(&w, position);
-                let _ = w.set_size(LogicalSize::new(WIDTH, HEIGHT));
-                // On another screen a pixel may have another size.
-                place(&w, position);
                 let _ = w.show();
                 #[cfg(target_os = "linux")]
                 linux::make_click_through(&w);
@@ -300,11 +303,6 @@ mod linux {
         }
     }
 
-    fn is_wayland() -> bool {
-        std::env::var_os("WAYLAND_DISPLAY").is_some()
-            && std::env::var("GDK_BACKEND").map(|b| !b.starts_with("x11")).unwrap_or(true)
-    }
-
     /// A web view has no size of its own. Without one, GTK begins a window with 200 px on X11 and keeps
     /// that as the least, and a layer surface collapses.
     pub fn give_size(window: &WebviewWindow) {
@@ -316,7 +314,7 @@ mod linux {
     }
 
     pub fn init_layer_shell(window: &WebviewWindow, position: OverlayPosition) -> bool {
-        if !is_wayland() || std::env::var_os("OPENDICTATE_NO_LAYER_SHELL").is_some() {
+        if !crate::platform::on_wayland() || std::env::var_os("OPENDICTATE_NO_LAYER_SHELL").is_some() {
             return false;
         }
         let Some(ls) = lib() else { return false };

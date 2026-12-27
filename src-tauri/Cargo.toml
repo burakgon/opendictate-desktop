@@ -102,7 +102,7 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std", "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core", "NSAccessibility",
-    "NSAppearance", "NSApplication", "NSAttributedString", "NSBitmapImageRep", "NSColor", "NSColorList", "NSEvent",
+    "NSAccessibilityConstants", "NSAppearance", "NSApplication", "NSAttributedString", "NSBitmapImageRep", "NSColor", "NSColorList", "NSEvent",
     "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPanel",
     "NSParagraphStyle", "NSPasteboard", "NSPasteboardItem", "NSResponder",
     "NSRunningApplication", "NSScreen", "NSSound", "NSStringDrawing", "NSText", "NSView",
