@@ -207,6 +207,10 @@ impl Updates {
     pub async fn look(&self, asked: bool, fetch: bool) -> Result<()> {
         let _turn = self.turn.lock().await;
         let before = self.now();
+        // It came while this was waiting for its turn.
+        if asked && fetch && before.step == Step::Ready {
+            return Ok(());
+        }
         if asked {
             self.change(|u| (u.step, u.trouble) = (Step::Looking, None));
         }
@@ -297,8 +301,7 @@ impl Updates {
         // On Linux it can be put in place right away: what runs keeps the file it was started from.
         #[cfg(target_os = "linux")]
         {
-            let new = package.clone();
-            tauri::async_runtime::spawn_blocking(move || new.install(&bytes)).await??;
+            tauri::async_runtime::spawn_blocking(move || crate::appimage::replace(&bytes)).await??;
             *self.here.lock() = None;
         }
         #[cfg(not(target_os = "linux"))]
@@ -366,13 +369,24 @@ impl Updates {
             self.change(|u| (u.step, u.asked, u.trouble) = (Step::Ready, false, Some(trouble.clone())));
             bail!(trouble);
         }
+        // Somebody may have begun to speak while that was going on. It is in place, and starts when they are done.
+        while engine.busy() || meetings.answering() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if meetings.recording() {
+            self.keep(|k| k.back = None);
+            self.change(|u| (u.step, u.asked) = (Step::Ready, false));
+            return Ok(());
+        }
         self.app.restart();
     }
 
     async fn put_in_place(&self) -> Result<()> {
         let Some((package, bytes)) = self.here.lock().clone() else { return Ok(()) };
         log::info!("putting OpenDictate {} in place", package.version);
-        Ok(tauri::async_runtime::spawn_blocking(move || package.install(bytes)).await??)
+        tauri::async_runtime::spawn_blocking(move || package.install(bytes)).await??;
+        *self.here.lock() = None;
+        Ok(())
     }
 
     /// OpenDictate ends anyway. The next start is the new version then.
