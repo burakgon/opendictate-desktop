@@ -353,6 +353,7 @@ pub fn run() {
             meetings::commands::meeting_summarize,
             meetings::commands::meeting_retry,
             meetings::commands::meeting_ask,
+            meetings::commands::meetings_ask,
             meetings::commands::meeting_forget_answer,
             meetings::commands::meeting_copy,
             meetings::commands::meeting_save,

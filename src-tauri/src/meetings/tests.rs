@@ -74,7 +74,14 @@ impl Stage {
             }
             let status = if w.records.is_empty() { 200 } else { w.records.remove(0) };
             w.asked.push(String::from_utf8_lossy(body).into_owned());
-            let answer = if String::from_utf8_lossy(body).contains("You answer questions") { "It is Ada. [1]".to_string() } else { record().to_string() };
+            let body = String::from_utf8_lossy(body);
+            let answer = if body.contains("You answer questions about the user's meetings") {
+                "It is Ada. [M1:2]".to_string()
+            } else if body.contains("You answer questions") {
+                "It is Ada. [1]".to_string()
+            } else {
+                record().to_string()
+            };
             if status == 200 { json(json!({ "choices": [{ "message": { "content": answer } }] })) } else { refuse(status) }
         })
         .await;
@@ -244,6 +251,11 @@ async fn the_user_works_with_the_record() {
     assert_eq!(m.ask(&id, "Who is it?").await.unwrap(), "It is Ada. [1]");
     let v = m.view(&id).unwrap();
     assert_eq!(v.meeting.asked, [Asked { question: "Who is it?".into(), answer: "It is Ada. [1]".into() }]);
+    // All meetings at once: the answer leads into this one.
+    let a = m.ask_across("Who needs the budget?", &[("Is there one?".into(), "Yes.".into())]).await.unwrap();
+    assert_eq!((a.text.as_str(), a.sources.len(), a.sources[0].id.as_str(), a.sources[0].line), ("It is Ada. [1]", 1, id.as_str(), Some(1)));
+    let asked = s.world.lock().asked.last().unwrap().clone();
+    assert!(asked.contains("The user is called Grace") && asked.contains("[M1:2] ") && asked.contains("Is there one?") && !m.answering());
     m.rename(&id, "Money").unwrap();
     m.summarize(&id, None, None).unwrap();
     assert_eq!(s.written(&id).await.meeting.title, "Money");
