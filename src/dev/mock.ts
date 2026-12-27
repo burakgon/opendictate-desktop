@@ -307,20 +307,20 @@ const said = (id: number, ago: number, text: string, app: string, over: Partial<
   app,
   ...over,
 });
-// ?update=looking|found|fetching|ready|installing|trouble|package|asks|moved|news
+// ?update=looking|found|fetching|ready|installing|trouble|failed|package|asks|moved|news
 const state = query.get("update");
-const step = (["looking", "found", "fetching", "ready", "installing"] as const).find((s) => s === state);
+const step = state === "failed" ? "ready" : (["looking", "found", "fetching", "ready", "installing"] as const).find((s) => s === state);
 const next = step || state === "package" || state === "asks";
 let newer: Update = {
   step: step ?? (next ? "found" : "current"),
   way: state === "package" ? "package" : state === "moved" ? "moved" : "itself",
-  quiet: state !== "package" && state !== "asks",
+  quiet: state !== "package" && state !== "asks" && state !== "failed",
   version: next ? "0.6.1" : null,
   notes: next ? "### New\n- The strip shows how long you have been talking, when you talk for more than a minute.\n\n### Fixed\n- *Search or ask* finds meetings again that have no title." : null,
   share: state === "fetching" ? 0.42 : 0,
   asked: false,
   checked: NOW - 2.4 * 3600_000,
-  trouble: state === "trouble" ? "GitHub can’t be reached." : null,
+  trouble: state === "trouble" ? "GitHub can’t be reached." : state === "failed" ? "Windows didn’t let the new version be installed." : null,
   news: state === "news",
 };
 const tellUpdate = (change: Partial<Update>) => {
