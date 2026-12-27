@@ -97,7 +97,7 @@ class Art {
       if (now - this.since >= i * this.step * 1000) this.held[i] = this.goal(i, this.rows, t);
       else busy = true;
       const g = this.held[i];
-      const to = Math.max(0, Math.min(1, g.v));
+      const to = Math.max(0, Math.min(1, g.v || 0));
       const [bright, colour] = [g.a ?? 1, g.colour ? rgb(g.colour) : this.ink];
       if (quiet) {
         this.v[i] += (to - this.v[i]) * ease(dt, 5);
