@@ -4,7 +4,8 @@
 #
 # Usage: scripts/latest-json.sh <tag>        e.g. scripts/latest-json.sh v0.2.1
 #
-# The release workflow runs it once every platform is uploaded. Needs gh (GH_TOKEN) and jq.
+# The release workflow runs it once every platform is uploaded and the files have their names
+# (scripts/name-files.sh). OpenDictate shows the notes in it as what is new. Needs gh (GH_TOKEN) and jq.
 set -euo pipefail
 
 TAG=${1:?usage: scripts/latest-json.sh <tag>}
@@ -34,8 +35,8 @@ for sig in "${sigs[@]}"; do
     *_aarch64.app.tar.gz) add darwin-aarch64 "$asset"; add darwin-aarch64-app "$asset" ;;
     *_x64.app.tar.gz) add darwin-x86_64 "$asset"; add darwin-x86_64-app "$asset" ;;
     *-x86_64.AppImage) add linux-x86_64 "$asset"; add linux-x86_64-appimage "$asset" ;;
-    *_x64_*.msi) add windows-x86_64 "$asset"; add windows-x86_64-msi "$asset" ;;
-    *_x64-setup.exe) add windows-x86_64-nsis "$asset" ;;
+    *-Windows.msi) add windows-x86_64 "$asset"; add windows-x86_64-msi "$asset" ;;
+    *-Windows.exe) add windows-x86_64-nsis "$asset" ;;
     *) echo "::warning::don't know which platform $asset.sig is for" >&2 ;;
   esac
 done
@@ -45,7 +46,7 @@ if [[ -n "$missing" ]]; then
   exit 1
 fi
 
-gh release view "$TAG" --repo "$REPO" --json body -q .body >"$WORK/notes.md"
+"$(dirname "$0")/notes.sh" "${TAG#v}" >"$WORK/notes.md"
 jq -n --arg version "${TAG#v}" --rawfile notes "$WORK/notes.md" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --argjson platforms "$platforms" '{version: $version, notes: $notes, pub_date: $date, platforms: $platforms}' \
   >"$WORK/latest.json"

@@ -115,11 +115,15 @@ assets/icons/          the drawings behind src-tauri/icons, small sizes drawn fo
 
 ## Releasing
 
-1. Add a `## [x.y.z] - YYYY-MM-DD` section to `CHANGELOG.md` (it becomes the release notes) and commit it.
+1. Add a `## [x.y.z] - YYYY-MM-DD` section to `CHANGELOG.md` and commit it. It is what the release page and OpenDictate
+   itself show as new.
 2. `npm run release -- x.y.z` sets the version in every manifest, runs the checks, commits, tags `vx.y.z` and pushes.
 3. GitHub Actions builds Linux, macOS (Apple Silicon and Intel) and Windows, uploads the installers together with signed
    update files and `latest.json`, and publishes the release when every build has succeeded. Running copies of OpenDictate
-   (0.2.0 and later) then offer the update.
+   then update themselves.
+
+The installers are called the same in every release (`scripts/name-files.sh`), because the buttons in the readme lead to
+`releases/latest/download/<name>`.
 
 Updates are signed with the key in the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets; the
 matching public key is in `tauri.conf.json`. **Keep a backup of that private key**: without it, installed copies can no
