@@ -193,6 +193,8 @@ fn show_window(app: &AppHandle, position: OverlayPosition) {
             place(&w, position);
             if !w.is_visible().unwrap_or(false) {
                 log::debug!("overlay: show");
+                #[cfg(target_os = "linux")]
+                linux::cut_before(&w);
                 let _ = w.show();
                 #[cfg(target_os = "linux")]
                 linux::make_click_through(&w);
@@ -357,13 +359,14 @@ mod linux {
         }
     }
 
+    /// Whether something is cut off the window at the moment.
+    static CUT: AtomicBool = AtomicBool::new(false);
+
     /// On X11 only a compositor lets the desktop be seen through a window. Without one, all of it but the strip would be
     /// black, so nothing else is left of it.
     pub fn cut(window: &WebviewWindow, at: Option<[i32; 4]>) -> bool {
-        static CUT: AtomicBool = AtomicBool::new(false);
         let Ok(gtk_window) = window.gtk_window() else { return false };
-        let display = gtk_window.display();
-        let solid = display.backend().is_x11() && !display.default_screen().is_composited();
+        let solid = solid(&gtk_window);
         if solid && at.is_some() || !solid && CUT.load(Relaxed) {
             let k = gtk_window.scale_factor();
             let rows = at.filter(|_| solid).map(|at| rows(at.map(|n| n * k), 28 * k));
@@ -374,23 +377,44 @@ mod linux {
         solid
     }
 
+    /// The strip only tells where it is once it is drawn. Until then nothing is seen of its window.
+    pub fn cut_before(window: &WebviewWindow) {
+        let Ok(gtk_window) = window.gtk_window() else { return };
+        if !CUT.load(Relaxed) && solid(&gtk_window) {
+            gtk_window.realize();
+            cut(window, Some([0; 4]));
+        }
+    }
+
+    fn solid(window: &gtk::ApplicationWindow) -> bool {
+        let display = window.display();
+        display.backend().is_x11() && !display.default_screen().is_composited()
+    }
+
     /// What is left of a window, in pixels. The X server is asked for it, not GTK: in a window that GTK has cut out, a web
     /// view is black.
     fn shape(window: &gtk::ApplicationWindow, rows: Option<&[Row]>) -> Option<()> {
         type Shape = unsafe extern "C" fn(*mut c_void, c_ulong, c_int, c_int, c_int, *const Row, c_int, c_int, c_int);
         type Mask = unsafe extern "C" fn(*mut c_void, c_ulong, c_int, c_int, c_int, c_ulong, c_int);
+        type Ground = unsafe extern "C" fn(*mut c_void, c_ulong, c_ulong) -> c_int;
         const BOUNDING: c_int = 0;
         const SET: c_int = 0;
         const FROM_TOP_TO_BOTTOM: c_int = 3;
-        static LIBS: OnceLock<Option<(Library, Library)>> = OnceLock::new();
-        // SAFETY: GTK has loaded both of them, and these are the types in their headers.
+        const NONE: c_ulong = 0;
+        static LIBS: OnceLock<Option<[Library; 3]>> = OnceLock::new();
+        // SAFETY: GTK has loaded all of them, and these are the types in their headers.
         unsafe {
-            let (gdk, ext) = LIBS.get_or_init(|| Some((Library::new("libgdk-3.so.0").ok()?, Library::new("libXext.so.6").ok()?))).as_ref()?;
+            let load = |name: &str| Library::new(name).ok();
+            let [gdk, ext, x] = LIBS.get_or_init(|| Some([load("libgdk-3.so.0")?, load("libXext.so.6")?, load("libX11.so.6")?])).as_ref()?;
             let display = gdk.get::<unsafe extern "C" fn(*mut c_void) -> *mut c_void>(b"gdk_x11_display_get_xdisplay\0").ok()?(window.display().as_ptr().cast());
             let id = gdk.get::<unsafe extern "C" fn(*mut c_void) -> c_ulong>(b"gdk_x11_window_get_xid\0").ok()?(window.window()?.as_ptr().cast());
+            if !CUT.load(Relaxed) {
+                // Otherwise the X server paints it black whenever its shape changes, until GTK has drawn it again.
+                x.get::<Ground>(b"XSetWindowBackgroundPixmap\0").ok()?(display, id, NONE);
+            }
             match rows {
                 Some(r) => ext.get::<Shape>(b"XShapeCombineRectangles\0").ok()?(display, id, BOUNDING, 0, 0, r.as_ptr(), r.len() as c_int, SET, FROM_TOP_TO_BOTTOM),
-                None => ext.get::<Mask>(b"XShapeCombineMask\0").ok()?(display, id, BOUNDING, 0, 0, 0, SET),
+                None => ext.get::<Mask>(b"XShapeCombineMask\0").ok()?(display, id, BOUNDING, 0, 0, NONE, SET),
             }
         }
         window.display().flush();
