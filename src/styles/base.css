@@ -28,10 +28,10 @@ mark { margin: 0 -1px; padding: 1px; border-radius: 3px; background: rgb(var(--i
 code { padding: 1px 5px; border-radius: 5px; font: 12px/16px ui-monospace, "Cascadia Mono", Consolas, monospace; background: rgb(var(--ink) / 0.08); overflow-wrap: anywhere; }
 .dot { display: block; flex: none; width: 11px; height: 11px; border-radius: 50%; background: #ff5f5b; }
 
-/* Another appearance spreads from where it was chosen. */
+/* Another appearance spreads from where it was chosen, and the window opens from the last button of the first start. */
 .turns::view-transition-old(root) { animation: none; }
-.turns::view-transition-new(root) { mix-blend-mode: normal; animation: dawn 0.62s cubic-bezier(0.4, 0, 0.1, 1) both; }
-@keyframes dawn { from { clip-path: circle(0 at var(--x) var(--y)); } to { clip-path: circle(142vmax at var(--x) var(--y)); } }
+.turns::view-transition-new(root) { mix-blend-mode: normal; animation: dawn var(--long) cubic-bezier(0.45, 0, 0.2, 1) both; }
+@keyframes dawn { from { clip-path: circle(0 at var(--x) var(--y)); } to { clip-path: circle(var(--far) at var(--x) var(--y)); } }
 
 /* Buttons ------------------------------------------------------------------------------------------------ */
 
@@ -198,7 +198,11 @@ label.asks-for + p.hint { margin: 7px 0 0 120px; }
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 14px; padding: 12px 12px 12px 48px; border-radius: 12px; background: var(--card); }
 .notice > div::before { content: "!"; content: "!" / ""; position: absolute; left: -34px; top: 0; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 13px; line-height: 1; font-weight: 700; color: var(--bad-text); background: var(--bad); }
 .notice.plain > div::before { content: "i"; content: "i" / ""; color: var(--t2); background: rgb(var(--ink) / 0.1); }
+.notice.shown { position: relative; }
+.notice.shown > .moon { position: absolute; left: 13px; top: 11px; color: var(--strong); }
+.notice.shown > div::before { content: none; }
 .notice > div { position: relative; flex: 1 1 250px; min-width: 0; }
+.issue { display: flow-root; }
 .notice b { display: block; font-size: 14px; line-height: 20px; }
 .notice p { font-size: 13.5px; line-height: 19px; color: var(--t2); text-wrap: pretty; }
 .notice .does { flex-wrap: wrap; }

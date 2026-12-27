@@ -291,8 +291,13 @@ fn open_url(app: &AppHandle, url: &str) {
     }
 }
 
+/// The first start is dark, whatever the theme is.
+pub fn at_night(app: &AppHandle) -> bool {
+    app.try_state::<std::sync::Arc<crate::engine::Engine>>().is_some_and(|e| !e.settings.read().onboarded)
+}
+
 /// The theme the user chose for the window, or none to follow the system. On Linux the page does this
-/// alone, because there the way back to the system's theme is lost. It is told so before its first picture.
+/// alone, because there the way back to the system's theme is lost.
 #[cfg(any(target_os = "macos", windows))]
 fn theme(settings: &Settings) -> Option<tauri::Theme> {
     match settings.general.theme.as_str() {
@@ -306,19 +311,23 @@ pub fn sync_theme(app: &AppHandle, settings: &Settings) {
     #[cfg(any(target_os = "macos", windows))]
     if let Some(w) = app.get_webview_window(MAIN_WINDOW) {
         let _ = w.set_theme(theme(settings));
-        #[cfg(windows)]
-        lay_ground(&w);
+        lay_ground(&w, !settings.onboarded);
     }
     #[cfg(target_os = "linux")]
     let _ = (app, settings);
 }
 
 /// Gives the window the ground of its page, `--night` in src/styles/colours.css: it is seen until the page
-/// is there, and beside it while the window grows. On macOS it changes by itself.
-#[cfg(windows)]
-pub fn lay_ground(window: &tauri::WebviewWindow) {
-    let grey = if matches!(window.theme(), Ok(tauri::Theme::Light)) { 222 } else { 12 };
-    let _ = window.set_background_color(Some(tauri::window::Color(grey, grey, grey, 255)));
+/// is there, and beside it while the window grows. `night`: see `at_night`.
+#[cfg(any(target_os = "macos", windows))]
+pub fn lay_ground(window: &tauri::WebviewWindow, night: bool) {
+    #[cfg(target_os = "macos")]
+    let _ = window.with_webview(move |v| crate::macos::window::lay_ground(v.inner(), night));
+    #[cfg(windows)]
+    {
+        let grey = if !night && matches!(window.theme(), Ok(tauri::Theme::Light)) { 222 } else { 12 };
+        let _ = window.set_background_color(Some(tauri::window::Color(grey, grey, grey, 255)));
+    }
 }
 
 /// What the desktop hands out to whoever the user has just clicked on. On Wayland, nobody comes to the front without it.
@@ -386,9 +395,15 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
         .visible(!cfg!(windows) && !may_come_forward);
     #[cfg(any(target_os = "macos", windows))]
     let builder = builder.theme(app.try_state::<std::sync::Arc<crate::engine::Engine>>().and_then(|e| theme(&e.settings.read())));
-    #[cfg(target_os = "linux")]
-    let builder = match app.try_state::<std::sync::Arc<crate::engine::Engine>>().map(|e| e.settings.read().general.theme.clone()).as_deref() {
-        Some(chosen @ ("light" | "dark")) => builder.initialization_script(format!("window.odTheme = \"{chosen}\";")),
+    // How the page looks until it has read the settings, where the window doesn't tell it that.
+    let night = at_night(app);
+    let look = match app.try_state::<std::sync::Arc<crate::engine::Engine>>() {
+        _ if night => "dark".to_string(),
+        Some(e) if cfg!(target_os = "linux") => e.settings.read().general.theme.clone(),
+        _ => String::new(),
+    };
+    let builder = match look.as_str() {
+        "light" | "dark" => builder.initialization_script(format!("window.odTheme = \"{look}\";")),
         _ => builder,
     };
     // macOS: a regular window with the native traffic lights over the app's own sidebar, native
@@ -411,13 +426,10 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
     let builder = builder.decorations(false).transparent(cfg!(target_os = "linux")).shadow(true);
     match builder.build() {
         Ok(w) => {
-            #[cfg(target_os = "macos")]
-            let _ = w.with_webview(|v| crate::macos::window::lay_ground(v.inner()));
+            #[cfg(any(target_os = "macos", windows))]
+            lay_ground(&w, night);
             #[cfg(windows)]
-            {
-                lay_ground(&w);
-                let _ = w.show();
-            }
+            let _ = w.show();
             // Without a graphics card the page is painted at once. In layers, as it is done for one, a
             // picture of the window takes the processor up to a fifth of a second. (On Wayland nothing
             // would be seen of it.)

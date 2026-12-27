@@ -25,6 +25,8 @@ All notable changes to OpenDictate are documented here.
 - A long text is only shown in the strip while you have to wait anyway. Once it is typed, you read it where it was typed.
 - A new icon in the menu bar, the taskbar and the panel, sharp at every size. It goes with light and dark, and is red while a microphone is on. On Linux a click on it opens the window.
 - Calmer surfaces in the window, without rings in the colours.
+- The first start is dark in the light theme as well, and the window opens from its last button.
+- A model that is still being downloaded is shown as what it is, and not as something that went wrong.
 
 ### Fixed
 - On a Mac, *Login Items* in System Settings showed the name of a person at work in the background. Now it says OpenDictate.

@@ -81,7 +81,7 @@ pub fn save_settings(app: AppHandle, engine: State<'_, Arc<Engine>>, state: Stat
         *engine.modifier_only.write() = modifier_only;
     }
     tray::refresh(&app);
-    if old.general.theme != settings.general.theme {
+    if old.general.theme != settings.general.theme || old.onboarded != settings.onboarded {
         tray::sync_theme(&app, &settings);
     }
     if settings.meetings.llm.is_nobody() && !old.meetings.llm.is_nobody() {

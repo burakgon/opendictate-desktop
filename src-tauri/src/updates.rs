@@ -325,6 +325,7 @@ impl Updates {
             Way::Package => bail!("This copy of OpenDictate came with a package. Update it the same way."),
             Way::Moved => bail!("Move OpenDictate to your Applications folder and open it there. From then on it updates itself."),
         }
+        log::info!("the newest version is asked for");
         *self.page.lock() = page;
         self.change(|u| (u.asked, u.trouble) = (true, None));
         if self.now().step != Step::Ready {

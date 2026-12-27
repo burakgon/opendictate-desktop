@@ -1,5 +1,6 @@
 import { MotionConfig } from "motion/react";
 import { useEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import { Welcome } from "./components/ChatGpt";
 import { askToFind } from "./components/Find";
 import { RecordingProvider, useRecording } from "./components/Recorder";
@@ -13,6 +14,7 @@ import { useBriefs, useNow } from "./lib/live";
 import { NavProvider, routeOf, useNav } from "./lib/nav";
 import { isMac } from "./lib/platform";
 import { StoreProvider, useStore } from "./lib/store";
+import { spread } from "./lib/theme";
 import { Dictations } from "./pages/Dictations";
 import { MeetingPage } from "./pages/Meeting";
 import { Nothing } from "./pages/Nothing";
@@ -110,7 +112,8 @@ function Shell() {
   if (!settings.onboarded)
     return (
       <Safe className="setup">
-        <Onboarding onDone={() => update((s) => void (s.onboarded = true))} />
+        {/* The window opens from the button, and where it is day, day breaks. */}
+        <Onboarding onDone={(from) => spread(() => flushSync(() => update((s) => void (s.onboarded = true))), from, 900)} />
         <Toast />
       </Safe>
     );

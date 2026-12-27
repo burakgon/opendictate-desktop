@@ -2,7 +2,7 @@
 // part of it, and when it is full, everything is ready.
 
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import person from "../art/person.png";
 import { ContinueWithChatGpt, letChatGpt, useSignIn, Welcome } from "../components/ChatGpt";
 import { arrows } from "../components/controls";
@@ -23,6 +23,7 @@ import { isLinux, isMac } from "../lib/platform";
 import { failed, say } from "../lib/say";
 import { serviceOf, servicesFor, type Kind } from "../lib/services";
 import { useStore, useUsable } from "../lib/store";
+import { nightfall, type Place } from "../lib/theme";
 import { calm } from "../lib/tick";
 import { useGive } from "../lib/writers";
 import { Try } from "./Dictations";
@@ -197,7 +198,8 @@ function Tidies() {
   return <Turned key={round} tidy step={at} />;
 }
 
-export function Onboarding({ onDone }: { onDone: () => void }) {
+export function Onboarding({ onDone }: { onDone: (from?: Place) => void }) {
+  useLayoutEffect(nightfall, []);
   const { settings, update, system } = useStore();
   const usable = useUsable();
   const local = useLocal();
@@ -223,7 +225,11 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     setAsks(null);
     setStep(to);
   };
-  const next = () => (at === steps.length - 1 ? onDone() : show(steps[at + 1]));
+  const next = () => show(steps[at + 1]);
+  const open = (e: MouseEvent<HTMLButtonElement>) => {
+    const button = e.currentTarget.getBoundingClientRect();
+    onDone({ x: button.left + button.width / 2, y: button.top + button.height / 2 });
+  };
   useEvent("od://history", () => step === "try" && setTried(true));
 
   const allowed = (!needs.mic || env?.microphone === "granted") && (!needs.type || (isMac ? !!env?.accessibility : !!env?.uinput_access && !!env?.input_access));
@@ -411,11 +417,11 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               </div>
               <div className="ways">
                 {tried || coming ? (
-                  <motion.button type="button" className="push" onClick={onDone} {...rise(0)}>
+                  <motion.button type="button" className="push" onClick={open} {...rise(0)}>
                     Open OpenDictate
                   </motion.button>
                 ) : (
-                  <button type="button" className="text-button" onClick={onDone}>
+                  <button type="button" className="text-button" onClick={open}>
                     Skip
                   </button>
                 )}
