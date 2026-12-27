@@ -8,7 +8,7 @@ import type { Status } from "../lib/api";
 import { calm, every } from "../lib/tick";
 import { Light } from "./light";
 import { Story, type Note } from "./story";
-import { H, NOTE, R, type Heard } from "./voice";
+import { H, NOTE, R, type Heard, type Sheet } from "./voice";
 
 /** How wide the strip can be, how high if there is a lot to read, and the room around it for its shadow.
  *  The window is that large: src-tauri/src/overlay.rs. */
@@ -22,13 +22,16 @@ const AFTER = 24;
 const TEXT = 55;
 /** The time takes that much from the voice. */
 const TIME = 34;
-/** Seconds without a word until it is told how to end it. */
+/** Seconds without a word until it is told how to end it, and until whoever has not said a word yet is told. */
 const PAUSE = 0.8;
+const SHY = 4;
 /** What is heard comes in steps, that many a second: src-tauri/src/ear.rs */
 const STEPS = 125;
 
 const length = (secs: number) => `${Math.floor(secs / 60)}:${String(Math.floor(secs) % 60).padStart(2, "0")}`;
 const SILENCE: Heard = { level: 0, hiss: 0 };
+/** Where nothing can be drawn, no letters are needed. */
+const NOTHING: Sheet = { wide: (word) => word.length * 9, word: (word) => ({ u0: 0, u1: 0, v: 0, w: word.length * 9 }) };
 
 /** Reads what is heard evenly, although it comes in lumps: some of it thirty times a second, and the screen wants some
  *  at every picture. */
@@ -123,6 +126,10 @@ export class Strip {
   private sheet: HTMLElement;
   private time: HTMLElement;
   private hint: HTMLElement;
+  private ask: HTMLElement;
+  /** What it is told to do with. It says "Command" while it listens. */
+  private task: HTMLElement;
+  private under: HTMLElement;
   private dot: HTMLElement;
   /** Seconds it has been silent long enough for the hint. */
   private hints = 0;
@@ -147,6 +154,11 @@ export class Strip {
     this.dot = make("dot", this.sheet);
     this.time = make("secs", this.sheet, "span");
     this.hint = make("hint", this.sheet, "span");
+    this.ask = make("hint", this.sheet, "span");
+    this.ask.textContent = "Say what you want";
+    this.task = make("task", this.sheet, "span");
+    this.task.textContent = "Command";
+    this.under = make("under", this.sheet, "span");
     this.story = new Story(MAX);
     this.story.voice.left.jump(TIME);
     // The graphics card can go away, when its driver is updated or the computer wakes up, and come back.
@@ -218,19 +230,26 @@ export class Strip {
     this.pace += (dt - this.pace) * 0.05;
     if (!v.spells) this.light?.fit(MAX + AROUND * 2, TALL + AROUND * 2, Math.min(this.sharp, window.devicePixelRatio || 1));
     const listens = v.doing === "listen" && !v.leaves;
-    const hints = listens && story.hint !== null && v.silent > PAUSE && v.t > 1.4;
-    this.hints = hints ? this.hints + dt : 0;
-    const timed = listens && !hints && v.w.x > 168;
-    if (timed) this.time.textContent = length(v.t);
+    // Whoever holds the key for a command is asked for it, until the first word.
+    const asks = listens && v.star && !v.heard && (story.hint === null || v.t < SHY);
+    const hints = listens && !asks && story.hint !== null && v.silent > PAUSE && v.t > 1.4;
+    this.hints = asks || hints ? this.hints + dt : 0;
+    const beside = listens && !asks && !hints && v.w.x > (v.star ? 190 : 168);
+    if (beside && !v.star) this.time.textContent = length(v.t);
     if (story.hint !== null && this.hint.textContent !== story.hint) this.hint.textContent = story.hint;
     // The voice leaves first.
-    this.hint.classList.toggle("on", this.hints > 0.2);
-    this.time.classList.toggle("on", timed);
+    this.hint.classList.toggle("on", hints && this.hints > 0.2);
+    this.ask.classList.toggle("on", asks && this.hints > 0.1);
+    this.time.classList.toggle("on", beside && !v.star);
+    this.task.classList.toggle("on", beside && v.star);
     // What was said a while ago makes room for it.
-    const wide = hints ? this.hint.offsetWidth : 0;
+    const wide = asks ? this.ask.offsetWidth : hints ? this.hint.offsetWidth : 0;
     v.need = wide ? Math.ceil((wide + 36 + H) / 2) * 2 : 0;
-    v.left.to = wide ? wide + 4 : TIME;
-    if (story.step(dt, heard, (w) => this.light?.word(w) ?? { u0: 0, u1: 0, v: 0, w: w.length * 9 }) === "measure" && story.note) {
+    v.left.to = wide ? wide + 4 : v.star ? this.task.offsetWidth + 16 : TIME;
+    if (story.under !== null && this.under.textContent !== story.under) this.under.textContent = story.under;
+    if (v.under.to > 0) v.room = this.under.offsetWidth;
+    this.under.classList.toggle("on", v.under.to > 0 && v.own > 0.12);
+    if (story.step(dt, heard, this.light ?? NOTHING) === "measure" && story.note) {
       const told = new Told(this.on, story.note, v.max);
       this.sheet.append(told.all);
       if (this.told) this.old.push(this.told);
@@ -270,6 +289,8 @@ export class Strip {
     sheet.style.width = `${w.toFixed(2)}px`;
     sheet.style.height = `${h.toFixed(2)}px`;
     sheet.style.borderRadius = `${Math.min(h / 2, 28)}px`;
+    this.under.style.left = `${v.begins.toFixed(2)}px`;
+    this.under.style.top = `${(h / 2 + v.below * v.under.x - 8 + (1 - v.under.x) * 4).toFixed(2)}px`;
     if (this.light) this.light.draw(scene, [v.x.x, y + h / 2 - tall / 2], this.day);
     else {
       this.dot.style.left = `${w / 2 + scene.moon[0] - 5}px`;

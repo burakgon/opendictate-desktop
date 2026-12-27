@@ -5,15 +5,19 @@
 // to where it was typed. Whoever changes one changes both.
 
 import type { Mode, Status } from "../lib/api";
-import { LEAVES, Voice, type Glyphs, type Heard, type Hue, type Mood, type Word } from "./voice";
+import { LEAVES, Voice, type Heard, type Hue, type Mood, type Sheet, type Word } from "./voice";
 
-/** Seconds until the voice has come together, and until all of the words are there. */
+/** Seconds until the voice has come together, and until all of the words are there: when somebody has to wait anyway, and
+ *  when the text is typed already. */
 const GATHERS = 0.5;
 const READS = 0.66;
+const READS_QUICK = 0.38;
+/** A long text is only opened when there is time to read it. If it isn't typed after that many seconds, there is. */
+const WAITS = 0.35;
 /** Seconds until the words are put right. */
 const TURNS = 0.24;
 /** Seconds the tick is there, and the tick with something to read. */
-const TICK = 0.72;
+const TICK = 0.6;
 const TICK_SAYS = 1.9;
 
 /** Something to read beside the moon. */
@@ -29,6 +33,11 @@ const line = (t: string | null) => (t ?? "").replace(/\s+/g, " ").trim();
 type Next = { does: "words" | "right"; all: Word[] } | { does: "note"; note: Note } | { does: "go" | "done" | "leave" };
 
 const hue = (mode: Mode): Hue => (mode === "command" || mode === "action" ? "blue" : "white");
+/** What a command is about, as soon as that is known. */
+const task = (s: Status) => {
+  if (s.step !== "thinking" || (s.mode !== "action" && s.selection_chars === null)) return null;
+  return s.mode === "action" || s.selection_chars ? "Changing the selected text" : "Writing something new";
+};
 
 export class Story {
   readonly voice: Voice;
@@ -36,6 +45,8 @@ export class Story {
   note: Note | null = null;
   /** How to end it. */
   hint: string | null = null;
+  /** What there is to read under what somebody told it to do. */
+  under: string | null = null;
   /** There is no light, so everything is said in words. */
   plain = false;
   /** Where a recording that failed can be tried again. */
@@ -46,8 +57,9 @@ export class Story {
   /** Until then, what is there has to be seen. */
   private until = 0;
   private next: Next[] = [];
-  /** The words are there, or about to be. */
+  /** The words are there, or about to be. If they are long, it is waited whether they are typed first. */
   private words = false;
+  private waits = false;
   /** The text is typed. So it goes by itself when all is told. */
   private typed = false;
   /** Something that needs its size measured before it can be shown. */
@@ -75,7 +87,7 @@ export class Story {
   }
   /** What it says where there is no light to show it. */
   private plainOf(s: Status): Note | null {
-    if (s.phase === "recording") return say("none", "Listening");
+    if (s.phase === "recording") return say("none", s.mode === "command" ? "Say what you want" : "Listening");
     if (s.phase === "processing") return say("none", s.step === "thinking" ? "Thinking" : "Writing it down");
     return s.phase === "done" ? (this.noteOf(s) ?? say("tick", "Inserted")) : null;
   }
@@ -94,9 +106,9 @@ export class Story {
   }
   private fresh(session: number) {
     this.session = Math.max(session, this.session);
-    this.note = null;
+    this.note = this.under = null;
     this.next = [];
-    this.words = this.typed = false;
+    this.words = this.typed = this.waits = false;
     this.until = this.now;
   }
 
@@ -137,19 +149,20 @@ export class Story {
         }
       };
       if (s.step === "polishing" || s.step === "thinking") {
-        if (this.voice.doing !== "write" || this.voice.leaves) {
+        const told = (this.voice.doing === "write" || this.voice.doing === "words") && s.session === this.session;
+        if (!told || this.voice.leaves) {
           // Nobody spoke: something was chosen from the menu.
           this.fresh(s.session);
           this.voice.write(h);
           this.shows(0.1);
         }
         this.voice.colour(h, false);
+        this.under = task(s) ?? this.under;
         return known(s.words);
       }
       known(s.words);
       if (s.words.some((w) => w.said !== w.typed)) this.next.push({ does: "right", all: s.words });
-      // Nothing was put right. The words stay for as long as that would have taken.
-      if (!this.next.length) this.until = Math.max(this.until, this.now + TURNS);
+      if (this.waits) this.until = this.now;
       this.note = null;
       this.typed = true;
       this.next.push({ does: "go" });
@@ -190,18 +203,32 @@ export class Story {
   }
 
   /** Returns "measure" when somebody has to say how wide and high is what there is to read: see `measured`. */
-  step(dt: number, heard: Heard, sheet: (word: string) => Glyphs): "measure" | null {
+  step(dt: number, heard: Heard, sheet: Sheet): "measure" | null {
     this.now += dt;
+    this.voice.under.to = this.under && this.voice.star && (this.voice.doing === "words" || this.voice.doing === "right") ? 1 : 0;
     this.voice.step(dt, heard);
     if (this.measure && this.note) return "measure";
     if (!this.voice.there) this.note = null;
     if (this.now < this.until) return null;
     const next = this.next.shift();
     switch (next?.does) {
-      case "words":
-        this.voice.words(next.all, sheet);
-        this.shows(READS);
+      case "words": {
+        const waited = this.waits;
+        this.waits = false;
+        if (!this.voice.fits(next.all, sheet)) {
+          // It is read where it was typed. The voice goes there as it is.
+          if (this.typed) this.next = this.next.filter((n) => n.does !== "right");
+          else if (!waited) {
+            this.waits = true;
+            this.next.unshift(next);
+            this.shows(WAITS);
+          }
+          if (this.typed || !waited) break;
+        }
+        this.voice.words(next.all, sheet, this.typed);
+        this.shows(this.typed ? READS_QUICK : READS);
         break;
+      }
       case "right":
         this.voice.right(next.all, sheet);
         this.shows(TURNS);

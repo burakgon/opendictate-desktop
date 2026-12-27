@@ -46,7 +46,7 @@ use self::{
     light::{Canvas, Light},
     story::{Cue, Note, Story},
     text::Look,
-    voice::{Doing, Glyphs, Mood, Scene, H, NOTE, R},
+    voice::{Doing, Mood, Scene, H, NOTE, R},
 };
 use super::caret;
 use crate::{
@@ -74,8 +74,10 @@ const AFTER: CGFloat = 24.0;
 /// The time takes that much from the voice.
 const TIME: f32 = 34.0;
 const BUTTON_H: CGFloat = 32.0;
-/// Seconds without a word until it is told how to end it.
+/// Seconds without a word until it is told how to end it, and until whoever has not said a word yet is
+/// told.
 const PAUSE: f32 = 0.8;
+const SHY: f32 = 4.0;
 /// The threads that fly: those in front, by day and by night, and those behind. On white paper the
 /// light has to be blue, and most web pages are white by night too.
 const DAY: [f32; 3] = [0.118, 0.384, 0.839];
@@ -108,6 +110,7 @@ struct Type {
     digits: Retained<NSFont>,
     cancel: Retained<NSFont>,
     key: Retained<NSFont>,
+    task: Retained<NSFont>,
 }
 
 impl Type {
@@ -121,6 +124,7 @@ impl Type {
             digits: NSFont::monospacedDigitSystemFontOfSize_weight(12.5, 0.11),
             cancel: plain(13.0),
             key: plain(11.0),
+            task: NSFont::systemFontOfSize_weight(12.5, 0.25),
         }
     }
 }
@@ -416,6 +420,21 @@ impl Clock {
     }
 }
 
+/// What stands at the left end of the strip while somebody talks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Beside {
+    Nothing,
+    /// For how many seconds somebody has talked.
+    Time(u64),
+    /// That this is a command.
+    Task,
+    /// What it is asked for.
+    Asks,
+    /// How to end it.
+    Hint,
+    Cancel,
+}
+
 /// The threads on their way there, in a window of their own.
 struct Sky {
     panel: Retained<NSPanel>,
@@ -439,6 +458,11 @@ struct Hud {
     with: Type,
     time: Line,
     hint: Line,
+    /// What whoever holds the key for a command is asked, what stands there while it listens, and what
+    /// it is about.
+    ask: Line,
+    task: Line,
+    under: Line,
     cancel: Line,
     key: (Retained<CALayer>, Line),
     /// Seconds it has been silent long enough for the hint.
@@ -601,6 +625,9 @@ impl Hud {
             with: Type::new(),
             time: Line::new(&sheet),
             hint: Line::new(&sheet),
+            ask: Line::new(&sheet),
+            task: Line::new(&sheet),
+            under: Line::new(&sheet),
             cancel: Line::new(&sheet),
             key: (key.clone(), Line::new(&key)),
             sheet,
@@ -649,6 +676,9 @@ impl Hud {
             }
             let (says, key) = (grey(201, 1.0), grey(163, 1.0));
             self.cancel.write("Cancel", &Look { font: &self.with.cancel, colour: &says, line: 18.0, lines: 1, wide: 120.0 }, scale);
+            self.ask.write(story::ASKS, &Look { font: &self.with.says, colour: &says, line: 18.0, lines: 1, wide: 240.0 }, scale);
+            let blue = NSColor::colorWithSRGBRed_green_blue_alpha(0.663, 0.769, 1.0, 1.0);
+            self.task.write("Command", &Look { font: &self.with.task, colour: &blue, line: 18.0, lines: 1, wide: 120.0 }, scale);
             self.key.1.write("esc", &Look { font: &self.with.key, colour: &key, line: 14.0, lines: 1, wide: 60.0 }, scale);
             self.key.1.put(5.0, 2.0);
             self.key.1.fade(true, 1.0);
@@ -829,28 +859,51 @@ impl Hud {
     fn advance(&mut self, dt: f32, heard: Heard) {
         let v = &self.story.voice;
         let listens = v.doing == Doing::Listen && !v.leaves();
-        let cancels = listens && self.over.is_some();
-        let hints = listens && !cancels && self.story.hint.is_some() && v.silent > PAUSE && v.t > 1.4;
-        self.hints = if hints { self.hints + dt } else { 0.0 };
-        let timed = listens && !cancels && !hints && v.w.x > 168.0;
+        let star = v.star();
+        // What stands at the left while somebody talks.
+        let beside = if !listens {
+            Beside::Nothing
+        } else if self.over.is_some() {
+            Beside::Cancel
+        } else if star && !v.heard() && (self.story.hint.is_none() || v.t < SHY) {
+            // Whoever holds the key for a command is asked for it, until the first word.
+            Beside::Asks
+        } else if self.story.hint.is_some() && v.silent > PAUSE && v.t > 1.4 {
+            Beside::Hint
+        } else if v.w.x > if star { 190.0 } else { 168.0 } {
+            if star { Beside::Task } else { Beside::Time(v.t as u64) }
+        } else {
+            Beside::Nothing
+        };
+        self.hints = if matches!(beside, Beside::Asks | Beside::Hint) { self.hints + dt } else { 0.0 };
         // What was said a while ago makes room for it.
-        let wide = if cancels { self.cancels() } else if hints { self.hint.size.width } else { 0.0 } as f32;
-        let secs = v.t as u64;
+        let wide = match beside {
+            Beside::Cancel => self.cancels(),
+            Beside::Asks => self.ask.size.width,
+            Beside::Hint => self.hint.size.width,
+            _ => 0.0,
+        } as f32;
         let v = &mut self.story.voice;
         v.need = if wide > 0.0 { ((wide + 36.0 + H) / 2.0).ceil() * 2.0 } else { 0.0 };
-        v.left.to = if wide > 0.0 { wide + 4.0 } else { TIME };
-        let light = &mut self.light;
-        let cue = self.story.step(dt, heard, &mut |w| match light {
-            Some((light, _)) => light.word(w),
-            None => Glyphs { w: w.chars().count() as f32 * 9.0, ..Default::default() },
-        });
+        v.left.to = match beside {
+            _ if wide > 0.0 => wide + 4.0,
+            _ if star => self.task.size.width as f32 + 16.0,
+            _ => TIME,
+        };
+        if v.under.to > 0.0 {
+            v.room = self.under.size.width as f32;
+        }
+        let cue = match &mut self.light {
+            Some((light, _)) => self.story.step(dt, heard, light),
+            None => self.story.step(dt, heard, &mut voice::Blank),
+        };
         still(|| {
             match cue {
                 Some(Cue::Measure) => self.measure(),
                 Some(Cue::Flies) => self.flies(),
                 None => {}
             }
-            self.write(secs, timed, cancels, dt);
+            self.write(beside, dt);
             self.draw(dt);
         });
     }
@@ -864,8 +917,8 @@ impl Hud {
         self.story.measured(wide, tall);
     }
 
-    fn write(&mut self, secs: u64, timed: bool, cancels: bool, dt: f32) {
-        if timed {
+    fn write(&mut self, beside: Beside, dt: f32) {
+        if let Beside::Time(secs) = beside {
             let colour = grey(163, 1.0);
             self.time.write(&length(secs), &Look { font: &self.with.digits, colour: &colour, line: 18.0, lines: 1, wide: 80.0 }, self.scale);
         }
@@ -873,11 +926,19 @@ impl Hud {
             let colour = grey(201, 1.0);
             self.hint.write(hint, &Look { font: &self.with.says, colour: &colour, line: 18.0, lines: 1, wide: 420.0 }, self.scale);
         }
-        self.time.fade(timed, dt);
+        if let Some(under) = self.story.under {
+            let colour = grey(166, 1.0);
+            self.under.write(under, &Look { font: &self.with.small, colour: &colour, line: 16.0, lines: 1, wide: 420.0 }, self.scale);
+        }
+        self.time.fade(matches!(beside, Beside::Time(_)), dt);
+        self.task.fade(beside == Beside::Task, dt);
         // The voice leaves first.
-        self.hint.fade(self.hints > 0.2, dt);
-        self.cancel.fade(cancels, dt);
+        self.hint.fade(beside == Beside::Hint && self.hints > 0.2, dt);
+        self.ask.fade(beside == Beside::Asks && self.hints > 0.1, dt);
+        self.cancel.fade(beside == Beside::Cancel, dt);
         self.key.0.setOpacity(self.cancel.seen);
+        let v = &self.story.voice;
+        self.under.fade(v.under.to > 0.0 && v.own() > 0.12, dt);
     }
 
     fn draw(&mut self, dt: f32) {
@@ -903,9 +964,11 @@ impl Hud {
             let [r, g, b] = self.scene.ink.map(CGFloat::from);
             dot.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.0).CGColor()));
         }
-        self.time.put(INSET, mid - 9.0);
-        self.hint.put(INSET, mid - 9.0);
-        self.cancel.put(INSET, mid - 9.0);
+        for line in [&self.time, &self.hint, &self.ask, &self.task, &self.cancel] {
+            line.put(INSET, mid - 9.0);
+        }
+        let there = v.under.x;
+        self.under.put(v.begins().into(), mid - CGFloat::from(v.below() * there + (1.0 - there) * 4.0) - 8.0);
         let key = &self.key.1.size;
         self.key.0.setFrame(rect(INSET + self.cancel.size.width + 7.0, mid - 9.0, key.width + 10.0, key.height + 3.0));
         // As soon as the moon is out of the way.
