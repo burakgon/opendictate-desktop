@@ -512,9 +512,6 @@ pub fn hide() {
 }
 
 pub fn update(status: &Status) {
-    if status.phase == "recording" || status.step == Some("transcribing") {
-        caret::wake();
-    }
     let status = status.clone();
     with_hud(move |h| h.tell(&status));
 }
@@ -664,6 +661,9 @@ impl Hud {
         let Some(screen) = NSScreen::screens(mtm).iter().find(|s| holds(&s.frame(), mouse)).or_else(|| NSScreen::mainScreen(mtm)) else { return };
         // It may be there from before, but on another screen, or on one that is gone.
         let here = self.panel.screen().is_some_and(|s| s.frame() == screen.frame());
+        if self.story.voice.doing == Doing::Listen {
+            self.ask_early();
+        }
         if self.visible && here && position == self.position {
             return;
         }
@@ -683,7 +683,17 @@ impl Hud {
         if self.story.voice.doing == Doing::Listen && self.story.voice.t == 0.0 {
             self.hints = 0.0;
         }
+        if self.visible && status.step == Some("transcribing") {
+            self.ask_early();
+        }
         self.aloud(status);
+    }
+
+    /// Some apps need a while before they can say where a text is.
+    fn ask_early(&self) {
+        if !self.story.voice.calm {
+            caret::wake();
+        }
     }
 
     /// For VoiceOver. It reads aloud at once what there is to read: whoever doesn't see the strip won't look for it.

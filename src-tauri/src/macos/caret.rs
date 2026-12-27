@@ -1,6 +1,8 @@
 //! Where a text was typed: its lines on the screen. Asked through the accessibility API, so only apps
-//! that tell it are known: those made with the system's own text fields, and most browsers. All that
-//! is done with it is to draw something there, so nobody misses it where it isn't known.
+//! that tell it are known: those made with the system's own text fields, and Safari. Chrome, Firefox
+//! and what is made with Electron tell it only when a screen reader is at work. They could be made to
+//! believe there is one, but that slows them down, and all that is done with it is to draw something
+//! there: nobody misses it where it isn't known.
 //!
 //! It is asked after the text was typed, so nobody waits for it, and the text is looked for before the
 //! cursor. So nothing is ever drawn where the text isn't.
@@ -78,8 +80,8 @@ fn cursor(field: &Cf) -> Option<Range> {
     value(&copy_attribute(field.0, "AXSelectedTextRange")?, ffi::kAXValueTypeCFRange)
 }
 
-/// A browser only gets ready to answer when it is asked for the first time, and needs a while for
-/// that. So it is asked something while the user still speaks.
+/// Safari only gets ready to answer when it is asked for the first time, and needs a while for that.
+/// So it is asked something while the user still speaks.
 pub fn wake() {
     if super::permissions::accessibility_trusted() {
         thread::spawn(|| autoreleasepool(|_| focused().and_then(|f| cursor(&f))));
