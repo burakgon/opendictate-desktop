@@ -55,6 +55,9 @@ pub struct Trouble {
     /// `models` (a key, a model), `chatgpt` (sign in), `usage` (the plan's limit), `folder`
     /// (for the Markdown files), `microphone` or `system_audio` (permissions).
     pub fix: Option<String>,
+    /// The meeting was to be written down once more. What was there before still is.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 impl Trouble {
@@ -114,6 +117,13 @@ pub struct Meeting {
     pub source: Option<PathBuf>,
 }
 
+/// What a meeting is before it is written down once more.
+#[derive(Serialize, Deserialize)]
+struct Before {
+    meeting: Meeting,
+    transcript: Arc<Transcript>,
+}
+
 /// A meeting that fits a search, and the passage that shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Hit {
@@ -135,6 +145,7 @@ pub struct Store {
 
 const DETAILS: &str = "meeting.json";
 const TRANSCRIPT: &str = "transcript.json";
+const BEFORE: &str = "before.json";
 pub const SOUND: &str = "audio.flac";
 const REMEMBERED: usize = 6;
 
@@ -276,6 +287,41 @@ impl Store {
             let _ = self.save(m).inspect_err(|e| log::warn!("meeting {id}: {e:#}"));
         }
         Ok(result)
+    }
+
+    /// Puts a copy of a meeting aside: nobody knows yet whether something better comes of writing it down once more.
+    pub fn put_aside(&self, id: &str) -> Result<()> {
+        let (meeting, transcript) = (self.get(id)?, self.transcript(id));
+        // After an attempt that led to nothing, what was there before that counts.
+        if meeting.state != State::Ready || transcript.lines.is_empty() {
+            return Ok(());
+        }
+        files::write_json(&self.dir(id).join(BEFORE), &Before { meeting, transcript }).context("This could not be saved")
+    }
+
+    pub fn is_aside(&self, id: &str) -> bool {
+        self.dir(id).join(BEFORE).is_file()
+    }
+
+    /// There is something better now.
+    pub fn let_go(&self, id: &str) {
+        let _ = fs::remove_file(self.dir(id).join(BEFORE));
+    }
+
+    /// Makes a meeting again what it was when it was put aside, and tells why. What the user has written into it, asked
+    /// or corrected since then stays. `false`: nothing was put aside.
+    pub fn bring_back(&self, id: &str, why: Trouble) -> Result<bool> {
+        let Some(Before { meeting: b, transcript }) = files::read_json(&self.dir(id).join(BEFORE)) else { return Ok(false) };
+        self.revise(id, |t, m| {
+            *t = Transcript { corrected: std::mem::take(&mut t.corrected), ..(*transcript).clone() };
+            (m.kind, m.secs, m.source, m.people) = (b.kind, b.secs, b.source, b.people);
+            (m.summary, m.edited) = (b.summary, b.edited);
+            (m.state, m.trouble) = (State::Ready, Some(why));
+        })?;
+        if self.is_saved(id) {
+            self.let_go(id);
+        }
+        Ok(true)
     }
 
     /// The sound of a finished meeting, unless it was deleted.
@@ -473,6 +519,32 @@ mod tests {
         s.settle();
         assert!(s.is_saved(&id));
         assert_eq!(there(&Store::load(s.root.clone())), named);
+        let _ = fs::remove_dir_all(&s.root);
+    }
+
+    #[test]
+    fn brings_back_what_was_put_aside() {
+        let s = store("aside");
+        let id = s.add(Meeting { started: 1, secs: 60.0, title: "Weekly".into(), ..Default::default() }).unwrap().id;
+        let why = || Trouble { text: "No".into(), again: true, ..Default::default() };
+        // There is nothing in it yet.
+        s.put_aside(&id).unwrap();
+        assert!(!s.is_aside(&id) && !s.bring_back(&id, why()).unwrap());
+        s.rewrite(&id, |t| (t.lines, t.speakers) = (vec![line(1, "Hello.")], vec![Speaker { id: 1, name: "Ada".into(), ..Default::default() }])).unwrap();
+        s.change(&id, |m| m.summary = Some(Summary { overview: "All is well.".into(), ..Default::default() })).unwrap();
+        s.put_aside(&id).unwrap();
+        s.rewrite(&id, |t| *t = Transcript { lines: vec![line(1, "Hel")], corrected: vec![("Helo".into(), "Hello".into())], ..Default::default() }).unwrap();
+        s.change(&id, |m| (m.kind, m.state, m.secs, m.summary, m.notes) = (Kind::File, State::Transcribing, 0.0, None, "Call Ada".into())).unwrap();
+        // The first attempt counts for nothing, so a second one puts nothing else in its place.
+        s.put_aside(&id).unwrap();
+        // After a restart, and only once.
+        let s = Store::load(s.root.clone());
+        assert!(s.is_aside(&id) && s.bring_back(&id, why()).unwrap() && !s.is_aside(&id) && !s.bring_back(&id, why()).unwrap());
+        let (m, t) = (s.get(&id).unwrap(), s.transcript(&id));
+        assert_eq!((m.kind, m.state, m.secs, m.notes.as_str(), m.people.as_slice()), (Kind::Computer, State::Ready, 60.0, "Call Ada", &["Ada".to_string()][..]));
+        assert_eq!((m.summary.unwrap().overview.as_str(), m.trouble.unwrap().again), ("All is well.", true));
+        assert_eq!((t.lines[0].text.as_str(), t.corrected.len()), ("Hello.", 1));
+        assert_eq!(Store::load(s.root.clone()).transcript(&id).lines, t.lines);
         let _ = fs::remove_dir_all(&s.root);
     }
 

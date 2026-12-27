@@ -3,6 +3,9 @@
 
 use std::time::Duration;
 
+/// Whether it is sure to be one. Windows only tells who listens, and some apps do that all day long.
+pub const CERTAIN: bool = !cfg!(target_os = "windows");
+
 /// How often is looked.
 pub const EVERY: Duration = Duration::from_secs(4);
 

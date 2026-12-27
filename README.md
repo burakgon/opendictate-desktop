@@ -170,7 +170,7 @@ chmod +x /tmp/OpenDictate && /tmp/OpenDictate
 
 To remove it, delete `~/.local/bin/opendictate` and `~/.local/share/applications/io.github.burakgon.OpenDictate.desktop`. An AppImage that you keep in a folder of your own choice stays there.
 
-Until 0.5.3 there were packages as well. If you have one, open the AppImage once: it takes over with everything as it was. Then uninstall the package, which is called `open-dictate`, or `opendictate-desktop-bin` on Arch.
+Until 0.5.3 there were packages as well. If you have one, open the AppImage once: it takes over with everything as it was. Then uninstall the package, which is called `open-dictate`, or `opendictate-desktop-bin` on Arch. (Should you ever go back to a package and miss it in the menu, delete `~/.local/share/applications/OpenDictate.desktop`, which hides it there.)
 
 It works on Wayland (KDE Plasma, GNOME, Hyprland, Sway and others) and X11. To type into other apps and to see a single key such as Right Ctrl, OpenDictate needs access to `/dev/uinput` and `/dev/input`. It offers to set that up: a small udev rule gives the person sitting at the computer access, at once and without logging out.
 

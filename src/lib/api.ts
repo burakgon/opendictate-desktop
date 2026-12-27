@@ -205,6 +205,8 @@ export interface Update {
   step: "current" | "looking" | "found" | "fetching" | "ready" | "installing";
   /** What brings one: OpenDictate, whatever brought this copy, or OpenDictate once it was moved. */
   way: "itself" | "package" | "moved";
+  /** It can be put in place without anybody having to do something for it. */
+  quiet: boolean;
   version: string | null;
   notes: string | null;
   /** How much of it is here, 0 to 1. */

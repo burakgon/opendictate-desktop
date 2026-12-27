@@ -4,14 +4,7 @@
 //! Every download is checked against the public key in `tauri.conf.json`. A copy that a package manager
 //! brought is left to it, and only says that there is something newer.
 
-use std::{
-    path::PathBuf,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{anyhow, bail, Result};
 use parking_lot::Mutex;
@@ -62,6 +55,8 @@ pub enum Way {
 pub struct Update {
     pub step: Step,
     pub way: Way,
+    /// It can be put in place without anybody having to do something for it.
+    pub quiet: bool,
     /// The newer version, and what is new in it.
     pub version: Option<String>,
     pub notes: Option<String>,
@@ -97,6 +92,9 @@ pub struct Back {
     pub hidden: bool,
     /// Where the window was.
     pub page: Option<String>,
+    /// Somebody was asked whether to record the call that was going on.
+    #[serde(default)]
+    pub call: bool,
 }
 
 impl Kept {
@@ -129,8 +127,6 @@ pub struct Updates {
     turn: tokio::sync::Mutex<()>,
     /// Where to go on when it has started again.
     page: Mutex<Option<String>>,
-    /// It couldn't be put in place without somebody's help.
-    stuck: AtomicBool,
 }
 
 impl Updates {
@@ -142,6 +138,7 @@ impl Updates {
         let now = Update {
             step: Step::Current,
             way: way(),
+            quiet: changes_quietly(),
             version: None,
             notes: None,
             share: 0.0,
@@ -159,7 +156,6 @@ impl Updates {
             here: Mutex::default(),
             turn: tokio::sync::Mutex::default(),
             page: Mutex::default(),
-            stuck: AtomicBool::new(false),
         };
         this.keep(|_| {});
         (Arc::new(this), back)
@@ -266,9 +262,13 @@ impl Updates {
         if way() == Way::Itself {
             // Only for what stands still: a slow line may take its time.
             let updater = self.app.updater_builder().configure_client(|c| c.connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(30)));
-            // The installer has a window that looks as if something had to be done in it.
             #[cfg(target_os = "windows")]
-            let updater = if for_one() { updater.installer_arg("/S") } else { updater };
+            let updater = {
+                let app = self.app.clone();
+                let updater = updater.on_before_exit(move || last_moment(&app));
+                // The installer has a window that looks as if something had to be done in it.
+                if for_one() { updater.installer_arg("/S") } else { updater }
+            };
             let package = updater.build()?.check().await?;
             return Ok(package.map(|p| Found { version: p.version.clone(), notes: p.body.clone(), package: Some(p) }));
         }
@@ -282,6 +282,11 @@ impl Updates {
     }
 
     async fn fetch(&self, package: Package) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        if crate::appimage::place().is_err() {
+            self.change(|u| u.quiet = false);
+            bail!("OpenDictate isn’t where it was any more. Open it again, and then update.");
+        }
         log::info!("fetching OpenDictate {}", package.version);
         self.change(|u| (u.step, u.share) = (Step::Fetching, 0.0));
         let mut done = 0u64;
@@ -301,14 +306,18 @@ impl Updates {
         // On Linux it can be put in place right away: what runs keeps the file it was started from.
         #[cfg(target_os = "linux")]
         {
-            tauri::async_runtime::spawn_blocking(move || crate::appimage::replace(&bytes)).await??;
+            let done = tauri::async_runtime::spawn_blocking(move || crate::appimage::replace(&bytes)).await?;
+            if done.is_err() {
+                // It would only be fetched again and again.
+                self.change(|u| u.quiet = false);
+            }
+            done?;
             *self.here.lock() = None;
         }
         #[cfg(not(target_os = "linux"))]
         {
             *self.here.lock() = Some((package.clone(), bytes));
         }
-        self.stuck.store(false, Ordering::Relaxed);
         self.change(|u| (u.step, u.share) = (Step::Ready, 1.0));
         log::info!("OpenDictate {} is here", package.version);
         Ok(())
@@ -322,7 +331,7 @@ impl Updates {
     pub async fn go(self: &Arc<Self>, page: Option<String>) -> Result<()> {
         match way() {
             Way::Itself => {}
-            Way::Package => bail!("This copy of OpenDictate came with a package. Update it the same way."),
+            Way::Package => bail!("OpenDictate can’t replace this copy. Update it the way it was installed."),
             Way::Moved => bail!("Move OpenDictate to your Applications folder and open it there. From then on it updates itself."),
         }
         log::info!("the newest version is asked for");
@@ -349,40 +358,53 @@ impl Updates {
             self.change(|u| u.asked = false);
             bail!("A meeting is being recorded. Update when it is over: OpenDictate has to start again for it.");
         }
+        // Whoever asks for it knows that something they said couldn't be written down. If that happens now, they don't.
+        let kept = engine.can_retry();
+        let fine = || !meetings.recording() && (kept || !engine.can_retry()) && (self.now().asked || self.nobody_minds());
         self.change(|u| u.step = Step::Installing);
-        // Somebody may be dictating or waiting for an answer. That is over in a moment.
-        while engine.busy() || meetings.answering() {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        // On Windows OpenDictate ends as soon as the new one is unpacked, and files of programs that
-        // run can't be replaced.
+        self.silence().await;
+        // Files of programs that run can't be replaced there.
         #[cfg(target_os = "windows")]
         crate::local::close().await;
-        let hidden = !in_sight(&self.app);
         crate::tray::have_it_saved(&self.app).await;
         crate::settle(&self.app);
-        self.keep(|k| k.back = Some(Back { at: now_ms(), hidden, page: self.page.lock().take() }));
-        if let Err(e) = self.put_in_place().await {
-            log::error!("update: {e:#}");
-            self.stuck.store(true, Ordering::Relaxed);
-            self.keep(|k| k.back = None);
-            let trouble = plainly(&e);
-            self.change(|u| (u.step, u.asked, u.trouble) = (Step::Ready, false, Some(trouble.clone())));
-            bail!(trouble);
+        // All of that takes a moment, in which somebody may begin to speak. They finish first.
+        self.silence().await;
+        if fine() {
+            self.keep(|k| k.back = Some(self.back()));
+            if let Err(e) = self.put_in_place().await {
+                log::error!("update: {e:#}");
+                self.keep(|k| k.back = None);
+                let trouble = plainly(&e);
+                self.change(|u| (u.step, u.asked, u.quiet, u.trouble) = (Step::Ready, false, false, Some(trouble.clone())));
+                #[cfg(target_os = "windows")]
+                crate::tray::refresh(&self.app);
+                bail!(trouble);
+            }
+            // The same again: it is in place, and starts when they are done.
+            self.silence().await;
         }
-        // Somebody may have begun to speak while that was going on. It is in place, and starts when they are done.
-        while engine.busy() || meetings.answering() {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        if meetings.recording() {
+        if !fine() {
+            // Another time, then.
             self.keep(|k| k.back = None);
             self.change(|u| (u.step, u.asked) = (Step::Ready, false));
             return Ok(());
         }
-        // That can have taken minutes, and the window can have been opened meanwhile.
-        let hidden = !in_sight(&self.app);
-        self.keep(|k| k.back = k.back.take().map(|b| Back { at: now_ms(), hidden, ..b }));
+        self.keep(|k| k.back = Some(self.back()));
         self.app.restart();
+    }
+
+    /// Waits until nobody is dictating or expects an answer. That is over in a moment.
+    async fn silence(&self) {
+        let (engine, meetings) = self.everybody();
+        while engine.busy() || meetings.answering() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// How it is now, for the next start.
+    fn back(&self) -> Back {
+        Back { at: now_ms(), hidden: !in_sight(&self.app), page: self.page.lock().clone(), call: crate::meetings::ask::asked() }
     }
 
     async fn put_in_place(&self) -> Result<()> {
@@ -396,7 +418,8 @@ impl Updates {
     /// OpenDictate ends anyway. The next start is the new version then.
     #[cfg(target_os = "macos")]
     pub fn at_the_end(&self) {
-        if self.now().step == Step::Ready && changes_quietly() {
+        let now = self.now();
+        if now.step == Step::Ready && now.quiet && self.may() {
             if let Some((package, bytes)) = self.here.lock().take() {
                 match package.install(bytes) {
                     Ok(()) => log::info!("OpenDictate {} is in place", package.version),
@@ -420,10 +443,13 @@ impl Updates {
                 // By the clock on the wall: the other one stands still while a computer sleeps.
                 if this.may() && now_ms().abs_diff(looked) >= wait {
                     looked = now_ms();
-                    misses = if this.look(false, true).await.is_ok() { 0 } else { misses + 1 };
+                    // What somebody has to agree to waits until they ask for it.
+                    let quiet = this.now().quiet;
+                    misses = if this.look(false, quiet).await.is_ok() { 0 } else { misses + 1 };
                     wait = pause(misses);
                 }
-                if this.now().step == Step::Ready && this.may() && !this.stuck.load(Ordering::Relaxed) && changes_quietly() && this.nobody_minds() {
+                let now = this.now();
+                if now.step == Step::Ready && now.quiet && this.may() && this.nobody_minds() {
                     let _ = this.take_over().await;
                 }
                 tokio::time::sleep(Duration::from_secs(10)).await;
@@ -461,6 +487,27 @@ pub fn go(app: &AppHandle) {
     });
 }
 
+/// On Windows OpenDictate ends as soon as the new version is unpacked. That takes a moment as well, in which somebody may
+/// have begun to speak or to record: then it waits for them.
+#[cfg(target_os = "windows")]
+fn last_moment(app: &AppHandle) {
+    let updates = app.state::<Arc<Updates>>().inner().clone();
+    tauri::async_runtime::block_on(async {
+        let (engine, meetings) = updates.everybody();
+        let needed = || engine.busy() || meetings.answering() || meetings.recording();
+        while needed() {
+            while needed() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            // The strip tells how it ended, and what runs models is there again.
+            tokio::time::sleep(crate::overlay::LINGERS).await;
+            crate::local::close().await;
+        }
+    });
+    updates.keep(|k| k.back = Some(updates.back()));
+    crate::tray::put_away(app);
+}
+
 struct Found {
     version: String,
     notes: Option<String>,
@@ -477,8 +524,10 @@ fn pause(misses: usize) -> u64 {
     }
 }
 
+/// Somebody has the window open. A Mac doesn't call one visible that is minimised or hidden, but there it is gone soon
+/// after it was closed.
 fn in_sight(app: &AppHandle) -> bool {
-    app.get_webview_window(crate::tray::MAIN_WINDOW).is_some_and(|w| w.is_visible().unwrap_or(false))
+    app.get_webview_window(crate::tray::MAIN_WINDOW).is_some_and(|w| cfg!(target_os = "macos") || w.is_visible().unwrap_or(false))
 }
 
 pub fn is_newer(candidate: &str, current: &str) -> bool {
@@ -495,7 +544,8 @@ fn way() -> Way {
     #[cfg(target_os = "linux")]
     {
         let _ = program;
-        if crate::appimage::file().is_some() { Way::Itself } else { Way::Package }
+        // Where it may not be replaced, somebody else looks after it.
+        if crate::appimage::file().is_some_and(|f| crate::appimage::may_replace(&f)) { Way::Itself } else { Way::Package }
     }
     #[cfg(target_os = "macos")]
     {
@@ -548,8 +598,10 @@ fn changes_quietly() -> bool {
 fn plainly(e: &anyhow::Error) -> String {
     use tauri_plugin_updater::Error as E;
     let io = |e: &std::io::Error| match e.kind() {
-        std::io::ErrorKind::PermissionDenied => Some("OpenDictate isn’t allowed to replace itself where it is."),
         std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => Some("There isn’t enough room on the disk."),
+        // The installer was held back, by the user or by what looks for viruses.
+        _ if cfg!(windows) => Some("Windows didn’t let the new version be installed."),
+        std::io::ErrorKind::PermissionDenied => Some("OpenDictate isn’t allowed to replace itself where it is."),
         _ => None,
     };
     let known = match e.downcast_ref::<E>() {
@@ -599,7 +651,7 @@ mod tests {
 
     #[test]
     fn knows_when_it_only_started_again() {
-        let ended = |at| Kept { back: Some(Back { at, hidden: true, page: None }), ..Default::default() };
+        let ended = |at| Kept { back: Some(Back { at, hidden: true, page: None, call: false }), ..Default::default() };
         let now = 10_000_000;
         assert!(ended(now - 2_000).begin("0.6.0", true, now).1.is_some_and(|b| b.hidden));
         // Somebody opens it hours later, because something went wrong in between.
@@ -618,7 +670,9 @@ mod tests {
     fn says_what_went_wrong_in_plain_words() {
         let e = |e: tauri_plugin_updater::Error| plainly(&e.into());
         assert_eq!(e(tauri_plugin_updater::Error::Network("Download request failed with status: 504".into())), "GitHub isn’t answering properly.");
-        assert_eq!(e(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into()), "OpenDictate isn’t allowed to replace itself where it is.");
+        let held_back = if cfg!(windows) { "Windows didn’t let the new version be installed." } else { "OpenDictate isn’t allowed to replace itself where it is." };
+        assert_eq!(e(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into()), held_back);
+        assert_eq!(e(std::io::Error::from(std::io::ErrorKind::StorageFull).into()), "There isn’t enough room on the disk.");
         assert_eq!(plainly(&anyhow!("Something nobody has thought of")), "Something nobody has thought of");
     }
 

@@ -5,7 +5,7 @@
 //! or the computer crashes, the recording is still there and the work goes on from where it was.
 
 pub mod across;
-#[cfg(not(target_os = "windows"))]
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub mod ask;
 pub mod calls;
 pub mod capture;
@@ -276,7 +276,7 @@ impl Meetings {
             mic: loudness(live.level(Track::Mic)),
             system: loudness(live.level(Track::System)),
             // In a room nobody misses the computer.
-            problem: live.problem().map(|text| Trouble { text, fix: None }).or_else(|| s.deaf.clone().filter(|_| call)),
+            problem: live.problem().map(|text| Trouble { text, ..Default::default() }).or_else(|| s.deaf.clone().filter(|_| call)),
         })
     }
 
@@ -300,7 +300,7 @@ impl Meetings {
                 let Some(this) = this.upgrade() else { return };
                 tauri::async_runtime::spawn(async move {
                     if let Some(id) = this.end(Why::Broken, None).await {
-                        let trouble = Trouble { text: in_words(&e), fix: None };
+                        let trouble = Trouble { text: in_words(&e), ..Default::default() };
                         let _ = this.store.change(&id, |m| m.trouble = Some(trouble));
                     }
                 });
@@ -338,9 +338,9 @@ impl Meetings {
                 let Some(this) = this.upgrade() else { return };
                 let Some(live) = this.session.lock().as_ref().filter(|s| s.id == id).map(|s| s.recording.live.clone()) else { return };
                 if now && before {
-                    log::info!("meeting {id} is a call");
-                    live.call.store(true, Ordering::Relaxed);
+                    log::info!("meeting {id}: an app is in a call");
                     let _ = this.store.change(&id, |m| m.call = true);
+                    live.call.fetch_or(calls::CERTAIN || this.is_call(&id), Ordering::Relaxed);
                     this.tell(News::Changed(id));
                     return;
                 }
@@ -476,10 +476,27 @@ impl Meetings {
 
     /// The work on a meeting ends here, and this is why. That holds even if it can't be saved.
     fn leave(&self, id: &str, state: State, trouble: Trouble) {
-        let _ = self.store.change(id, |m| (m.state, m.trouble) = (state, Some(trouble)));
+        let writing = self.store.get(id).is_ok_and(|m| m.state == State::Transcribing);
+        if !(writing && self.go_back(id, &trouble)) {
+            let _ = self.store.change(id, |m| (m.state, m.trouble) = (state, Some(trouble)));
+        }
         if self.store.get(id).is_ok() {
             self.tell(News::Stuck(id.into()));
         }
+    }
+
+    /// Nothing came of writing a meeting down once more, so it is again what it was before. `false`: it was the first time.
+    fn go_back(&self, id: &str, trouble: &Trouble) -> bool {
+        if !self.store.is_aside(id) {
+            return false;
+        }
+        // What was read from the sound that is kept isn't needed for anything else.
+        sound::drop_tracks(&self.store.dir(id));
+        let text = format!("It couldn’t be transcribed again, so nothing has changed. {}", trouble.text);
+        self.store.bring_back(id, Trouble { text, again: true, ..trouble.clone() }).unwrap_or_else(|e| {
+            log::error!("meeting {id}: what was there before is still put aside: {e:#}");
+            false
+        })
     }
 
     /// Does something that has to be saved. While the disk is full, it tries again and again.
@@ -633,6 +650,10 @@ impl Meetings {
             // The sound stays as it is, for another try.
             return Err(Unheard.into());
         }
+        if book.lines.is_empty() && self.store.is_aside(id) {
+            bail!("Nobody was heard this time.");
+        }
+        self.store.let_go(id);
         self.keep_sound(id).await;
         if !book.lines.is_empty() {
             return self.sum_up(id).await;
@@ -641,7 +662,7 @@ impl Meetings {
             log::info!("meeting {id}: nothing in it");
             return self.store.remove(id);
         }
-        self.leave(id, State::Ready, Trouble { text: "Nobody was heard in this recording.".into(), fix: None });
+        self.leave(id, State::Ready, Trouble { text: "Nobody was heard in this recording.".into(), ..Default::default() });
         Ok(())
     }
 
@@ -822,6 +843,10 @@ impl Meetings {
             let (this, id, dir) = (self.clone(), m.id.clone(), self.store.dir(&m.id));
             let length = m.kind.tracks().iter().map(|t| t.len(&dir)).min().unwrap_or(0);
             let written = !matches!(m.state, State::Ready | State::Failed) && !self.store.transcript(&id).lines.is_empty();
+            if m.state == State::Ready {
+                // Nothing had been changed yet, or it was already what it had been before.
+                self.store.let_go(&id);
+            }
             match m.state {
                 State::Transcribing if unread(&m) => self.read_again(m),
                 State::Recording | State::Transcribing if length > 0 => {
@@ -829,6 +854,11 @@ impl Meetings {
                     // A recording that ended by itself may be shorter than its files.
                     let length = if m.state == State::Transcribing { length.min(samples(m.secs) as u64) } else { length };
                     self.resume(&id, length);
+                }
+                // It was being written down once more, and there is nothing left to go on with.
+                State::Transcribing | State::Failed if self.store.is_aside(&id) => {
+                    let closed = || Trouble { text: "OpenDictate was closed in the middle of it.".into(), ..Default::default() };
+                    self.go_back(&id, &m.trouble.unwrap_or_else(closed));
                 }
                 State::Recording | State::Transcribing | State::Summarizing if written => {
                     self.employ(&id.clone(), Doing::Writing, async move { drop(this.sum_up(&id).await) });
@@ -1059,12 +1089,14 @@ impl Meetings {
         Ok(())
     }
 
-    /// Writes a meeting down again from the sound that was kept, in which everybody is on one track.
+    /// Writes a meeting down again from the sound that was kept, in which everybody is on one track. What is there is only
+    /// given up for something better.
     pub fn listen_again(self: &Arc<Self>, id: &str) -> Result<()> {
         let Some(sound) = self.store.sound(id) else { bail!("The sound of this meeting was deleted.") };
         if self.work.lock().contains_key(id) {
             bail!("This meeting is being worked on. Try again in a moment.");
         }
+        self.store.put_aside(id)?;
         self.store.rewrite(id, |t| *t = Transcript { corrected: std::mem::take(&mut t.corrected), ..Default::default() })?;
         // As if it were a file: should OpenDictate end while it is read, it begins again.
         self.store.change(id, |m| {
@@ -1195,6 +1227,9 @@ impl Meetings {
         let m = self.store.get(id)?;
         if self.session.lock().as_ref().is_some_and(|s| s.id == id) {
             bail!("The meeting is still being recorded.");
+        }
+        if m.trouble.as_ref().is_some_and(|t| t.again) || m.state == State::Failed && self.store.is_aside(id) {
+            return self.listen_again(id);
         }
         if m.trouble.as_ref().is_some_and(|t| t.is_about(FOLDER)) {
             self.write_file(id, true);
@@ -1417,7 +1452,7 @@ impl Meetings {
         };
         let trouble = write().err().map(|e| {
             log::error!("meeting {id}: the Markdown file could not be written: {e:#}");
-            Trouble { text: format!("The Markdown file could not be written: {}", in_words(&e)), fix: Some(FOLDER.into()) }
+            Trouble { text: format!("The Markdown file could not be written: {}", in_words(&e)), fix: Some(FOLDER.into()), ..Default::default() }
         });
         let _ = self.store.change(id, |m| {
             // Whatever else is wrong matters more.
@@ -1498,7 +1533,7 @@ pub fn trouble(e: &anyhow::Error) -> Trouble {
     } else {
         None
     };
-    Trouble { text: in_words(e), fix: fix.map(Into::into) }
+    Trouble { text: in_words(e), fix: fix.map(Into::into), ..Default::default() }
 }
 
 /// What an error says, as a sentence and without the number that the system adds to its own.

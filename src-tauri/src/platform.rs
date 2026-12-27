@@ -292,7 +292,7 @@ pub fn ensure_desktop_entry() {
     let program = program.display().to_string();
     // Somebody else may have made one already: a program that looks after AppImages, or a package.
     let others = fs::read_dir(&entries).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| *p != ours && p.extension().is_some_and(|e| e == "desktop"));
-    let known = if appimage.is_some() { others.map(|p| read(&p)).any(|t| t.contains(&program)) } else { OF_PACKAGES.iter().any(|name| there(name)) };
+    let known = if appimage.is_some() { others.map(|p| read(&p)).any(|t| t.contains(&program) && is_in_the_menu(&t)) } else { OF_PACKAGES.iter().any(|name| there(name)) };
     write(&ours, entry(&program, ID, known).as_bytes());
     for (size, picture) in [("128x128", &include_bytes!("../icons/128x128.png")[..]), ("256x256", &include_bytes!("../icons/128x128@2x.png")[..])] {
         write(&share.join(format!("icons/hicolor/{size}/apps/{ID}.png")), picture);
@@ -301,6 +301,12 @@ pub fn ensure_desktop_entry() {
 
 #[cfg(any(target_os = "linux", test))]
 const MADE_BY_US: &str = "X-OpenDictate-Generated=true";
+
+/// Some are only there to open files with.
+#[cfg(any(target_os = "linux", test))]
+fn is_in_the_menu(entry: &str) -> bool {
+    !entry.lines().any(|l| l.split_once('=').is_some_and(|(what, how)| ["NoDisplay", "Hidden"].contains(&what.trim()) && how.trim() == "true"))
+}
 
 #[cfg(any(target_os = "linux", test))]
 fn entry(program: &str, id: &str, hidden: bool) -> String {
@@ -471,5 +477,11 @@ mod tests {
         assert!(entry("/opt/od", "io.example.App", true).contains("\nNoDisplay=true\n"));
         // As the specification has it.
         assert!(entry(r#"/home/ada/$5 100% "a"\b"#, "x", false).contains(r#"Exec="/home/ada/\\$5 100%% \\"a\\"\\\\b" %U"#));
+    }
+
+    #[test]
+    fn only_counts_what_the_menu_shows() {
+        assert!(is_in_the_menu(&entry("/opt/od", "x", false)) && !is_in_the_menu(&entry("/opt/od", "x", true)));
+        assert!(!is_in_the_menu("[Desktop Entry]\nName=OpenDictate\nHidden = true\n") && is_in_the_menu("NoDisplay=false\n"));
     }
 }

@@ -307,13 +307,14 @@ const said = (id: number, ago: number, text: string, app: string, over: Partial<
   app,
   ...over,
 });
-// ?update=looking|found|fetching|ready|installing|trouble|package|moved|news
+// ?update=looking|found|fetching|ready|installing|trouble|package|asks|moved|news
 const state = query.get("update");
 const step = (["looking", "found", "fetching", "ready", "installing"] as const).find((s) => s === state);
-const next = step || state === "package";
+const next = step || state === "package" || state === "asks";
 let newer: Update = {
-  step: step ?? (state === "package" ? "found" : "current"),
+  step: step ?? (next ? "found" : "current"),
   way: state === "package" ? "package" : state === "moved" ? "moved" : "itself",
+  quiet: state !== "package" && state !== "asks",
   version: next ? "0.6.1" : null,
   notes: next ? "### New\n- The strip shows how long you have been talking, when you talk for more than a minute.\n\n### Fixed\n- *Search or ask* finds meetings again that have no title." : null,
   share: state === "fetching" ? 0.42 : 0,

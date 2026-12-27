@@ -147,6 +147,20 @@ pub fn refresh(app: &AppHandle) {
     let _ = app.run_on_main_thread(move || place::show(&handle, shown(&handle)));
 }
 
+/// Takes the icon away before the process ends. Nothing else would, until the mouse is moved over the place where it was.
+#[cfg(target_os = "windows")]
+pub fn put_away(app: &AppHandle) {
+    let (done, gone) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    let hide = move || {
+        place::show(&handle, None);
+        let _ = done.send(());
+    };
+    if app.run_on_main_thread(hide).is_ok() {
+        let _ = gone.recv_timeout(Duration::from_secs(2));
+    }
+}
+
 /// OpenDictate begins to listen, or is done with it.
 pub fn set_dictation(app: &AppHandle, listening: bool, busy: bool) {
     {

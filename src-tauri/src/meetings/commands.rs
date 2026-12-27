@@ -26,7 +26,7 @@ fn say(e: impl Into<anyhow::Error>) -> Trouble {
 }
 
 fn problem(text: &str, fix: Option<&str>) -> Trouble {
-    Trouble { text: text.into(), fix: fix.map(Into::into) }
+    Trouble { text: text.into(), fix: fix.map(Into::into), ..Default::default() }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -101,7 +101,7 @@ async fn ask_permission(kind: Kind) -> R<Option<Trouble>> {
 
     const MIC: &str = "OpenDictate may not use the microphone. Allow it in System Settings → Privacy & Security → Microphone.";
     const SYSTEM: &str = "Only your microphone is recorded, not the others in the call. Allow it in System Settings → Privacy & Security → Screen & System Audio Recording.";
-    let deaf = |text: &str, fix: Option<&str>| Ok(Some(Trouble { text: text.into(), fix: fix.map(Into::into) }));
+    let deaf = |text: &str, fix: Option<&str>| Ok(Some(Trouble { text: text.into(), fix: fix.map(Into::into), ..Default::default() }));
     if crate::audio::test_audio().is_none() {
         if permissions::microphone_status() == "undetermined" {
             permissions::request_microphone();
@@ -144,7 +144,7 @@ pub async fn start(app: &AppHandle, kind: Kind) -> R<String> {
     let deaf = ask_permission(kind).await?;
     #[cfg(target_os = "linux")]
     let deaf = (kind == Kind::Computer && !super::capture::can_monitor() && !super::capture::replaying(super::capture::Track::System))
-        .then(|| Trouble { text: "Only your microphone is recorded, not the others in the call. That needs parec, from the package pulseaudio-utils or libpulse.".into(), fix: None });
+        .then(|| Trouble { text: "Only your microphone is recorded, not the others in the call. That needs parec, from the package pulseaudio-utils or libpulse.".into(), ..Default::default() });
     #[cfg(target_os = "windows")]
     let deaf = None;
     let meetings = app.state::<Arc<Meetings>>().inner().clone();
@@ -188,14 +188,25 @@ pub fn from_args<'a>(app: &AppHandle, mut args: impl Iterator<Item = &'a str>) -
     true
 }
 
+fn end(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        tray::have_it_saved(&app).await;
+        app.exit(0);
+    });
+}
+
+/// Somebody has opened a newer version, which waits for this one to end. Unless it is needed: then they go on with it.
+#[cfg(target_os = "linux")]
+pub fn make_room(app: &AppHandle) {
+    let (engine, meetings) = (app.state::<Arc<Engine>>(), app.state::<Arc<Meetings>>());
+    if engine.busy() || engine.can_retry() || meetings.recording() || meetings.answering() {
+        return tray::show_main(app, None);
+    }
+    end(app.clone());
+}
+
 /// Quits, unless a meeting is being recorded and the user would rather go on with it.
 pub fn quit(app: &AppHandle) {
-    let end = |app: AppHandle| {
-        tauri::async_runtime::spawn(async move {
-            tray::have_it_saved(&app).await;
-            app.exit(0);
-        });
-    };
     let recording = app.try_state::<Arc<Meetings>>().is_some_and(|m| m.recording());
     if !recording {
         return end(app.clone());

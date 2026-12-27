@@ -194,7 +194,8 @@ export function Dictations({ find }: { find?: string }) {
   useEffect(() => (load(), sum()), []);
   useEvent<HistoryEntry | null>("od://history", (e) => {
     sum();
-    if (!e) return load();
+    // Where nothing is kept, it isn't there the next time either.
+    if (!e || !settings.general.history_enabled) return load();
     fresh.current.add(e.id);
     setEntries((l) => [e, ...(l ?? []).filter((x) => x.id !== e.id)]);
   });

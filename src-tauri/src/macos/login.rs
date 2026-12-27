@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
 use objc2::{available, msg_send, rc::Retained};
-use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager};
+use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager, NSString, NSURL};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 const NAME: &str = "OpenDictate";
@@ -62,6 +62,13 @@ pub fn take_over() -> Result<()> {
     // Another copy may be at home there, but not one that is gone.
     if program.is_some_and(|p| p != ours && p.exists()) {
         return Ok(());
+    }
+    // SAFETY: a question about a file.
+    let allowed = unsafe { SMAppService::statusForLegacyURL(&NSURL::fileURLWithPath(&NSString::from_str(&agent.to_string_lossy()))) };
+    if allowed == SMAppServiceStatus::RequiresApproval {
+        // Somebody has switched it off in System Settings. That holds, whatever does it from now on.
+        log::info!("{NAME} was switched off among what opens at login, and stays so");
+        return forget(&agent);
     }
     turn(true)?;
     log::info!("macOS now lists {NAME} under its own name among what opens at login");
