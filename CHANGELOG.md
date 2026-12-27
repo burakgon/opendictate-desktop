@@ -23,7 +23,8 @@ All notable changes to OpenDictate are documented here.
 ### Changed
 - You choose the model and how much it thinks in one menu.
 - The strip shows a long text only while you have to wait anyway. Once it is typed, you read it where it was typed.
-- A new icon in the menu bar, the taskbar and the panel, sharp at every size. It follows light and dark, and turns red while a microphone is on. On Linux a click on it opens the window.
+- OpenDictate has a new icon: the moon you know from the strip, sharp at every size.
+- The one in the menu bar, the taskbar and the panel is new as well. It follows light and dark, and turns red while a microphone is on. On Linux a click on it opens the window.
 - Calmer surfaces in the window, without visible bands in the colours.
 - The first start is dark in the light theme as well, and the window opens from its last button.
 - A model that is still downloading is shown as just that, and not as something that went wrong.
