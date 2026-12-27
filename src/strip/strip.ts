@@ -134,6 +134,7 @@ export class Strip {
   private pace = 1 / 60;
   private cuts: ((at: number[]) => void) | null = null;
   private cut = "";
+  private past: number[][] = [];
   private sharp = 3;
 
   constructor(
@@ -255,7 +256,12 @@ export class Strip {
     const y = up ? AROUND : tall - AROUND - h;
     const x = wide / 2 - w / 2 + v.x.x;
     if (this.cuts) {
-      const at = v.there ? [x + (this.on.clientWidth - wide) / 2, y, w, h].map(Math.round) : [0, 0, 0, 0];
+      // The window is cut at once, but what is drawn here is seen up to two pictures later: only what it covers in all of
+      // them is left of the window.
+      this.past = [...this.past.slice(-2), v.there ? [x + (this.on.clientWidth - wide) / 2, y, w, h] : [0, 0, 0, 0]];
+      const from = [0, 1].map((i) => Math.max(...this.past.map((p) => p[i])));
+      const size = [0, 1].map((i) => Math.max(0, Math.min(...this.past.map((p) => p[i] + p[i + 2])) - from[i]));
+      const at = [...from, ...size].map(Math.round);
       if (`${at}` !== this.cut) this.cuts(at);
       this.cut = `${at}`;
     }
