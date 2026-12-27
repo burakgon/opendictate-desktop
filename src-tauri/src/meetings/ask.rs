@@ -1,7 +1,10 @@
 //! Asks whether to record a call that has just begun, whoever would like to be asked. Windows doesn't
 //! tell a call from a voice memo, so there nobody is.
 
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 
 use tauri::{AppHandle, Manager};
 
@@ -9,7 +12,7 @@ use super::{
     calls::{in_call, EVERY},
     Meetings,
 };
-use crate::engine::{Act, Engine, Notice};
+use crate::engine::Engine;
 
 /// How many looks in a row it takes to count as a call, or as over.
 const LOOKS: u32 = 3;
@@ -39,11 +42,21 @@ impl Watch {
     }
 }
 
-pub fn watch(app: &AppHandle) {
+/// What [`Watch::asked`] is, for the next start.
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+/// Somebody was asked about the call that is going on.
+pub fn asked() -> bool {
+    ASKED.load(Ordering::Relaxed)
+}
+
+/// `asked`: somebody was, before OpenDictate started again.
+pub fn watch(app: &AppHandle, asked: bool) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut watch = Watch::default();
+        let mut watch = Watch { asked, ..Default::default() };
         loop {
+            ASKED.store(watch.asked, Ordering::Relaxed);
             tokio::time::sleep(EVERY).await;
             let (engine, meetings) = (app.state::<Arc<Engine>>(), app.state::<Arc<Meetings>>());
             if !engine.settings.read().meetings.remind {
@@ -52,13 +65,33 @@ pub fn watch(app: &AppHandle) {
             }
             let call = tauri::async_runtime::spawn_blocking(in_call).await.ok().flatten().unwrap_or(false);
             if watch.look(call) && !meetings.recording() {
-                engine.notify(Notice {
+                #[cfg(target_os = "linux")]
+                offer(&app);
+                #[cfg(not(target_os = "linux"))]
+                engine.notify(crate::engine::Notice {
                     text: "Record this call?".into(),
                     detail: Some("OpenDictate can take notes.".into()),
-                    act: Some(Act::RecordCall),
+                    act: Some(crate::engine::Act::RecordCall),
                     ..Default::default()
                 });
             }
+        }
+    });
+}
+
+/// Here the strip lets every click through, so it is asked where there is a button for the answer.
+#[cfg(target_os = "linux")]
+fn offer(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let meetings = app.state::<Arc<Meetings>>().inner().clone();
+        // Somebody has begun without being asked, or the call is over.
+        let over = || meetings.recording() || !asked();
+        let otherwise = "To have notes taken, choose Record meeting in OpenDictate.";
+        match crate::notify::ask("Record this call?", "OpenDictate can take notes.", otherwise, "Record", over).await {
+            Ok(true) if !meetings.recording() => super::commands::toggle(&app, super::store::Kind::default()),
+            Ok(_) => {}
+            Err(e) => log::info!("nobody can be asked about the call: {e}"),
         }
     });
 }
@@ -76,5 +109,9 @@ mod tests {
         assert_eq!(looks(&[true, true, true, true, false, true, true, true]), [false, false, true, false, false, false, false, false]);
         // Over, and the next one.
         assert_eq!(looks(&[false, false, false, true, true, true]), [false, false, false, false, false, true]);
+        // OpenDictate has started again in the middle of a call.
+        let mut w = Watch { asked: true, ..Default::default() };
+        assert!(![true, true, true, true, false, false, false].map(|c| w.look(c)).contains(&true));
+        assert_eq!([true, true, true].map(|c| w.look(c)), [false, false, true]);
     }
 }

@@ -30,6 +30,11 @@ All notable changes to OpenDictate are documented here.
 
 ### Fixed
 - On a Mac, *Login Items* in System Settings showed the name of a person at work in the background. Now it says OpenDictate.
+- When a meeting is transcribed again and that fails, you keep the transcript and the summary you have.
+- With the history switched off, the *Dictation* page showed what you had just said until you left it.
+- On Linux you can answer when OpenDictate asks whether to record a call: the question comes with a button.
+- On Windows a meeting around a table was taken for a call when another app was using the microphone, and then everybody's words were put down as yours.
+- On Windows the icon was missing after some logins.
 
 ## [0.5.3] - 2026-12-27
 

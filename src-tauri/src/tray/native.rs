@@ -28,7 +28,10 @@ pub fn show(app: &AppHandle, shown: Option<Shown>) {
     }
     let before = last.as_ref().and_then(|(s, _)| s.as_ref());
     if let Err(e) = change(app, before, shown.as_ref(), &drawn, last.as_ref().map(|(_, d)| d)) {
-        log::error!("the tray icon: {e}");
+        // After a login that is quicker than the taskbar there is no place for it yet. It gets there with what it was made
+        // with, and with everything else the next time.
+        log::warn!("the tray icon: {e}");
+        return;
     }
     if before.is_some() != shown.is_some() {
         log::info!("tray icon: {}", if shown.is_some() { "shown" } else { "hidden" });
@@ -46,7 +49,7 @@ fn change(app: &AppHandle, before: Option<&Shown>, now: Option<&Shown>, drawn: &
     let new = before.is_none();
     let icon = match there {
         Some(icon) => icon,
-        None => create(app)?,
+        None => create(app, now, drawn)?,
     };
     if new {
         icon.set_visible(true)?;
@@ -59,7 +62,7 @@ fn change(app: &AppHandle, before: Option<&Shown>, now: Option<&Shown>, drawn: &
     if new || was != Some(drawn) {
         drawn.put(&icon)?;
     }
-    icon.set_tooltip(Some(["OpenDictate", &now.says].join("\n").trim()))?;
+    icon.set_tooltip(Some(tip(now)))?;
     #[cfg(target_os = "macos")]
     {
         // How long it has been going on.
@@ -69,7 +72,7 @@ fn change(app: &AppHandle, before: Option<&Shown>, now: Option<&Shown>, drawn: &
     Ok(())
 }
 
-fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
+fn create(app: &AppHandle, now: &Shown, drawn: &Drawn) -> tauri::Result<TrayIcon> {
     let builder = TrayIconBuilder::with_id(ID);
     // On a Mac a click opens the menu, elsewhere the window.
     #[cfg(target_os = "macos")]
@@ -77,13 +80,20 @@ fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
     #[cfg(windows)]
     let builder = {
         watch(app);
-        builder.show_menu_on_left_click(false).on_tray_icon_event(|icon, event| {
+        builder.icon(drawn.picture()).tooltip(tip(now)).show_menu_on_left_click(false).on_tray_icon_event(|icon, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
                 super::show_main(icon.app_handle(), None);
             }
         })
     };
+    #[cfg(not(windows))]
+    let _ = (now, drawn);
     builder.build(app)
+}
+
+/// What it says when the mouse rests on it.
+fn tip(now: &Shown) -> String {
+    ["OpenDictate", &now.says].join("\n").trim().into()
 }
 
 /// The library opens the menu for the mouse. This is for the keyboard and for VoiceOver, which press the icon like a button.
@@ -276,6 +286,10 @@ impl Drawn {
     }
 
     fn put(&self, icon: &TrayIcon) -> tauri::Result<()> {
+        icon.set_icon(Some(self.picture()))
+    }
+
+    fn picture(&self) -> tauri::image::Image<'static> {
         let colour = match (self.look, self.on_light) {
             (Look::Rests, false) => [255, 255, 255, 255],
             (Look::Rests, true) => [27, 27, 27, 255],
@@ -284,8 +298,7 @@ impl Drawn {
                 [r, g, b, if look == Look::Paused { 140 } else { 255 }]
             }
         };
-        let picture = moon::pixels(self.size, moon::FILL, colour);
-        icon.set_icon(Some(tauri::image::Image::new_owned(picture, self.size, self.size)))
+        tauri::image::Image::new_owned(moon::pixels(self.size, moon::FILL, colour), self.size, self.size)
     }
 }
 

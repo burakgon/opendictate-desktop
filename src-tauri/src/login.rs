@@ -16,7 +16,21 @@ pub fn turn(_app: &AppHandle, on: bool) -> anyhow::Result<()> {
 #[cfg(not(target_os = "macos"))]
 pub fn is_on(app: &AppHandle) -> bool {
     use tauri_plugin_autostart::ManagerExt;
+    #[cfg(target_os = "linux")]
+    {
+        // Desktops leave the entry where it is, and write into it that it doesn't count.
+        let entry = std::env::var_os("HOME").map(|home| std::path::Path::new(&home).join(format!(".config/autostart/{}.desktop", app.package_info().name)));
+        if entry.and_then(|e| std::fs::read_to_string(e).ok()).is_some_and(|e| is_switched_off(&e)) {
+            return false;
+        }
+    }
     app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_switched_off(entry: &str) -> bool {
+    let says = |line: &str| line.split_once('=').is_some_and(|(what, how)| matches!((what.trim(), how.trim()), ("Hidden", "true") | ("X-GNOME-Autostart-enabled", "false")));
+    entry.lines().any(says)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -46,4 +60,16 @@ pub fn opened(args: &[String]) -> bool {
         return true;
     }
     args.iter().any(|a| a == "--hidden")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_stays_off_where_the_desktop_has_switched_it_off() {
+        let entry = "[Desktop Entry]\nType=Application\nName=OpenDictate\nExec=/home/ada/.local/bin/opendictate --hidden\n";
+        assert!(!is_switched_off(entry) && !is_switched_off(&format!("{entry}Hidden=false\nX-GNOME-Autostart-enabled=true\n")));
+        assert!(is_switched_off(&format!("{entry}Hidden=true\n")) && is_switched_off(&format!("{entry}X-GNOME-Autostart-enabled = false\n")));
+    }
 }

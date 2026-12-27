@@ -533,7 +533,7 @@ async fn nobody_after_all() {
     assert!(fine(&s.written(&id).await) && stuck() == before);
 
     // A folder that can't be written to has nothing to do with it.
-    m.store.change(&id, |m| m.trouble = Some(Trouble { text: "Full".into(), fix: Some(FOLDER.into()) })).unwrap();
+    m.store.change(&id, |m| m.trouble = Some(Trouble { text: "Full".into(), fix: Some(FOLDER.into()), ..Default::default() })).unwrap();
     m.nobody_writes();
     assert!(m.view(&id).unwrap().meeting.trouble.is_some());
 }
@@ -692,6 +692,54 @@ async fn it_shows_by_itself_who_is_there() {
     assert!(v.meeting.summary.is_some() && v.lines.iter().all(|l| l.speaker != Some(ME) && !l.text.contains("budgit")), "{:?}", v.lines);
     m.delete_sound(&id).unwrap();
     assert!(m.listen_again(&id).is_err() && !m.view(&id).unwrap().lines.is_empty());
+}
+
+/// Writing it down again can fail like the first time. What is there is only given up for something better.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_try_costs_nothing() {
+    let s = Stage::new("second").await;
+    let m = &s.meetings;
+    let id = s.import(9.0);
+    let first = s.written(&id).await;
+    let same = |v: &View| {
+        let (now, then) = (&v.meeting, &first.meeting);
+        v.lines == first.lines && v.sound && (now.summary == then.summary, &now.people, now.secs, now.kind, &now.voices) == (true, &then.people, then.secs, then.kind, &then.voices)
+    };
+    let failed = |v: &View| v.work.is_none() && v.meeting.trouble.is_some();
+
+    // The key doesn't work any more.
+    s.world.lock().speech = vec![401];
+    m.listen_again(&id).unwrap();
+    let v = s.until("the way back", &id, failed).await;
+    let t = v.meeting.trouble.clone().unwrap();
+    assert!(same(&v) && v.meeting.state == State::Ready && t.is_about("models") && t.text.starts_with("It couldn’t be transcribed again"), "{v:?}");
+    assert!(s.told(&News::Stuck(id.clone())) && Track::Mic.len(&m.store.dir(&id)) == 0);
+    // Trying again means that, and not the summary. This time nobody is made out.
+    let right = s.settings.read().providers.custom.base_url.clone();
+    let deaf = testing::serve(|_, _| (200, "application/json", json!({ "text": "" }).to_string())).await;
+    s.settings.write().providers.custom.base_url = format!("{deaf}/v1");
+    m.retry(&id).unwrap();
+    s.until("the second try", &id, |v| v.meeting.state == State::Transcribing).await;
+    let v = s.until("the way back", &id, failed).await;
+    assert!(same(&v) && v.meeting.trouble.as_ref().unwrap().text.contains("made out no words"), "{v:?}");
+
+    // OpenDictate is closed in the middle of it, and nothing of the attempt is left.
+    m.store.put_aside(&id).unwrap();
+    m.store.rewrite(&id, |t| t.lines.truncate(1)).unwrap();
+    m.store.change(&id, |m| (m.state, m.trouble, m.summary) = (State::Transcribing, None, None)).unwrap();
+    let next = Stage::open(s.root.clone(), s.settings.clone(), s.world.clone());
+    next.meetings.recover();
+    let v = next.until("the way back", &id, failed).await;
+    assert!(same(&v) && v.meeting.trouble.as_ref().unwrap().text.contains("closed in the middle"), "{v:?}");
+
+    // And now it works.
+    s.settings.write().providers.custom.base_url = right;
+    let clips = s.world.lock().clips;
+    next.meetings.retry(&id).unwrap();
+    next.until("the last try", &id, |v| v.meeting.state == State::Transcribing).await;
+    let v = next.written(&id).await;
+    assert!(v.meeting.trouble.is_none() && v.meeting.summary.is_some() && !v.lines.is_empty() && s.world.lock().clips > clips, "{v:?}");
+    assert!(!next.meetings.store.is_aside(&id));
 }
 
 #[tokio::test(flavor = "multi_thread")]

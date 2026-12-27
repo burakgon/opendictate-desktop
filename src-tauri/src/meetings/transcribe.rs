@@ -13,6 +13,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use super::{
+    calls::CERTAIN,
     capture::Track,
     echo,
     speech::{self, samples, secs, Clip, RATE},
@@ -114,10 +115,9 @@ impl Transcript {
         }
     }
 
-    /// Whether others take part through the computer. `known`: an app was seen in a call. Otherwise
-    /// it is one when enough of what is heard comes from there; a video somebody shows isn't.
+    /// Whether others take part through the computer. `known`: an app was seen in a call.
     pub fn is_call(&self, known: bool) -> bool {
-        known || self.heard.is_none_or(calls)
+        is_call(known, CERTAIN, self.heard)
     }
 
     /// It was a call. Whoever was heard at the microphone before that was known is the user, if it
@@ -270,8 +270,10 @@ pub struct Piece {
 /// at the microphone meanwhile.
 const FAR: (f32, f32) = (3.0, 0.3);
 
-fn calls((near, far): (f32, f32)) -> bool {
-    far > FAR.0 && far > near * FAR.1
+/// It is a call when enough of what is heard comes from the computer; a video somebody shows isn't. If an app was seen in
+/// one, that is as good, but where this isn't certain, something has to be heard from there all the same.
+fn is_call(known: bool, certain: bool, heard: Option<(f32, f32)>) -> bool {
+    heard.is_none_or(|(near, far)| known && certain || far > FAR.0 && (known || far > near * FAR.1))
 }
 
 impl Piece {
@@ -414,7 +416,7 @@ impl Scribe {
         let heard = (long(&mic.0), long(&system.0));
         // In a call there is one person at the microphone.
         let so_far = book.heard.map(|(near, far)| (near + heard.0, far + heard.1));
-        let alone = self.computer && !self.company && (self.call || so_far.is_none_or(calls));
+        let alone = self.computer && !self.company && is_call(self.call, CERTAIN, so_far);
         let voices = [&mic.0, &system.0]
             .into_iter()
             .filter(|found| found.iter().map(ExactSizeIterator::len).sum::<usize>() as f32 > (range.end - range.start) as f32 * TALK)
@@ -855,8 +857,11 @@ mod tests {
         }
         // An older meeting was a call when both sides were recorded.
         let heard = |near, far| Transcript { heard: Some((near, far)), ..Default::default() };
-        assert!(Transcript::default().is_call(false) && heard(0.0, 0.0).is_call(true) && heard(60.0, 40.0).is_call(false));
+        assert!(Transcript::default().is_call(false) && heard(60.0, 40.0).is_call(false) && heard(60.0, 10.0).is_call(true));
         assert!(!heard(0.0, 0.0).is_call(false) && !heard(60.0, 10.0).is_call(false) && !heard(1.0, 2.0).is_call(false));
+        // An app that may only listen says nothing until somebody is heard from the computer.
+        assert!(is_call(true, true, Some((9.0, 0.0))) && !is_call(true, false, Some((9.0, 0.0))) && is_call(true, false, Some((60.0, 10.0))));
+        assert_eq!(heard(9.0, 0.0).is_call(true), CERTAIN);
     }
 
     /// The model splits Ada's sample between two numbers, one of which is Bob's.

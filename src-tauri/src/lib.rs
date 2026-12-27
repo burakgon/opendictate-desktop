@@ -96,6 +96,8 @@ fn handle_args(app: &AppHandle, args: &[String]) -> bool {
         Some("show") | Some("settings") => tray::show_main(app, it.next().map(|s| s.as_str())),
         Some("update") => updates::go(app),
         Some("quit") => meetings::commands::quit(app),
+        #[cfg(target_os = "linux")]
+        Some(appimage::MAKE_ROOM) => meetings::commands::make_room(app),
         _ => return false,
     }
     true
@@ -170,7 +172,7 @@ pub fn run() {
     // window procedure answering the other process, and a window can't be created from there -
     // which would leave no way back to the window once the tray icon is hidden.
     let (launch_tx, launch_rx) = std::sync::mpsc::channel::<(AppHandle, Vec<String>)>();
-    std::thread::spawn(move || {
+    let launches = move || {
         for (app, args) in launch_rx {
             #[cfg(target_os = "linux")]
             tray::clicked(args.iter().find_map(|a| a.strip_prefix(appimage::CLICKED)).map(String::from));
@@ -179,7 +181,7 @@ pub fn run() {
                 tray::show_main(&app, None);
             }
         }
-    });
+    };
 
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(move |app, argv, _cwd| {
@@ -284,7 +286,7 @@ pub fn run() {
             });
         }
         #[cfg(not(target_os = "windows"))]
-        meetings::ask::watch(&handle);
+        meetings::ask::watch(&handle, back.as_ref().is_some_and(|b| b.call));
 
         // Never hide the first-run setup. After an update everything is as it was before, and what
         // OpenDictate was once started for has been done.
@@ -297,6 +299,8 @@ pub fn run() {
         if !hidden && !acted {
             tray::show_main(&handle, back.and_then(|b| b.page).as_deref());
         }
+        // Whoever was quick had to wait: until now, nothing they asked for could have been done.
+        std::thread::spawn(launches);
         Ok(())
     });
 

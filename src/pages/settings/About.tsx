@@ -25,6 +25,9 @@ function when(ms: number): string {
 
 export const percent = (u: Update) => `${Math.round(u.share * 100)}%`;
 
+/** It is told about, and somebody has to do the rest. */
+const isAsked = (u: Update | null) => u?.way === "package" || u?.quiet === false;
+
 function about(u: Update, by_itself: boolean, recording: boolean): string {
   if (u.way === "moved") return "Move OpenDictate to your Applications folder and open it there. From then on it keeps itself up to date.";
   switch (u.step) {
@@ -37,9 +40,9 @@ function about(u: Update, by_itself: boolean, recording: boolean): string {
     case "ready":
       if (u.trouble) return u.trouble;
       if (recording) return `${u.version} is ready. It has to wait until the meeting is over.`;
-      return by_itself ? `${u.version} is ready, and is installed while you’re not using OpenDictate.` : `${u.version} is ready.`;
+      return by_itself && u.quiet ? `${u.version} is ready, and is installed while you’re not using OpenDictate.` : `${u.version} is ready.`;
     case "found":
-      if (u.way === "package") return `${u.version} is out. This copy came with a package, and is updated the same way.`;
+      if (u.way === "package") return `${u.version} is out. OpenDictate can’t replace this copy: update it the way it was installed.`;
       return u.trouble ?? `${u.version} is out.`;
     default:
       if (u.trouble) return by_itself ? `${u.trouble} OpenDictate tries again by itself.` : u.trouble;
@@ -182,9 +185,10 @@ export const About: PageOf = {
     {
       rows: {
         daily: {
-          name: () => (update.value?.way === "package" ? "Look for newer versions" : "Update automatically"),
+          name: () => (isAsked(update.value) ? "Look for newer versions" : "Update automatically"),
           title: "Update automatically",
-          hint: () => (update.value?.way === "package" ? "Once a day. Installing them is left to your system." : "New versions are installed while you’re not using OpenDictate."),
+          hint: () =>
+            update.value?.way === "package" ? "Once a day. Installing them is left to you." : isAsked(update.value) ? "Once a day. You are asked before one is installed." : "New versions are installed while you’re not using OpenDictate.",
           on: ({ settings: s }) => s.general.check_updates,
           turn: ({ update }, v) => update((s) => void (s.general.check_updates = v)),
           when: () => update.value?.way !== "moved",

@@ -44,6 +44,7 @@ mod linux {
         time::{Duration, Instant},
     };
 
+    use rustix::fs::{access, Access};
     use zbus::{
         blocking::{connection, fdo::DBusProxy},
         names::BusName,
@@ -148,8 +149,8 @@ mod linux {
                 return;
             }
         }
-        // Only comes back when that didn't work.
-        let e = outside::command(&place).args(args).exec();
+        // Only comes back when that didn't work. The folder it is in now goes with the file it was started from.
+        let e = outside::command(&place).args(args).current_dir(home).exec();
         eprintln!("{} can't be started: {e}", place.display());
     }
 
@@ -159,8 +160,19 @@ mod linux {
 
     /// A newer version takes the place of the file that runs.
     pub fn replace(bytes: &[u8]) -> io::Result<()> {
-        let file = file().ok_or(io::ErrorKind::NotFound)?;
-        put(&fs::canonicalize(file)?, |new| io::Write::write_all(new, bytes))
+        put(&place()?, |new| io::Write::write_all(new, bytes))
+    }
+
+    /// Where the file is that runs. Whoever has moved or deleted it since doesn't want another one there.
+    pub fn place() -> io::Result<PathBuf> {
+        fs::canonicalize(file().ok_or(io::ErrorKind::NotFound)?)
+    }
+
+    /// Whether the user may put another file in its place.
+    pub fn may_replace(file: &Path) -> bool {
+        // One that is gone is nobody's.
+        let Ok(file) = fs::canonicalize(file) else { return true };
+        file.parent().is_some_and(|dir| access(dir, Access::WRITE_OK | Access::EXEC_OK).is_ok())
     }
 
     /// Whatever happens meanwhile, one of the two is there, and whole.
@@ -194,16 +206,22 @@ mod linux {
     const PATH: &str = "/io/github/burakgon/OpenDictate/SingleInstance";
     const INTERFACE: &str = "org.SingleInstance.DBus";
 
+    /// An older one that runs is asked to end with this, unless it is needed just now. Then it shows its window.
+    pub const MAKE_ROOM: &str = "make-room";
+
     /// There is one OpenDictate at a time. The one that runs is told what this one was started for, which is quicker
-    /// than getting ready for it. If it is an older one, it makes room.
+    /// than getting ready for it. If somebody opens the window of a newer one, the older one makes room. It doesn't for
+    /// anything else, such as a shortcut: somebody may be in the middle of a sentence, or of a meeting.
     fn meet(args: &[String]) {
         let Ok(bus) = connection::Builder::session().and_then(|b| b.method_timeout(Duration::from_secs(4)).build()) else { return };
         let Ok(desk) = DBusProxy::new(&bus) else { return };
         let Ok(name) = BusName::try_from(NAME) else { return };
         let Ok(other) = desk.get_connection_unix_process_id(name.clone()) else { return };
         let tell = |args: Vec<&str>| bus.call_method(Some(NAME), PATH, Some(INTERFACE), "ExecuteCallback", &(args, "/")).is_ok();
-        let older = file().is_some() && version_of(other).is_none_or(|v| is_newer(VERSION, &v));
-        if !older || args.first().is_some_and(|a| a == "quit") {
+        let known = version_of(other);
+        let older = file().is_some() && known.as_ref().is_none_or(|v| is_newer(VERSION, v));
+        let opens = args.first().is_none_or(|a| ["show", "settings"].contains(&a.as_str()));
+        if !older || !opens {
             // What the desktop has given to this one lets the window of the other come to the front.
             let token = env::var("XDG_ACTIVATION_TOKEN").or_else(|_| env::var("DESKTOP_STARTUP_ID")).map(|t| format!("{CLICKED}{t}")).ok();
             if tell(std::iter::once("opendictate").chain(args.iter().map(String::as_str)).chain(token.as_deref()).collect()) {
@@ -211,9 +229,16 @@ mod linux {
             }
             return;
         }
-        tell(vec!["opendictate", "quit"]);
+        // Before 0.6 they only knew how to end.
+        tell(vec!["opendictate", if known.is_some() { MAKE_ROOM } else { "quit" }]);
         let since = Instant::now();
-        while desk.name_has_owner(name.clone()).unwrap_or(false) && since.elapsed() < Duration::from_secs(10) {
+        while desk.name_has_owner(name.clone()).unwrap_or(false) {
+            if since.elapsed() > Duration::from_secs(10) {
+                if known.is_some() {
+                    std::process::exit(0);
+                }
+                return;
+            }
             std::thread::sleep(Duration::from_millis(40));
         }
     }
@@ -259,6 +284,20 @@ mod tests {
         // Without such a folder, it is the home folder, and that has everything in it.
         assert!(!passes("/home/ada/Applications/OpenDictate-x86_64.AppImage", "XDG_DOWNLOAD_DIR=\"$HOME/\"\nXDG_DESKTOP_DIR=\"$HOME\"\n"));
         assert!(passes("/data/downloads/OpenDictate-x86_64.AppImage", "XDG_DOWNLOAD_DIR=\"/data/downloads\"\n"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_replaces_what_is_the_users() {
+        let home = std::env::temp_dir().join(format!("od-mine-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let file = home.join("OpenDictate.AppImage");
+        std::fs::write(&file, "one").unwrap();
+        assert!(may_replace(&file));
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(may_replace(&file));
+        // Whoever is allowed everything may do this as well.
+        assert!(rustix::fs::access("/usr/bin", rustix::fs::Access::WRITE_OK).is_ok() || !may_replace(Path::new("/usr/bin/env")));
     }
 
     #[cfg(target_os = "linux")]
