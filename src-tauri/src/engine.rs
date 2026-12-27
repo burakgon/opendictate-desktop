@@ -788,17 +788,19 @@ impl Engine {
             }
         };
         log::info!("session {id} cancelled");
-        if audible && had_feedback {
-            self.sound(Sound::Cancel);
-        }
-        let mut st = self.status("cancelled", mode, id);
-        st.message = Some("Cancelled".into());
-        self.emit_status(st);
-        if audible && had_feedback {
-            self.hide_later(id, Duration::from_millis(1200));
-        } else if !self.busy() {
-            // Its key was only part of another shortcut.
-            overlay::hide(&self.app);
+        // Otherwise its key was only part of another shortcut, and nobody has seen anything of it.
+        if had_feedback {
+            if audible {
+                self.sound(Sound::Cancel);
+            }
+            let mut st = self.status("cancelled", mode, id);
+            st.message = Some("Cancelled".into());
+            self.emit_status(st);
+            if audible {
+                self.hide_later(id, Duration::from_millis(1200));
+            } else {
+                self.go_on();
+            }
         }
         self.set_busy_ui(self.busy());
     }
@@ -847,11 +849,28 @@ impl Engine {
         let engine = self.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(after).await;
-            let same = engine.last_status.lock().as_ref().map(|s| s.session == id).unwrap_or(true);
-            if !engine.busy() && same {
-                overlay::hide(&engine.app);
+            loop {
+                let last = engine.last_status.lock().as_ref().map(|s| (s.session, s.phase));
+                if last.is_some_and(|(session, _)| session != id) {
+                    return;
+                }
+                let over = !engine.busy() || matches!(last, Some((_, "cancelled")));
+                if over && engine.recording_id().is_none() {
+                    return engine.go_on();
+                }
+                // Somebody holds a key, maybe only for a shortcut.
+                tokio::time::sleep(Duration::from_millis(200)).await;
             }
         });
+    }
+
+    /// The strip goes back to what was said before, if that is still on its way. Otherwise it goes.
+    fn go_on(&self) {
+        let before = self.inflight.lock().keys().copied().max();
+        let Some(before) = before else { return overlay::hide(&self.app) };
+        let mut st = self.status("processing", Mode::Dictate, before);
+        st.step = Some("transcribing");
+        self.emit_status(st);
     }
 
     fn stop_and_process(self: &Arc<Self>) {
