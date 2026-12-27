@@ -124,6 +124,7 @@ extern "C" {
     pub fn CFGetTypeID(cf: CFTypeRef) -> CFTypeID;
     pub fn CFEqual(a: CFTypeRef, b: CFTypeRef) -> bool;
     pub fn CFStringGetTypeID() -> CFTypeID;
+    pub fn CFAttributedStringGetTypeID() -> CFTypeID;
     pub fn CFDataGetBytePtr(data: CFDataRef) -> *const u8;
     pub fn CFMachPortCreateRunLoopSource(allocator: CFTypeRef, port: CFMachPortRef, order: isize) -> CFRunLoopSourceRef;
     pub fn CFMachPortInvalidate(port: CFMachPortRef);
