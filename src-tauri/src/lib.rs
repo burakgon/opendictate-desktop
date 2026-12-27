@@ -112,11 +112,24 @@ fn settle(app: &AppHandle) {
     }
 }
 
+/// On Windows, OpenDictate has no terminal of its own (see `main.rs`). This is for whoever starts it
+/// from one and wants to read something there. Only then: closing that terminal ends OpenDictate.
+#[cfg(target_os = "windows")]
+fn speak_in_the_terminal() {
+    use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+    // Without a terminal nobody is waiting for an answer.
+    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
 pub fn run() {
     if meetings::import::serve() {
         return;
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(target_os = "windows")]
+    if args.iter().any(|a| ["-h", "--help", "-V", "--version"].contains(&a.as_str())) || std::env::var_os("RUST_LOG").is_some() {
+        speak_in_the_terminal();
+    }
     if args.iter().any(|a| a == "-h" || a == "--help") {
         print!("{USAGE}");
         return;
