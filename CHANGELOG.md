@@ -2,6 +2,11 @@
 
 All notable changes to OpenDictate are documented here.
 
+## [0.5.3] - 2026-12-27
+
+### Fixed
+- On a Mac in dark mode, the light that flies to your words was hard to see on white web pages. Now it is blue on light pages and silver on dark ones, whatever your Mac looks like.
+
 ## [0.5.2] - 2026-12-27
 
 ### Fixed
