@@ -61,7 +61,7 @@ export function Try({ first }: { first?: boolean }) {
     field.current?.focus();
     api.trigger("dictate").catch(failed);
   };
-  const also = shares(s) ? (isCopilotKey(s.hotkeys.dictate) ? "double-tap it" : "hold it") : null;
+  const also = shares(s) ? (isCopilotKey(s.hotkeys.dictate) ? "double-tap the key" : "hold the key") : null;
   return (
     <div className="try">
       <Cap accel={s.hotkeys.dictate} os={system?.environment.os} on={on} down={down} label={on ? "Stop" : "Try it"} onClick={tap} />
