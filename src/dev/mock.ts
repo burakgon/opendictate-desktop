@@ -743,10 +743,10 @@ const commands: Record<string, (a: any) => unknown> = {
     const all = /lisbon/i.test(a.question);
     return all
       ? {
-          text: "Nora and Arjun go to Lisbon. [1][2]\nThe tickets have to be bought before Friday, when the early price ends. [2]",
+          text: "Kate and Nora go to Lisbon. [1]\nNora buys the two tickets before Friday, when the early price ends. [2]",
           sources: [
             { id: "demo", line: 44, at: lines[44].start },
-            { id: "demo", line: 47, at: lines[47].start },
+            { id: "demo", line: 45, at: lines[45].start },
           ],
         }
       : {
