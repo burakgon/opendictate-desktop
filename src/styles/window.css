@@ -65,11 +65,13 @@
 .record.on, .record.on:hover { background: var(--bad); color: var(--bad-text); }
 .record.on i { border-radius: 2.5px; }
 /* A newer version */
-.news { position: relative; display: flex; align-items: center; gap: 10px; flex: none; margin-top: 8px; padding: 9px 9px 9px 12px; border-radius: 10px; overflow: hidden; background: rgb(var(--ink) / 0.05); }
-.news > div { flex: 1; min-width: 0; }
-.news b { display: block; font-size: 13px; line-height: 18px; }
-.news p { font-size: 12.5px; line-height: 17px; color: var(--t2); font-variant-numeric: tabular-nums; }
-.news > i { position: absolute; left: 0; bottom: 0; height: 2px; background: rgb(var(--ink) / 0.7); transition: width 0.3s; }
+.news { position: relative; display: flex; align-items: center; gap: 4px; flex: none; margin-top: 8px; padding-right: 8px; border-radius: 10px; background: rgb(var(--ink) / 0.05); transition: background-color 0.15s; }
+.news:hover { background: rgb(var(--ink) / 0.075); }
+.about-it { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 9px 4px 9px 12px; border-radius: 10px; color: var(--t1); }
+.news .two b { color: var(--t1); font-weight: var(--medium); font-variant-numeric: tabular-nums; }
+.news .two small { font-variant-numeric: tabular-nums; }
+.news > .press { flex: none; min-height: 28px; padding: 0 11px; }
+.news > .icon { flex: none; width: 26px; height: 26px; border-radius: 7px; color: var(--t3); }
 .made { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 8px; border-radius: 10px; flex: none; font-size: 13px; color: var(--t2); transition: background-color 0.15s; }
 .made:hover { background: var(--hover); }
 .made b { font-weight: var(--medium); color: var(--t1); }

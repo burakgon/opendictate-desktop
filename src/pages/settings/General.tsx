@@ -1,13 +1,11 @@
-import { AnimatePresence, motion } from "motion/react";
+import { motion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { arrows, Toggle } from "../../components/controls";
 import { Keys, Mic, Tick } from "../../components/icons";
-import { Moon, writes } from "../../components/Moon";
-import { Button, cx, Link } from "../../components/ui";
-import { api, errorText, type Theme } from "../../lib/api";
+import { Button, cx } from "../../components/ui";
+import { api, type Theme } from "../../lib/api";
 import { fitModels } from "../../lib/catalog";
-import { Cell } from "../../lib/cell";
-import { useLocal, useUpdate } from "../../lib/live";
+import { useLocal } from "../../lib/live";
 import { quick } from "../../lib/move";
 import { isLinux, isMac, trayName } from "../../lib/platform";
 import { failed, say } from "../../lib/say";
@@ -147,74 +145,6 @@ function LinuxPermission({ ok }: { ok: boolean }) {
   );
 }
 
-// ---------------------------------------------------------------------------------------------
-// This version
-// ---------------------------------------------------------------------------------------------
-
-/** What the last "Check for updates" came back with, unless that was an update. */
-const answer = new Cell<{ ok: boolean; text: string } | null>(null);
-
-function Version() {
-  const { update, setUpdate, installing, install } = useUpdate();
-  const [checking, setChecking] = useState(false);
-  const found = answer.use();
-  useEffect(() => () => answer.set(null), []);
-  const check = async () => {
-    setChecking(true);
-    answer.set(null);
-    try {
-      const found = await api.checkForUpdates();
-      setUpdate(found);
-      answer.set(found ? null : { ok: true, text: "You’re up to date" });
-    } catch (e) {
-      answer.set({ ok: false, text: errorText(e) });
-    } finally {
-      setChecking(false);
-    }
-  };
-  if (update)
-    return (
-      <>
-        <Button quiet onClick={() => api.openUrl(update.url)}>
-          What’s new
-        </Button>
-        {update.can_install ? (
-          <Button primary busy={installing} onClick={install}>
-            Update and restart
-          </Button>
-        ) : (
-          <Button primary onClick={() => api.openUrl(update.url)}>
-            Download…
-          </Button>
-        )}
-      </>
-    );
-  const is = checking ? "looks" : found?.ok ? "new" : "idle";
-  return (
-    <AnimatePresence mode="popLayout" initial={false}>
-      <motion.span key={is} className="does" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6, transition: { duration: 0.1 } }} transition={quick}>
-        {is === "idle" ? <Button onClick={check}>Check for updates</Button> : is === "looks" ? <Moon size={22} rows={7} goal={writes()} live /> : <Fine>{found!.text}</Fine>}
-      </motion.span>
-    </AnimatePresence>
-  );
-}
-
-function AboutVersion() {
-  const { update, installing, percent, failure } = useUpdate();
-  const found = answer.use();
-  const text = (): ReactNode => {
-    if (failure) return <span className="wrong">It couldn’t be installed: {failure}</span>;
-    if (update) return installing ? `Downloading ${update.version}${percent === null ? "…" : `, ${percent}%`}` : `OpenDictate ${update.version} is available.`;
-    if (found && !found.ok) return <span className="wrong">{found.text}</span>;
-    return (
-      <>
-        Free and open source. <Link onClick={() => api.openUrl("https://github.com/burakgon/opendictate-desktop")}>GitHub</Link>
-      </>
-    );
-  };
-  return <span aria-live="polite">{text()}</span>;
-}
-
 function Reset() {
   const { update } = useStore();
   const usable = useUsable();
@@ -265,13 +195,12 @@ export const General: PageOf = {
     },
     {
       title: "Permissions",
-      note: ({ system }) => (isLinux && system ? `Session: ${system.environment.session_type || "unknown"}, ${system.environment.desktop || "unknown desktop"}${system.environment.layer_shell ? ", with layer-shell" : ""}.` : undefined),
       rows: {
         hearing: {
           name: isMac ? "Microphone" : "Shortcuts with a single key",
           before: glyph(isMac ? <Mic /> : <Keys />),
           when: () => isMac || isLinux,
-          hint: ({ system }) => (isLinux ? "Such as Right Ctrl. Through /dev/input." : system?.environment.microphone === "undetermined" ? "macOS asks the first time you speak." : "So it can hear you."),
+          hint: ({ system }) => (isLinux ? "Such as Right Ctrl." : system?.environment.microphone === "undetermined" ? "macOS asks the first time you speak." : "So it can hear you."),
           control: ({ system }) => (isMac ? <MacPermission what="microphone" /> : system && <LinuxPermission ok={system.environment.input_access} />),
           words: "permission privacy input group",
         },
@@ -280,7 +209,6 @@ export const General: PageOf = {
           before: glyph(<Keys />),
           when: () => isMac || isLinux,
           hint: ({ system }) => {
-            if (isLinux && system && !system.environment.uinput_access) return "Through /dev/uinput, which OpenDictate may not use yet.";
             if (isLinux) return (!system?.injection_ok && system?.injection_error) || "So your words appear where your cursor is.";
             return system?.environment.accessibility
               ? "So your words appear where your cursor is."
@@ -288,17 +216,6 @@ export const General: PageOf = {
           },
           control: ({ system }) => (isMac ? <MacPermission what="accessibility" /> : system && <LinuxPermission ok={system.environment.uinput_access && system.injection_ok} />),
           words: "permission accessibility uinput",
-        },
-      },
-    },
-    {
-      rows: {
-        updates: { name: ({ system }) => `OpenDictate ${system?.version ?? ""}`, hint: <AboutVersion />, control: () => <Version />, words: "version update licence github about" },
-        daily: {
-          name: "Check for updates automatically",
-          on: ({ settings: s }) => s.general.check_updates,
-          turn: ({ update }, v) => update((s) => void (s.general.check_updates = v)),
-          words: "version update daily",
         },
       },
     },

@@ -1290,6 +1290,11 @@ impl Meetings {
         self.asking.load(Ordering::Relaxed) > 0
     }
 
+    /// A meeting is being written down or summed up.
+    pub fn at_work(&self) -> bool {
+        !self.work.lock().is_empty()
+    }
+
     pub fn forget_answer(&self, id: &str, index: usize) -> Result<()> {
         self.edit(id, |m| {
             if index < m.asked.len() {

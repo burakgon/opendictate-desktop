@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 
-export type Tab = "general" | "models" | "dictation" | "commands" | "meetings" | "microphone";
+export type Tab = "general" | "models" | "dictation" | "commands" | "meetings" | "microphone" | "about";
 /** The pages of the settings, in the order they are listed. */
 export const TABS: { id: Tab; name: string }[] = [
   { id: "general", name: "General" },
@@ -9,6 +9,7 @@ export const TABS: { id: Tab; name: string }[] = [
   { id: "commands", name: "Commands" },
   { id: "meetings", name: "Meetings" },
   { id: "microphone", name: "Microphone" },
+  { id: "about", name: "About" },
 ];
 
 export type Route =
@@ -62,6 +63,7 @@ export function routeOf(name: string): Route | null {
     case "dictation":
     case "commands":
     case "general":
+    case "about":
       return { page: "settings", tab: name };
     default:
       return name.startsWith("meeting/") ? { page: "meeting", id: name.slice(8) } : null;

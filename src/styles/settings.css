@@ -74,6 +74,25 @@
 .set .above { padding: 2px 16px 7px; font-size: 13px; line-height: 18px; color: var(--t2); }
 .reset { margin-left: -12px; }
 
+/* This version, and what was new in all of them */
+.this-one { display: flex; align-items: center; gap: 18px; min-height: 76px; }
+.this-one .says b { font-size: 16px; line-height: 22px; font-weight: var(--semi); letter-spacing: -0.008em; }
+.this-one .says .p { position: relative; margin-top: 2px; font-size: 13.5px; line-height: 19px; }
+.this-one .says .p > span { display: block; }
+.of-one { display: flex; align-items: baseline; gap: 10px; }
+.of-one b { font-variant-numeric: tabular-nums; }
+.says.of-one .p { margin: 0; color: var(--t3); }
+.parts { padding: 0 16px 6px; }
+.page .parts section { margin: 0 0 14px; }
+.parts h3 { margin-bottom: 4px; font-size: 13px; line-height: 18px; font-weight: var(--medium); color: var(--t3); }
+.page .parts ul { display: grid; gap: 7px; max-width: 600px; margin: 0; }
+.parts li { position: relative; padding-left: 15px; font-size: 13.5px; line-height: 20px; color: var(--read); text-wrap: pretty; }
+.parts li::before { content: ""; position: absolute; left: 2px; top: 8.5px; width: 4px; height: 4px; border-radius: 50%; background: var(--faint); }
+.parts li b { font-weight: var(--medium); color: var(--t1); }
+.parts code { padding: 1px 5px; border-radius: 5px; font-size: 12.5px; background: var(--well); }
+.earlier { margin: 6px 0 0 4px; }
+.links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0 2px; font-size: 13px; line-height: 20px; color: var(--t3); }
+
 /* Pictures of what can be chosen */
 .looks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 14px 16px 12px; }
 .looks button { display: grid; justify-items: center; gap: 8px; border-radius: 10px; font-size: 13px; color: var(--t2); transition: color 0.15s; }

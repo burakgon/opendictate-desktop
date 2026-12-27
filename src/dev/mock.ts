@@ -11,7 +11,7 @@
 
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import type { Brief, ChatGpt, HistoryEntry, Line, Local, LocalModel, LocalTask, Meeting, ModelRef, Now, Person, ProviderInfo, Settings, Status, Summary, SystemStatus, Template } from "../lib/api";
+import type { Brief, ChatGpt, HistoryEntry, Line, Local, LocalModel, LocalTask, Meeting, ModelRef, Now, Person, ProviderInfo, Settings, Status, Summary, SystemStatus, Template, Update } from "../lib/api";
 import demo from "./demo.json";
 
 const query = new URLSearchParams(window.location.search);
@@ -273,7 +273,7 @@ let chatgpt: ChatGpt = {
 };
 
 const system: SystemStatus = {
-  version: "0.4.1",
+  version: "0.6.0",
   environment: {
     os,
     session_type: "wayland",
@@ -307,6 +307,26 @@ const said = (id: number, ago: number, text: string, app: string, over: Partial<
   app,
   ...over,
 });
+// ?update=looking|found|fetching|ready|installing|trouble|package|moved|news
+const state = query.get("update");
+const step = (["looking", "found", "fetching", "ready", "installing"] as const).find((s) => s === state);
+const next = step || state === "package";
+let newer: Update = {
+  step: step ?? (state === "package" ? "found" : "current"),
+  way: state === "package" ? "package" : state === "moved" ? "moved" : "itself",
+  version: next ? "0.6.1" : null,
+  notes: next ? "### New\n- The strip shows how long you have been talking, when you talk for more than a minute.\n\n### Fixed\n- *Search or ask* finds meetings again that have no title." : null,
+  share: state === "fetching" ? 0.42 : 0,
+  asked: false,
+  checked: NOW - 2.4 * 3600_000,
+  trouble: state === "trouble" ? "GitHub can’t be reached." : null,
+  news: state === "news",
+};
+const tellUpdate = (change: Partial<Update>) => {
+  newer = { ...newer, version: change.step === "fetching" ? "0.6.1" : newer.version, ...change };
+  emit("od://update", newer);
+};
+
 let history: HistoryEntry[] =
   scene === "empty" || scene === "welcome"
     ? []
@@ -646,15 +666,25 @@ const commands: Record<string, (a: any) => unknown> = {
     window.clearInterval(test);
     if (a.start) test = window.setInterval(() => emit("od://mic-level", Math.random() * 0.08 * (Math.sin(real() / 300) + 1)), 60);
   },
-  update_info: () => (query.has("update") ? { version: "0.5.0", url: "https://example.com", notes: null, can_install: true } : null),
-  check_for_updates: async () => (await wait(500), null),
-  install_update: async () => {
-    for (let i = 0; i <= 10; i++) {
-      emit("od://update-progress", { downloaded: i, total: 10 });
-      await wait(200);
-    }
-    throw "This is only a demonstration.";
+  update_now: () => newer,
+  update_look: async () => {
+    tellUpdate({ step: "looking", trouble: null });
+    await wait(1400);
+    tellUpdate(scene === "trouble" ? { step: "current", trouble: "GitHub can’t be reached." } : { step: "current", checked: Date.now() });
   },
+  update_go: async () => {
+    if (newer.step !== "ready") {
+      for (let i = 0; i <= 50; i++) {
+        tellUpdate({ step: "fetching", asked: true, share: i / 50 });
+        await wait(50);
+      }
+      tellUpdate({ step: "ready" });
+    }
+    tellUpdate({ step: "installing" });
+    await wait(2500);
+    tellUpdate({ step: "current", asked: false, version: null, notes: null, news: true, checked: Date.now() });
+  },
+  update_seen: () => tellUpdate({ news: false }),
   confirm: (a) => window.confirm(`${a.title}\n\n${a.text}`),
   copy_text: (a) => void navigator.clipboard?.writeText(a.text).catch(() => {}),
   pick_folder: () => "/Users/tom/Documents/Meetings",

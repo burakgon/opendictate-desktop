@@ -1,31 +1,10 @@
-import { AnimatePresence, motion } from "motion/react";
 import type { ReactNode } from "react";
 import { api, type ModelRef } from "../lib/api";
-import { useLocal, useStatus, useUpdate } from "../lib/live";
-import { quick } from "../lib/move";
+import { useLocal, useStatus } from "../lib/live";
 import { useNav } from "../lib/nav";
 import { computer } from "../lib/platform";
 import { useStore, useUsable } from "../lib/store";
-import { Button, Link, Notice } from "./ui";
-
-/** In the sidebar, when there is a newer version. */
-export function UpdateNews() {
-  const { update, installing, percent, install, failure } = useUpdate();
-  return (
-    <AnimatePresence initial={false}>
-      {update && (
-        <motion.div className="news" role="status" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={quick}>
-          <div>
-            <b>OpenDictate {update.version}</b>
-            <p>{failure ?? (installing ? (percent === null ? "Downloading…" : `Downloading, ${percent}%`) : <Link onClick={() => api.openUrl(update.url)}>What’s new</Link>)}</p>
-          </div>
-          {update.can_install && !installing && <Button onClick={install}>Update</Button>}
-          {installing && <i style={{ width: `${percent ?? 0}%` }} />}
-        </motion.div>
-      )}
-    </AnimatePresence>
-  );
-}
+import { Button, Notice } from "./ui";
 
 /** What stands in the way of the things a page is about, at the top of it. */
 export function Issues({ page }: { page: "meetings" | "dictations" }) {

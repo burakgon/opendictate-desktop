@@ -46,6 +46,7 @@ use crate::{
     llm::Llm,
     meetings::Meetings,
     settings::Settings,
+    updates::Updates,
 };
 
 const USAGE: &str = "OpenDictate - dictation, voice commands and meeting notes for your desktop
@@ -63,7 +64,7 @@ Commands (sent to the running instance; it is started if needed):
                        room records only the microphone
   show [page]          Open the main window (meetings, dictations, settings, shortcuts, microphone,
                        dictation, commands, meeting-settings, models, general)
-  update               Install the latest version (macOS, Windows, AppImage) and restart
+  update               Install the latest version now, and start it
   quit                 Quit OpenDictate
 
 On macOS the same commands are available as URLs, e.g. `open opendictate://toggle`.
@@ -91,15 +92,7 @@ fn handle_args(app: &AppHandle, args: &[String]) -> bool {
         },
         Some("meeting") => return meetings::commands::from_args(app, it.map(String::as_str)),
         Some("show") | Some("settings") => tray::show_main(app, it.next().map(|s| s.as_str())),
-        Some("update") => {
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = updates::install(app).await {
-                    log::error!("update failed: {e:#}");
-                    notify::send("OpenDictate".into(), format!("{e:#}"));
-                }
-            });
-        }
+        Some("update") => updates::go(app),
         Some("quit") => meetings::commands::quit(app),
         _ => return false,
     }
@@ -223,9 +216,11 @@ pub fn run() {
         chatgpt.on_change(move |status| {
             let _ = window.emit("od://chatgpt", status);
         });
-        let llm = Llm { http, chatgpt };
+        let llm = Llm { http: http.clone(), chatgpt };
         let (engine, rx) = Engine::new(handle.clone(), settings.clone(), history, llm.clone());
         app.manage(engine.clone());
+        let (updates, back) = Updates::new(&handle, data_dir.join("updates.json"), http.clone(), settings.read().onboarded);
+        app.manage(updates.clone());
         let news = handle.clone();
         let meetings = Meetings::new(data_dir.join("meetings"), settings.clone(), llm, move |n| meetings::commands::on_news(&news, &n));
         app.manage(meetings.clone());
@@ -263,22 +258,7 @@ pub fn run() {
             log::error!("models can't run on this computer: {e:#}");
         }
 
-        // Look for a newer release shortly after start and then once a day.
-        if current.general.check_updates {
-            let engine = engine.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
-                loop {
-                    if engine.settings.read().general.check_updates {
-                        if let Err(e) = engine.check_updates().await {
-                            log::info!("{e}");
-                        }
-                    }
-                    tokio::time::sleep(std::time::Duration::from_secs(24 * 3600)).await;
-                }
-            });
-        }
-
+        updates.by_itself();
         meetings.recover();
         {
             let handle = handle.clone();
@@ -292,15 +272,16 @@ pub fn run() {
         #[cfg(not(target_os = "windows"))]
         meetings::calls::watch(&handle);
 
-        // Never hide the first-run setup.
-        let hidden = current.onboarded && (login::opened(&args) || current.general.start_hidden);
+        // Never hide the first-run setup. After an update everything is as it was before, and what
+        // OpenDictate was once started for has been done.
+        let hidden = current.onboarded && back.as_ref().map_or_else(|| login::opened(&args) || current.general.start_hidden, |b| b.hidden);
         {
             let handle = handle.clone();
             std::thread::spawn(move || login::renew(&handle));
         }
-        let acted = handle_args(&handle, &args);
+        let acted = back.is_none() && handle_args(&handle, &args);
         if !hidden && !acted {
-            tray::show_main(&handle, None);
+            tray::show_main(&handle, back.and_then(|b| b.page).as_deref());
         }
         Ok(())
     });
@@ -355,13 +336,14 @@ pub fn run() {
             tray::window_left,
             commands::pause_hotkeys,
             commands::open_shortcut_settings,
-            commands::update_info,
+            commands::update_now,
+            commands::update_look,
+            commands::update_go,
+            commands::update_seen,
             commands::request_permission,
             commands::open_privacy_settings,
             commands::at_login,
             commands::set_at_login,
-            commands::check_for_updates,
-            commands::install_update,
             commands::chatgpt_status,
             commands::chatgpt_sign_in,
             commands::chatgpt_cancel,
@@ -423,6 +405,10 @@ pub fn run() {
                 m.close();
             }
             settle(app);
+            #[cfg(target_os = "macos")]
+            if let Some(updates) = app.try_state::<Arc<Updates>>() {
+                updates.at_the_end();
+            }
             // After an update, it is started again.
             #[cfg(target_os = "linux")]
             outside::leave();

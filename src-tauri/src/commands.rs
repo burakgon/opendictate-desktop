@@ -24,6 +24,7 @@ use crate::{
     providers::{self, Endpoint, ModelInfo, ProviderInfo},
     settings::{ProviderConfig, Settings},
     tray,
+    updates::{Update, Updates},
 };
 
 pub struct AppState {
@@ -490,18 +491,25 @@ pub fn open_shortcut_settings() -> R<()> {
 }
 
 #[tauri::command]
-pub fn update_info(engine: State<'_, Arc<Engine>>) -> Option<crate::updates::UpdateInfo> {
-    engine.update.lock().clone()
+pub fn update_now(updates: State<'_, Arc<Updates>>) -> Update {
+    updates.now()
 }
 
-/// Checks GitHub for a newer release right now. Fails when GitHub could not be asked.
+/// Looks for a newer version. What came of it is told with `od://update`, also what went wrong.
 #[tauri::command]
-pub async fn check_for_updates(engine: State<'_, Arc<Engine>>) -> R<Option<crate::updates::UpdateInfo>> {
-    engine.check_updates().await.map_err(|e| format!("{e:#}"))
+pub async fn update_look(updates: State<'_, Arc<Updates>>) -> R<()> {
+    let _ = updates.look(true, false).await;
+    Ok(())
 }
 
-/// Downloads, verifies and installs the latest release, then restarts.
+/// Starts again as the newest version. `page`: where the window goes on then.
 #[tauri::command]
-pub async fn install_update(app: AppHandle) -> R<()> {
-    crate::updates::install(app).await.map_err(|e| format!("{e:#}"))
+pub async fn update_go(updates: State<'_, Arc<Updates>>, page: Option<String>) -> R<()> {
+    updates.go(page).await.map_err(|e| format!("{e:#}"))
+}
+
+/// Somebody has looked at what is new in this version.
+#[tauri::command(async)]
+pub fn update_seen(updates: State<'_, Arc<Updates>>) {
+    updates.seen();
 }
