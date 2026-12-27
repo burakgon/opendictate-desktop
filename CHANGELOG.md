@@ -2,6 +2,33 @@
 
 All notable changes to OpenDictate are documented here.
 
+## [0.6.0] - 2026-12-28
+
+### Commands
+- While you hold the key for a command, the moon in the strip turns over and is a star. The strip asks what you want, and says what is about to happen: whether the text you selected is changed, or something new is written.
+
+### Meetings
+- There is nothing to choose before you record. One button takes your microphone and what your computer plays, and whether it is a call or people around a table shows by itself.
+- The summary suits the meeting: a stand-up, a one-on-one, a client call, an interview and others are recognized. What it was taken for stands below the title, where you can change it.
+
+### Updates
+- OpenDictate keeps itself up to date. New versions come in the background and are installed while you aren't using it. If you would rather do it yourself, switch that off under *Settings, About*.
+- *About* is a page of its own. It shows how far an update is, what is new in it, and what was new in every version before.
+
+### Linux
+- There is one file for every distribution now, and it updates itself. Allow it to be run and open it: it puts itself where your other programs are, and into the menu.
+- If you have the `.deb`, the `.rpm` or the package for Arch, open the new file once. It takes over with everything as it was, and you can uninstall the package, which won't get any more updates.
+- The window moves smoothly on NVIDIA's graphics cards. It drew only a few pictures a second there.
+
+### Changed
+- The model and how much it thinks are chosen in one menu.
+- A long text is only shown in the strip while you have to wait anyway. Once it is typed, you read it where it was typed.
+- A new icon in the menu bar, the taskbar and the panel, sharp at every size. It goes with light and dark, and is red while a microphone is on. On Linux a click on it opens the window.
+- Calmer surfaces in the window, without rings in the colours.
+
+### Fixed
+- On a Mac, *Login Items* in System Settings showed the name of a person at work in the background. Now it says OpenDictate.
+
 ## [0.5.3] - 2026-12-27
 
 ### Fixed

@@ -17,7 +17,7 @@ export interface Changes {
 /** Headings, and the points below them. What stands between is for GitHub. */
 export function partsOf(text: string): Part[] {
   const parts: Part[] = [];
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of text.replace(/(\p{L})'(\p{L})/gu, "$1’$2").split(/\r?\n/)) {
     const heading = line.match(/^### +(.+)/);
     const item = line.match(/^[-*] +(.+)/);
     if (heading) parts.push({ title: heading[1].trim(), items: [] });
