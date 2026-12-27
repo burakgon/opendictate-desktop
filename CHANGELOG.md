@@ -2,6 +2,12 @@
 
 All notable changes to OpenDictate are documented here.
 
+## [0.5.1] - 2026-12-27
+
+### Fixed
+- On Windows a terminal window opened beside OpenDictate, and closing it closed OpenDictate, too. It is gone.
+- As long as OpenDictate isn't allowed to type, what you say in the first start or on the *Dictation* page appears there all the same. It was only copied before.
+
 ## [0.5.0] - 2026-12-27
 
 ### Design
