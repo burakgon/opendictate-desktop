@@ -10,11 +10,11 @@ FILES="$HOME_PAGE/releases/download/$TAG"
 NEW=$("$(dirname "$0")/notes.sh" "${TAG#v}")
 
 cat <<PAGE
-| | |
-| --- | --- |
-| **Mac** | [Apple silicon]($FILES/OpenDictate-Mac-Apple-Silicon.dmg), or [Intel]($FILES/OpenDictate-Mac-Intel.dmg) |
-| **Windows** | [Installer]($FILES/OpenDictate-Windows.exe) |
-| **Linux** | [AppImage]($FILES/OpenDictate-x86_64.AppImage), for every distribution |
+<table>
+  <tr><th align="left">Mac</th><td><a href="$FILES/OpenDictate-Mac-Apple-Silicon.dmg">Apple silicon</a>, or <a href="$FILES/OpenDictate-Mac-Intel.dmg">Intel</a></td></tr>
+  <tr><th align="left">Windows</th><td><a href="$FILES/OpenDictate-Windows.exe">Installer</a></td></tr>
+  <tr><th align="left">Linux</th><td><a href="$FILES/OpenDictate-x86_64.AppImage">AppImage</a>, for every distribution</td></tr>
+</table>
 
 If you have OpenDictate already, it updates itself. [How to install it]($HOME_PAGE#installing)
 
