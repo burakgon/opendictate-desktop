@@ -51,7 +51,7 @@ ninja -C "$work/layer-shell/build" --quiet
 install -s -m 755 "$work/layer-shell/build/src/libgtk-layer-shell.so.0" "$own/libgtk-layer-shell.so.0"
 
 say "GStreamer's parts for sound"
-plugins=$(pkg-config --variable=pluginsdir gstreamer-1.0)
+plugins=$(dirname "$(ldconfig -p | awk '/libgstreamer-1\.0\.so\.0 .*x86-64/ && !p { p = $NF } END { print p }')")/gstreamer-1.0
 parts=(coreelements typefindfunctions playback app audioconvert audioresample volume audioparsers flac audiofx autodetect pulseaudio alsa)
 for part in "${parts[@]}"; do
   for name in "libgst$part.so" "libgst${part}_1.0.so"; do

@@ -9,7 +9,6 @@ wayland-protocols
 libwayland-dev
 gstreamer1.0-plugins-base
 gstreamer1.0-plugins-good
-libgstreamer1.0-dev
-libayatana-appindicator3-dev
+gstreamer1.0-alsa
 pulseaudio-utils
 x11-utils
