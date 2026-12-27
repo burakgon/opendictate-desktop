@@ -409,8 +409,12 @@ mod linux {
             let display = gdk.get::<unsafe extern "C" fn(*mut c_void) -> *mut c_void>(b"gdk_x11_display_get_xdisplay\0").ok()?(window.display().as_ptr().cast());
             let id = gdk.get::<unsafe extern "C" fn(*mut c_void) -> c_ulong>(b"gdk_x11_window_get_xid\0").ok()?(window.window()?.as_ptr().cast());
             if !CUT.load(Relaxed) {
-                // Otherwise the X server paints it black whenever its shape changes, until GTK has drawn it again.
+                // Otherwise the X server paints it black whenever its shape changes, and then so does GTK.
                 x.get::<Ground>(b"XSetWindowBackgroundPixmap\0").ok()?(display, id, NONE);
+                static QUIET: AtomicBool = AtomicBool::new(false);
+                if !QUIET.swap(true, Relaxed) {
+                    gtk::gdk::ffi::gdk_window_add_filter(window.window()?.as_ptr(), Some(leave_out), std::ptr::null_mut());
+                }
             }
             match rows {
                 Some(r) => ext.get::<Shape>(b"XShapeCombineRectangles\0").ok()?(display, id, BOUNDING, 0, 0, r.as_ptr(), r.len() as c_int, SET, FROM_TOP_TO_BOTTOM),
@@ -419,6 +423,18 @@ mod linux {
         }
         window.display().flush();
         Some(())
+    }
+
+    /// Whenever more of a window can be seen, GTK is asked to draw that, and does so without the web view: black. The strip
+    /// draws itself all the time, so nobody has to ask.
+    unsafe extern "C" fn leave_out(event: *mut c_void, _: *mut gtk::gdk::ffi::GdkEvent, _: *mut c_void) -> gtk::gdk::ffi::GdkFilterReturn {
+        const EXPOSE: c_int = 12;
+        // SAFETY: it is an XEvent, and every one of them begins with its type.
+        if CUT.load(Relaxed) && unsafe { *event.cast::<c_int>() } == EXPOSE {
+            gtk::gdk::ffi::GDK_FILTER_REMOVE
+        } else {
+            gtk::gdk::ffi::GDK_FILTER_CONTINUE
+        }
     }
 
     /// A row of pixels: an XRectangle.
