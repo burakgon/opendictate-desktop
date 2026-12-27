@@ -19,6 +19,7 @@ All notable changes to OpenDictate are documented here.
 - A key for an online service is tried before it is kept, so a wrong one is noticed at once.
 - When a recording begins, the strip reminds you to let everyone know, and one click opens the meeting.
 - On Windows and Linux the strip comes up on the screen you are working on. On Wayland it no longer covers the panels of the desktop.
+- On a Mac, VoiceOver can read the strip.
 
 ### Fixed
 - The window fits on small screens, and on those where large text is chosen. Part of it could lie outside before.
