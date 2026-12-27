@@ -644,7 +644,8 @@ impl Voice {
         let whole = |dx: f32| {
             let past = dx - mix(from, near, k);
             let h = self.at(self.till - past / rate, 3.6 / rate * k);
-            Heard { level: h.level * mix(1.0, soft(past / 30.0), self.apart), ..h }
+            let closes = if d == Doing::Goes { 1.0 } else { self.apart };
+            Heard { level: h.level * mix(1.0, soft(past / 30.0), closes), ..h }
         };
         let heard = |dx: f32| -> Heard {
             if live {

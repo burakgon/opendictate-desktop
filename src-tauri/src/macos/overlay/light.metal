@@ -59,11 +59,15 @@ static float cast(float2 p, float2 box, float wide) {
   float2 k = bell((p + box) / (wide * 1.41421356)) - bell((p - box) / (wide * 1.41421356));
   return .25 * k.x * k.y;
 }
+// The one that lies close around it has its form.
+static float close(float2 p, float more, float wide, constant Frame &f) {
+  return .5 - .5 * bell(float2((edge(p, f) - more) / (wide * 1.41421356))).x;
+}
 fragment float4 glass_f(Full in [[stage_in]], constant Frame &f [[buffer(0)]]) {
   float2 at = in.at, p = at - f.box_at;
   float px = f.cell.w, loud = f.states.x;
   float d = edge(at, f), inside = smooth(px, -px, d);
-  float dark = 1. - (1. - f.shade.x * cast(p - float2(0., 18.), f.box - 4., 22.)) * (1. - f.shade.y * cast(p - float2(0., 5.), f.box - 2., 7.));
+  float dark = 1. - (1. - f.shade.x * cast(p - float2(0., 18.), f.box - 4., 22.)) * (1. - f.shade.y * close(at - float2(0., 5.), -2., 7., f));
   dark = 1. - (1. - dark) * (1. - .55 * smooth(1. + px, 1. - px, d));
   float3 c = float3(mix(24., 10., clamp(p.y / f.box.y * .5 + .5, 0., 1.)) / 255.) * inside;
   // What the light does to the glass: the nearer it is, the brighter the edge.
@@ -106,7 +110,8 @@ fragment float4 moon_f(Full in [[stage_in]], constant Frame &f [[buffer(0)]]) {
   }
   float inside = smooth(px, -px, edge(at, f));
   float w = clamp((core + glow * (.022 + .05 * loud)) * inside, 0., 1.6), away = length(at - f.moon) / 30.;
-  float3 c = mix(f.ink.xyz, float3(1.), clamp(core * .75, 0., 1.)) * w + track * inside * (1. - clamp(core, 0., 1.));
+  // Red stays red.
+  float3 c = mix(f.ink.xyz, float3(1.), clamp(core, 0., 1.) * .75 * smoothstep(.3, .9, f.ink.z)) * w + track * inside * (1. - clamp(core, 0., 1.));
   c += f.ink.xyz * exp(-away * away) * (.018 + .06 * loud) * inside;
   return float4(c, 0.);
 }
