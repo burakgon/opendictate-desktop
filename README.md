@@ -61,7 +61,7 @@ There is one key: <kbd>Right ⌘</kbd> on a Mac, <kbd>Right Ctrl</kbd> on Linux.
   <img src="docs/strip.webp" alt="The strip at the edge of the screen while you dictate: it shows your voice, turns it into your words, takes out what is too much, puts the rest right, and types it" />
 </picture>
 
-A small strip at the edge of the screen shows that it listens. When you are done, your voice turns into your words, they are put right, and they are typed. On a Mac you see them fly to your cursor, in apps that say where it is.
+A small strip at the edge of the screen shows that it listens. When you are done, your voice turns into your words, they are put right, and they are typed where your cursor is. On a Mac you see them fly there, in apps that say where that is, such as Notes, Safari and Terminal.
 
 - **Every app**, because the text is simply pasted. Terminals get their own shortcut, and what was on your clipboard comes back afterwards.
 - **Cleaned up, if you like.** Punctuation, "um"s and false starts, and spoken instructions such as "new paragraph", "as a list" or "scratch that".
