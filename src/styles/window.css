@@ -138,6 +138,10 @@ button.from:hover svg { scale: 1.2; }
 .add-one { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 5px; border-radius: 6px; vertical-align: -5px; color: var(--t2); opacity: 0; transition: opacity 0.15s, background-color 0.15s; }
 section:hover > h2 > .add-one, .add-one:focus-visible { opacity: 1; }
 .add-one:hover { background: var(--on); color: var(--t1); }
+/* Small things are easier to hit than they look. */
+.ring, .add-one, .whose, button.from { position: relative; }
+:is(.ring, .add-one, .whose, button.from)::before { content: ""; position: absolute; inset: -7px 0; }
+button.ring::before { left: -8px; right: -8px; }
 /* What was said, below the statement it belongs to */
 .quotes { margin: 3px 0 9px; }
 .todo + .fits .quotes { padding-left: 30px; }

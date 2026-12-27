@@ -103,7 +103,7 @@ function Meetings({ current }: { current: string | null }) {
         <span>Dictation</span>
         <kbd>{sayKey(settings.hotkeys.dictate)}</kbd>
       </button>
-      <h3 className="over-list">Meetings</h3>
+      <h2 className="over-list">Meetings</h2>
       <div className="list">
         {briefs && (
           <AnimatePresence initial={false}>
@@ -143,7 +143,7 @@ function Pages({ tab }: { tab: Tab }) {
         <span>Back</span>
         <kbd>esc</kbd>
       </button>
-      <h3 className="over-list">Settings</h3>
+      <h2 className="over-list">Settings</h2>
       <div className="list pages">
         {TABS.map((x) => (
           <button key={x.id} type="button" className={cx("way", tab === x.id && "on")} aria-current={tab === x.id || undefined} onClick={() => go({ page: "settings", tab: x.id })}>
