@@ -154,12 +154,28 @@ mod linux {
     }
 
     fn copy(file: &Path, place: &Path) -> io::Result<()> {
+        put(place, |new| io::copy(&mut fs::File::open(file)?, new).map(|_| ()))
+    }
+
+    /// A newer version takes the place of the file that runs.
+    pub fn replace(bytes: &[u8]) -> io::Result<()> {
+        let file = file().ok_or(io::ErrorKind::NotFound)?;
+        put(&fs::canonicalize(file)?, |new| io::Write::write_all(new, bytes))
+    }
+
+    /// Whatever happens meanwhile, one of the two is there, and whole.
+    pub(super) fn put(place: &Path, write: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<()> {
         let dir = place.parent().ok_or(io::ErrorKind::NotFound)?;
         fs::create_dir_all(dir)?;
         let new = dir.join(".opendictate.new");
-        fs::copy(file, &new)?;
-        fs::set_permissions(&new, fs::Permissions::from_mode(0o755))?;
-        fs::rename(&new, place)
+        let written = fs::File::create(&new).and_then(|mut file| {
+            write(&mut file)?;
+            file.set_permissions(fs::Permissions::from_mode(0o755))?;
+            file.sync_all()
+        });
+        written.and_then(|_| fs::rename(&new, place)).inspect_err(|_| {
+            let _ = fs::remove_file(&new);
+        })
     }
 
     fn version_at(program: &Path) -> Option<String> {
@@ -243,6 +259,26 @@ mod tests {
         // Without such a folder, it is the home folder, and that has everything in it.
         assert!(!passes("/home/ada/Applications/OpenDictate-x86_64.AppImage", "XDG_DOWNLOAD_DIR=\"$HOME/\"\nXDG_DESKTOP_DIR=\"$HOME\"\n"));
         assert!(passes("/data/downloads/OpenDictate-x86_64.AppImage", "XDG_DOWNLOAD_DIR=\"/data/downloads\"\n"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_new_version_takes_its_place_whole_or_not_at_all() {
+        use std::{
+            fs,
+            io::{ErrorKind, Write},
+            os::unix::fs::PermissionsExt,
+        };
+        let dir = std::env::temp_dir().join(format!("od-place-{}", std::process::id()));
+        let place = dir.join("bin/opendictate");
+        put(&place, |f| f.write_all(b"old")).unwrap();
+        assert_eq!(fs::metadata(&place).unwrap().permissions().mode() & 0o777, 0o755);
+        assert!(put(&place, |f| f.write_all(b"half").and(Err(ErrorKind::StorageFull.into()))).is_err());
+        assert_eq!(fs::read(&place).unwrap(), b"old");
+        put(&place, |f| f.write_all(b"new")).unwrap();
+        assert_eq!(fs::read(&place).unwrap(), b"new");
+        assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
