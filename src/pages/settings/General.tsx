@@ -1,7 +1,7 @@
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as autostartEnabled } from "@tauri-apps/plugin-autostart";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { arrows, Pick } from "../../components/controls";
+import { arrows, Toggle } from "../../components/controls";
 import { Keys, Mic, Tick } from "../../components/icons";
 import { Moon, writes } from "../../components/Moon";
 import { Button, cx, Link } from "../../components/ui";
@@ -67,33 +67,12 @@ function Looks() {
   );
 }
 
+/** The system knows that, not the settings. */
 function AtLogin() {
-  const { settings, update } = useWorld();
   const [on, setOn] = useState<boolean | null>(null);
   useEffect(() => void autostartEnabled().then(setOn, () => setOn(false)), []);
-  const set = async (v: "hidden" | "window" | "no") => {
-    try {
-      if (v === "no") await disableAutostart();
-      else if (!on) await enableAutostart();
-      setOn(v !== "no");
-      update((s) => void (s.general.start_hidden = v === "hidden"));
-    } catch (e) {
-      say(errorText(e), true);
-    }
-  };
-  return (
-    <Pick
-      label="Open at login"
-      disabled={on === null}
-      value={!on ? "no" : settings.general.start_hidden ? "hidden" : "window"}
-      set={set}
-      options={[
-        { value: "hidden", name: "In the background" },
-        { value: "window", name: "With this window" },
-        { value: "no", name: "Don’t open" },
-      ]}
-    />
-  );
+  const set = (v: boolean) => (v ? enableAutostart() : disableAutostart()).then(() => setOn(v), failed);
+  return <Toggle name="Open at login" hint="In the background, ready for you to speak." on={!!on} disabled={on === null} set={set} />;
 }
 
 /** Without an icon there is no other way out. */
@@ -255,7 +234,14 @@ export const General: PageOf = {
     { title: "Appearance", rows: { theme: { title: "Appearance", below: () => <Looks />, words: "theme dark light mode night day automatic system" } } },
     {
       rows: {
-        login: { name: "Open at login", control: () => <AtLogin />, words: "autostart startup boot minimized background hidden" },
+        login: { title: "Open at login", below: () => <AtLogin />, words: "autostart startup boot background" },
+        hidden: {
+          name: "Start without this window",
+          hint: "Open OpenDictate a second time to see it.",
+          on: ({ settings: s }) => s.general.start_hidden,
+          turn: ({ update }, v) => update((s) => void (s.general.start_hidden = v)),
+          words: "minimized background hidden",
+        },
         tray: {
           name: `Show in the ${trayName}`,
           hint: ({ settings: s }) => (s.general.show_tray_icon ? "The icon turns red while you’re recording." : `To get back to this window, ${isMac ? "open OpenDictate from Spotlight or the Finder" : "start OpenDictate again"}. While a meeting is recorded, the icon is there anyway.`),
