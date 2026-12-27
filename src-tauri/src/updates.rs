@@ -378,6 +378,9 @@ impl Updates {
             self.change(|u| (u.step, u.asked) = (Step::Ready, false));
             return Ok(());
         }
+        // That can have taken minutes, and the window can have been opened meanwhile.
+        let hidden = !in_sight(&self.app);
+        self.keep(|k| k.back = k.back.take().map(|b| Back { at: now_ms(), hidden, ..b }));
         self.app.restart();
     }
 
