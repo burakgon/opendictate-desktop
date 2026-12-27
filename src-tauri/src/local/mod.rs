@@ -241,10 +241,10 @@ impl Local {
                 let percent = job.done.load(Ordering::Relaxed) * 100 / model.size;
                 return Err(Unreachable::not_yet(format!("{} is still being downloaded: {percent} %.", model.name)).into());
             }
-            return settled(format!("{} isn't on this computer. Download it in the settings, under Speech and AI.", model.name));
+            return settled(format!("{} isn’t on this computer. Download it in the settings, under Speech and AI.", model.name));
         }
         if language.is_some_and(|l| !model.knows(l)) {
-            return settled(format!("{} doesn't know the language you speak. Choose another model in the settings, under Speech and AI.", model.name));
+            return settled(format!("{} doesn’t know the language you speak. Choose another model in the settings, under Speech and AI.", model.name));
         }
         Ok(model)
     }
@@ -655,10 +655,10 @@ fn plainly(model: &Model, e: anyhow::Error) -> anyhow::Error {
     log::warn!("{}: {unable} ({:?})", model.id, unable.why);
     let name = model.name;
     let text = match unable.why {
-        Why::Model => format!("{name} can't be opened. Delete it in the settings, under Speech and AI, and download it again."),
-        Why::Language => format!("{name} doesn't know the language you speak. Choose another model in the settings, under Speech and AI."),
-        Why::Memory | Why::Chip => format!("There isn't enough memory for {name}. Choose a smaller model in the settings, under Speech and AI."),
-        Why::Forgotten | Why::Other => return anyhow!("{name} couldn't write this down: {unable}"),
+        Why::Model => format!("{name} can’t be opened. Delete it in the settings, under Speech and AI, and download it again."),
+        Why::Language => format!("{name} doesn’t know the language you speak. Choose another model in the settings, under Speech and AI."),
+        Why::Memory | Why::Chip => format!("There isn’t enough memory for {name}. Choose a smaller model in the settings, under Speech and AI."),
+        Why::Forgotten | Why::Other => return anyhow!("{name} couldn’t write this down: {unable}"),
     };
     Refused::until_settled(text).into()
 }
@@ -788,9 +788,9 @@ mod tests {
         let (local, _) = place(&["parakeet-ultra"], "fine");
         let error = |e: anyhow::Error| (e.downcast_ref::<Refused>().is_some_and(Refused::needs_settings), offline(&e), e.to_string());
         let (settings, _, text) = error(local.dictate(TURBO, &wav(), None, &[]).await.unwrap_err());
-        assert!(settings && text.contains("isn't on this computer"), "{text}");
+        assert!(settings && text.contains("isn’t on this computer"), "{text}");
         let (settings, _, text) = error(local.dictate("parakeet-ultra", &wav(), Some("tr"), &[]).await.unwrap_err());
-        assert!(settings && text.contains("doesn't know the language"), "{text}");
+        assert!(settings && text.contains("doesn’t know the language"), "{text}");
         // On its way: worth waiting for.
         let job = Job { done: Arc::new(AtomicU64::new(Model::find(TURBO).unwrap().size / 2)), stop: Arc::default(), trying: false };
         local.jobs.lock().insert(TURBO, job);
@@ -862,8 +862,8 @@ mod tests {
         for m in [small, turbo] {
             local.wish(|w| drop(w.insert(m.id.into(), Wish { tasks: vec![Task::Dictation], stopped: false })));
         }
-        local.failed(small, &GivenUp("There isn't enough room on the disk.".into()).into());
-        local.failed(turbo, &anyhow!("huggingface.co can't be reached."));
+        local.failed(small, &GivenUp("There isn’t enough room on the disk.".into()).into());
+        local.failed(turbo, &anyhow!("huggingface.co can’t be reached."));
         let stopped = |l: &Local| [small, turbo].map(|m| l.wishes.lock()[m.id].stopped);
         assert_eq!(stopped(&local), [true, false]);
         let engine = engine::tests::pretend("fine");

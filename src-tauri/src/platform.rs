@@ -353,7 +353,7 @@ pub fn open_shortcut_settings() -> anyhow::Result<()> {
                 return Ok(());
             }
         }
-        anyhow::bail!("couldn't find your desktop's shortcut settings")
+        anyhow::bail!("couldn’t find your desktop’s shortcut settings")
     }
     #[cfg(target_os = "macos")]
     {

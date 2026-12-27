@@ -1184,7 +1184,7 @@ impl Meetings {
     pub fn summarize(self: &Arc<Self>, id: &str, template: Option<String>, wishes: Option<String>) -> Result<()> {
         let m = self.store.get(id)?;
         if matches!(m.state, State::Recording | State::Transcribing) {
-            bail!("The meeting isn't written down yet.");
+            bail!("The meeting isn’t written down yet.");
         }
         self.store.change(id, |m| {
             if let Some(t) = template {
@@ -1381,7 +1381,7 @@ impl Meetings {
         let read = move || {
             // Where it isn't known, the attempt to read it will tell.
             let Some(path) = m.source.filter(|p| p.try_exists().unwrap_or(true)) else {
-                bail!("OpenDictate was closed before it had read the whole file, and now the file isn't where it was. Open it again.");
+                bail!("OpenDictate was closed before it had read the whole file, and now the file isn’t where it was. Open it again.");
             };
             this.read_sound(&m.id, |out| import::read(&path, out))
         };

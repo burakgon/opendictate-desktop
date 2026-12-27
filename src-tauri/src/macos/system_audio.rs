@@ -205,7 +205,7 @@ impl Tap {
     /// thread, so it must not take long.
     pub fn start(deliver: impl FnMut(&[f32]) + Send + 'static) -> Result<Self> {
         let (Some((create, _)), Some(class)) = (tap_functions(), AnyClass::get(c"CATapDescription")) else {
-            bail!("Recording the computer's sound needs macOS 14.4 or later");
+            bail!("Recording the computer’s sound needs macOS 14.4 or later");
         };
         let ours: Vec<Retained<NSNumber>> = this_process().map(NSNumber::new_u32).into_iter().collect();
         let ours = NSArray::from_retained_slice(&ours);
@@ -221,8 +221,8 @@ impl Tap {
             object
         };
         let mut this = Self { tap: 0, device: 0, proc: None, receiver: ptr::null_mut(), rate: 0 };
-        check(create(&*description, &mut this.tap), "listen to the computer's sound")?;
-        let format: Format = get(this.tap, b"tfmt").ok_or_else(|| anyhow!("macOS did not describe the computer's sound"))?;
+        check(create(&*description, &mut this.tap), "listen to the computer’s sound")?;
+        let format: Format = get(this.tap, b"tfmt").ok_or_else(|| anyhow!("macOS did not describe the computer’s sound"))?;
         this.rate = format.rate.round() as u32;
 
         // A tap is read through a device that contains nothing else.

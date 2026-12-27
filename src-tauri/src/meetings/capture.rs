@@ -159,7 +159,7 @@ fn monitor(inbox: &Arc<Inbox>) -> Result<Source> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .context("Recording the computer's sound needs `parec` (package pulseaudio-utils)")?;
+        .context("Recording the computer’s sound needs `parec` (package pulseaudio-utils)")?;
     let mut out = child.stdout.take().ok_or_else(|| anyhow!("no output from parec"))?;
     inbox.rate.store(RATE as u32, Ordering::Relaxed);
     let (failed, mut deliver) = (inbox.clone(), inbox.deliver());
@@ -278,7 +278,7 @@ const SILENT: f64 = 150.0;
 const NOTHING_HEARD: &str = if cfg!(target_os = "macos") {
     "Nothing has been heard from the computer yet."
 } else {
-    "Nothing has been heard from the computer yet. Is the call using other speakers than the computer's default ones?"
+    "Nothing has been heard from the computer yet. Is the call using other speakers than the computer’s default ones?"
 };
 
 struct Channel {
@@ -590,7 +590,7 @@ fn supervise(c: &mut Channel, microphone: &str, elapsed: f64, call: bool, proble
             *problem = Some("No sound from the microphone. Is it muted?".into());
         }
         Track::System if lost && call => {
-            problem.get_or_insert("The computer's sound can't be recorded right now.".into());
+            problem.get_or_insert("The computer’s sound can’t be recorded right now.".into());
         }
         Track::System if !c.sounded && elapsed > SILENT && call => {
             problem.get_or_insert(NOTHING_HEARD.into());

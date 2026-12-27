@@ -56,7 +56,7 @@ fn read_with(ways: &[Way], path: &Path, out: Out) -> Result<()> {
         log::warn!("{}: the end is damaged; what came before is worth having", path.display());
         return Ok(());
     }
-    bail!("OpenDictate can't read this file, or there is no sound in it. Save it as M4A, MP3 or WAV first.")
+    bail!("OpenDictate can’t read this file, or there is no sound in it. Save it as M4A, MP3 or WAV first.")
 }
 
 /// What OpenDictate starts itself with, to read a file.
@@ -181,7 +181,7 @@ fn ffmpeg(path: &Path, out: Out) -> Result<()> {
             done => return done,
         }
     }
-    bail!("ffmpeg isn't installed")
+    bail!("ffmpeg isn’t installed")
 }
 
 /// What macOS itself can read.

@@ -41,6 +41,7 @@ mod linux {
             fd::BorrowedFd,
             unix::{fs::PermissionsExt, process::CommandExt},
         },
+        sync::atomic::{AtomicBool, Ordering},
         time::{Duration, Instant},
     };
 
@@ -77,7 +78,7 @@ mod linux {
         (major, minor) >= least && plays_sound()
     }
 
-    fn webkit() -> (u32, u32, u32) {
+    pub fn webkit() -> (u32, u32, u32) {
         use webkit2gtk::ffi::{webkit_get_major_version, webkit_get_micro_version, webkit_get_minor_version};
         // SAFETY: they return a number each, whatever else has been done.
         unsafe { (webkit_get_major_version(), webkit_get_minor_version(), webkit_get_micro_version()) }
@@ -104,11 +105,12 @@ mod linux {
 
     /// WebKit and NVIDIA's driver don't get on by themselves: that of Debian and Ubuntu leaves all drawing to the
     /// processor then, a few pictures a second, and before 2.54.6 the desktop throws out the others, because they and
-    /// the driver wait for each other's pictures in two ways at once.
+    /// the driver wait for each other's pictures in two ways at once. On X11 the others can't hand over a picture at
+    /// all, and nothing would be seen. There, and with the drivers of old, it goes through the memory.
     fn draw_well() {
-        let driver = fs::read_to_string("/proc/driver/nvidia/version").ok().and_then(|t| nvidia_driver(&t));
-        if driver.is_none_or(|v| v < 555) || !crate::platform::on_wayland() {
-            return;
+        let Some(driver) = fs::read_to_string("/proc/driver/nvidia/version").ok().and_then(|t| nvidia_driver(&t)) else { return };
+        if driver < 555 || !crate::platform::on_wayland() {
+            return outside::set_for_us("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1");
         }
         outside::set_for_us("WEBKIT_FORCE_DMABUF_RENDERER", "1");
         if webkit() < (2, 54, 6) {
@@ -209,6 +211,13 @@ mod linux {
     /// An older one that runs is asked to end with this, unless it is needed just now. Then it shows its window.
     pub const MAKE_ROOM: &str = "make-room";
 
+    static TOOK_OVER: AtomicBool = AtomicBool::new(false);
+
+    /// Somebody has opened this one while an older one ran, which has made room.
+    pub fn took_over() -> bool {
+        TOOK_OVER.load(Ordering::Relaxed)
+    }
+
     /// There is one OpenDictate at a time. The one that runs is told what this one was started for, which is quicker
     /// than getting ready for it. If somebody opens the window of a newer one, the older one makes room. It doesn't for
     /// anything else, such as a shortcut: somebody may be in the middle of a sentence, or of a meeting.
@@ -241,6 +250,7 @@ mod linux {
             }
             std::thread::sleep(Duration::from_millis(40));
         }
+        TOOK_OVER.store(true, Ordering::Relaxed);
     }
 
     /// Which version runs. The packages there were before didn't say.

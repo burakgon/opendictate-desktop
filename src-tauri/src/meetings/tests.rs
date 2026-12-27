@@ -145,7 +145,9 @@ impl Drop for Stage {
 async fn a_call_from_start_to_record() {
     let s = Stage::new("call").await;
     let wav = |name: &str, on: std::ops::Range<f32>, pitch: f32| {
-        let pcm: Vec<f32> = (0..samples(20.0)).map(|i| if on.contains(&secs(i)) { (i as f32 * pitch).sin() * 0.2 } else { 0.0 }).collect();
+        // It swells and fades, or the one click would pass for the echo of the other.
+        let loud = |t: f32| ((t - on.start).min(on.end - t) * 20.0).clamp(0.0, 1.0);
+        let pcm: Vec<f32> = (0..samples(20.0)).map(|i| (i as f32 * pitch).sin() * 0.2 * loud(secs(i))).collect();
         let path = s.root.join(name);
         std::fs::create_dir_all(&s.root).unwrap();
         std::fs::write(&path, crate::audio::encode_wav(&pcm, 16_000).unwrap()).unwrap();
@@ -171,13 +173,14 @@ async fn a_call_from_start_to_record() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(m.now().unwrap().secs, paused);
     m.pause(false);
-    s.until("more sound", &id, |_| m.now().is_some_and(|n| n.secs > 3.8)).await;
-    assert!(m.now().unwrap().call && m.view(&id).unwrap().meeting.call);
+    s.until("more sound", &id, |_| m.now().is_some_and(|n| n.secs > 5.0)).await;
+    // Where that isn't certain, the others have to be heard first, for three seconds.
+    assert_eq!(m.now().unwrap().call && m.view(&id).unwrap().meeting.call, calls::CERTAIN);
     assert_eq!(m.stop().await.as_deref(), Some(id.as_str()));
     assert!(m.now().is_none() && m.stop().await.is_none());
 
     let v = s.written(&id).await;
-    assert!(v.meeting.secs > 3.7 && v.meeting.secs < 20.0, "{}", v.meeting.secs);
+    assert!(v.meeting.call && v.meeting.secs > 4.9 && v.meeting.secs < 20.0, "{:?}", v.meeting);
     // Both tracks were heard; the microphone is the user.
     assert_eq!(v.lines.iter().filter(|l| l.speaker == Some(ME)).count(), 2, "{:?}", v.lines);
     assert!(v.lines.iter().any(|l| l.speaker != Some(ME)), "{:?}", v.lines);

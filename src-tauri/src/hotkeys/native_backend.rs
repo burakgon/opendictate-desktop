@@ -16,7 +16,7 @@ fn to_accelerator(tokens: &[String]) -> Result<String> {
             "Shift" | "LeftShift" | "RightShift" => "Shift".to_string(),
             "Alt" | "LeftAlt" | "RightAlt" => "Alt".to_string(),
             "Super" | "LeftSuper" | "RightSuper" => "Super".to_string(),
-            "Fn" => return Err(anyhow!("the fn key can't be part of a system shortcut")),
+            "Fn" => return Err(anyhow!("the fn key can’t be part of a system shortcut")),
             "`" => "Backquote".to_string(),
             "-" => "Minus".to_string(),
             "=" => "Equal".to_string(),

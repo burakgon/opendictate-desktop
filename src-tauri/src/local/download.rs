@@ -46,7 +46,7 @@ impl Wanted<'_> {
         match (self.room)() {
             Some(room) if room < missing + enough => {
                 let more = (missing + SPARE - room).div_ceil(100_000_000) as f32 / 10.0;
-                Err(GivenUp(format!("There isn't enough room on the disk. It takes {more:.1} GB more.")).into())
+                Err(GivenUp(format!("There isn’t enough room on the disk. It takes {more:.1} GB more.")).into())
             }
             _ => Ok(()),
         }
@@ -202,7 +202,7 @@ async fn more(
                 io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
                     // Nothing on this computer can go on like that.
                     let _ = file.set_len(0);
-                    GivenUp("There isn't enough room on the disk.".into()).into()
+                    GivenUp("There isn’t enough room on the disk.".into()).into()
                 }
                 _ => e.into(),
             });

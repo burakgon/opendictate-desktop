@@ -609,7 +609,7 @@ pub fn microphone_permission_problem() -> Option<String> {
             permissions::request_microphone();
             Some("Allow OpenDictate to use the microphone, then try again.".into())
         }
-        _ => Some("OpenDictate can't use the microphone. Allow it in System Settings → Privacy & Security → Microphone.".into()),
+        _ => Some("OpenDictate can’t use the microphone. Allow it in System Settings → Privacy & Security → Microphone.".into()),
     }
 }
 
