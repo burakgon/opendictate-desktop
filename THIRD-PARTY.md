@@ -67,6 +67,10 @@ You can look inside, and put other versions of these libraries in their place:
 
 Where the GTK and WebKitGTK of your computer are as new as these, OpenDictate works with those.
 
+On a system without certificates of its own, OpenDictate recognizes servers with the ones that Mozilla trusts. They come from
+[webpki-root-certs](https://github.com/rustls/webpki-roots), under the
+[CDLA Permissive 2.0](https://cdla.dev/permissive-2-0/).
+
 What makes one file out of it all is the [runtime of AppImage](https://github.com/AppImage/type2-runtime), under the MIT
 licence: Copyright (c) 2004-23 probonopd.
 
