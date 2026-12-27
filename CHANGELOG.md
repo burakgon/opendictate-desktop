@@ -6,6 +6,7 @@ All notable changes to OpenDictate are documented here.
 
 ### Fixed
 - On a Mac in dark mode, the light that flies to your words was hard to see on white web pages. Now it is blue on light pages and silver on dark ones, whatever your Mac looks like.
+- When you dictate on the *Dictation* page for the first time, the page stays where it is. It moved down just when the light arrived, so the light landed above your words.
 
 ## [0.5.2] - 2026-12-27
 
