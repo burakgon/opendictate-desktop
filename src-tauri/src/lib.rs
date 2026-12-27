@@ -116,9 +116,19 @@ fn settle(app: &AppHandle) {
 /// from one and wants to read something there. Only then: closing that terminal ends OpenDictate.
 #[cfg(target_os = "windows")]
 fn speak_in_the_terminal() {
-    use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+    use windows_sys::Win32::{
+        Storage::FileSystem::{GetFileType, FILE_TYPE_DISK, FILE_TYPE_PIPE},
+        System::Console::{AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE},
+    };
+    // What goes into a file or to another program would end up in the terminal, too.
+    let kept = [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].map(|which| (which, unsafe { GetStdHandle(which) }));
     // Without a terminal nobody is waiting for an answer.
     unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    for (which, to) in kept {
+        if matches!(unsafe { GetFileType(to) }, FILE_TYPE_DISK | FILE_TYPE_PIPE) {
+            unsafe { SetStdHandle(which, to) };
+        }
+    }
 }
 
 pub fn run() {
