@@ -1,17 +1,10 @@
 //! Noticing that an app is in a call. A meeting that is being recorded meanwhile is that call, and
-//! whoever speaks at the microphone is the user. And whoever would like to be asked whether to
-//! record a call is asked.
+//! whoever speaks at the microphone is the user.
 
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
-use tauri::{AppHandle, Manager};
-
-use super::Meetings;
-use crate::engine::{Act, Engine, Notice};
-
-/// How often is looked, and how many looks in a row it takes to count as a call, or as over.
+/// How often is looked.
 pub const EVERY: Duration = Duration::from_secs(4);
-const LOOKS: u32 = 3;
 
 /// Whether an app both listens and plays, the way calls do. Dictation and voice memos only listen.
 /// `None` where the system doesn't tell.
@@ -66,71 +59,9 @@ fn apps_in(list: &str) -> Vec<String> {
         .collect()
 }
 
-/// What the last looks add up to.
-#[derive(Default)]
-struct Watch {
-    calls: u32,
-    quiet: u32,
-    asked: bool,
-}
-
-impl Watch {
-    /// Returns whether to ask now: once per call.
-    fn look(&mut self, call: bool) -> bool {
-        if call {
-            self.calls += 1;
-            self.quiet = 0;
-        } else {
-            self.calls = 0;
-            self.quiet += 1;
-            self.asked &= self.quiet < LOOKS;
-        }
-        let ask = self.calls >= LOOKS && !self.asked;
-        self.asked |= ask;
-        ask
-    }
-}
-
-/// Windows doesn't tell a call from a voice memo, so there nobody is asked.
-#[cfg(not(target_os = "windows"))]
-pub fn watch(app: &AppHandle) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let mut watch = Watch::default();
-        loop {
-            tokio::time::sleep(EVERY).await;
-            let (engine, meetings) = (app.state::<Arc<Engine>>(), app.state::<Arc<Meetings>>());
-            if !engine.settings.read().meetings.remind {
-                watch = Watch::default();
-                continue;
-            }
-            let call = tauri::async_runtime::spawn_blocking(in_call).await.ok().flatten().unwrap_or(false);
-            if watch.look(call) && !meetings.recording() {
-                engine.notify(Notice {
-                    text: "Record this call?".into(),
-                    detail: Some("OpenDictate can take notes.".into()),
-                    act: Some(Act::RecordCall),
-                    ..Default::default()
-                });
-            }
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn asks_once_per_call() {
-        let mut w = Watch::default();
-        let mut looks = |calls: &[bool]| calls.iter().map(|c| w.look(*c)).collect::<Vec<_>>();
-        // Too short, then a call with a hole in it.
-        assert_eq!(looks(&[true, true, false]), [false; 3]);
-        assert_eq!(looks(&[true, true, true, true, false, true, true, true]), [false, false, true, false, false, false, false, false]);
-        // Over, and the next one.
-        assert_eq!(looks(&[false, false, false, true, true, true]), [false, false, false, false, false, true]);
-    }
 
     #[test]
     fn looks_at_what_is_running() {

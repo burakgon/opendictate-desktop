@@ -1,5 +1,6 @@
 libwebkit2gtk-4.1-dev
 librsvg2-dev
+libayatana-appindicator3-dev
 libasound2-dev
 patchelf
 squashfs-tools

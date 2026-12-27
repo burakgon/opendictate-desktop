@@ -29,6 +29,9 @@ own=$lib/OpenDictate
 cp -a "$bundle/appimage/OpenDictate.AppDir" "$app"
 mkdir -p "$own" "$lib/gstreamer-1.0" "$app/usr/share/opendictate"
 
+# Tauri brings them along because the icon in the tray needs them where it is made with Tauri: on a Mac and on Windows.
+rm -f "$lib"/libayatana-*.so* "$lib"/libdbusmenu-*.so*
+
 say "the engine and its libraries"
 # They are nobody else's business.
 for file in src-tauri/engine-libs/*; do

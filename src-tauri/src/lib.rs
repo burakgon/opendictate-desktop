@@ -284,7 +284,7 @@ pub fn run() {
             });
         }
         #[cfg(not(target_os = "windows"))]
-        meetings::calls::watch(&handle);
+        meetings::ask::watch(&handle);
 
         // Never hide the first-run setup. After an update everything is as it was before, and what
         // OpenDictate was once started for has been done.
