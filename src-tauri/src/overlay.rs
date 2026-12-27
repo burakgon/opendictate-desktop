@@ -22,12 +22,18 @@ pub const LINGERS: Duration = Duration::from_millis(3600);
 
 #[cfg(not(target_os = "macos"))]
 pub const LABEL: &str = "overlay";
+/// The strip is up to 560 px wide and 112 high, with 28 px around it for its shadow. So it stands 28 px away from the edge
+/// of the screen when the window lies right at it: src/strip/strip.ts.
 #[cfg(not(target_os = "macos"))]
-const WIDTH: f64 = 480.0;
+const WIDTH: f64 = 616.0;
 #[cfg(not(target_os = "macos"))]
-const HEIGHT: f64 = 132.0;
+const HEIGHT: f64 = 168.0;
+/// The strip needs that long to leave.
 #[cfg(not(target_os = "macos"))]
-const MARGIN: i32 = 28;
+const LEAVES: Duration = Duration::from_millis(500);
+/// Counts how often the window was shown, so that nobody hides it when it has come back since.
+#[cfg(not(target_os = "macos"))]
+static SHOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Creates the (hidden) overlay. Must be called on the main thread.
 #[cfg(target_os = "macos")]
@@ -139,7 +145,11 @@ fn place(window: &WebviewWindow, position: OverlayPosition) {
         linux::set_edge(window, position);
         return;
     }
-    let monitor = window.current_monitor().ok().flatten().or_else(|| window.primary_monitor().ok().flatten());
+    // Where the pointer is, somebody works.
+    let pointer = window.cursor_position().ok().and_then(|p| window.monitor_from_point(p.x, p.y).ok().flatten());
+    let monitor = pointer
+        .or_else(|| window.current_monitor().ok().flatten())
+        .or_else(|| window.primary_monitor().ok().flatten());
     if let Some(m) = monitor {
         let scale = m.scale_factor();
         let area = m.work_area();
@@ -147,8 +157,8 @@ fn place(window: &WebviewWindow, position: OverlayPosition) {
         let h = (HEIGHT * scale) as i32;
         let x = area.position.x + (area.size.width as i32 - w) / 2;
         let y = match position {
-            OverlayPosition::Bottom => area.position.y + area.size.height as i32 - h - (MARGIN as f64 * scale) as i32,
-            OverlayPosition::Top => area.position.y + (MARGIN as f64 * scale) as i32,
+            OverlayPosition::Bottom => area.position.y + area.size.height as i32 - h,
+            OverlayPosition::Top => area.position.y,
         };
         let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
     }
@@ -169,6 +179,7 @@ pub fn show(app: &AppHandle, position: OverlayPosition) {
 
 #[cfg(not(target_os = "macos"))]
 fn show_window(app: &AppHandle, position: OverlayPosition) {
+    SHOWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let app2 = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(w) = app2.get_webview_window(LABEL) {
@@ -176,6 +187,8 @@ fn show_window(app: &AppHandle, position: OverlayPosition) {
                 log::debug!("overlay: show");
                 place(&w, position);
                 let _ = w.set_size(LogicalSize::new(WIDTH, HEIGHT));
+                // On another screen a pixel may have another size.
+                place(&w, position);
                 let _ = w.show();
                 #[cfg(target_os = "linux")]
                 linux::make_click_through(&w);
@@ -194,13 +207,21 @@ pub fn hide(app: &AppHandle) {
     hide_window(app);
 }
 
+/// The strip leaves first, and then its window is hidden.
 #[cfg(not(target_os = "macos"))]
 fn hide_window(app: &AppHandle) {
-    let app2 = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let Some(w) = app2.get_webview_window(LABEL) {
-            let _ = w.hide();
-        }
+    use std::sync::atomic::Ordering::Relaxed;
+    let _ = tauri::Emitter::emit_to(app, LABEL, "od://leave", ());
+    let shown = SHOWN.load(Relaxed);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(LEAVES).await;
+        let app2 = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let (Some(w), true) = (app2.get_webview_window(LABEL), SHOWN.load(Relaxed) == shown) {
+                let _ = w.hide();
+            }
+        });
     });
 }
 
@@ -215,7 +236,7 @@ mod linux {
     use libloading::{Library, Symbol};
     use tauri::WebviewWindow;
 
-    use super::{OverlayPosition, HEIGHT, MARGIN, WIDTH};
+    use super::{OverlayPosition, HEIGHT, WIDTH};
 
     const LAYER_OVERLAY: c_int = 3;
     const EDGE_TOP: c_int = 2;
@@ -292,7 +313,8 @@ mod linux {
             ls.call1(b"gtk_layer_init_for_window\0", ptr);
             ls.call2(b"gtk_layer_set_layer\0", ptr, LAYER_OVERLAY);
             ls.call2(b"gtk_layer_set_keyboard_mode\0", ptr, KEYBOARD_NONE);
-            ls.call2(b"gtk_layer_set_exclusive_zone\0", ptr, -1);
+            // It stands beside the panels, not over them.
+            ls.call2(b"gtk_layer_set_exclusive_zone\0", ptr, 0);
             if let Ok(f) = ls.lib.get::<unsafe extern "C" fn(*mut c_void, *const std::ffi::c_char)>(b"gtk_layer_set_namespace\0") {
                 let ns = CString::new("opendictate").unwrap();
                 f(ptr, ns.as_ptr());
@@ -313,7 +335,6 @@ mod linux {
         unsafe {
             ls.call3(b"gtk_layer_set_anchor\0", ptr, other, 0);
             ls.call3(b"gtk_layer_set_anchor\0", ptr, edge, 1);
-            ls.call3(b"gtk_layer_set_margin\0", ptr, edge, MARGIN - 12);
         }
     }
 

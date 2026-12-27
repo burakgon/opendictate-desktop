@@ -737,7 +737,7 @@ impl Engine {
                 meetings::stt::abilities(&http, &ep, &model).await;
             });
         }
-        self.spawn_level_meter(id);
+        self.spawn_ear(id);
     }
 
     fn show_recording_feedback(&self, id: u64, mode: Mode) {
@@ -750,7 +750,8 @@ impl Engine {
         self.set_busy_ui(true);
     }
 
-    fn spawn_level_meter(self: &Arc<Self>, id: u64) {
+    /// Tells the strip what is heard, as long as somebody dictates.
+    fn spawn_ear(self: &Arc<Self>, id: u64) {
         let engine = self.clone();
         let mut heard = self.recorder.ear.count();
         tauri::async_runtime::spawn(async move {
@@ -760,7 +761,6 @@ impl Engine {
                 if !recording {
                     break;
                 }
-                let _ = engine.app.emit("od://level", engine.recorder.current_level());
                 let (n, steps) = engine.recorder.ear.since(heard);
                 heard = n;
                 overlay::hear(&engine.app, &steps);

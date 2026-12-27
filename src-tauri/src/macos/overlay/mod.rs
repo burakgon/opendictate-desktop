@@ -42,7 +42,7 @@ use self::{
     light::{Canvas, Light},
     story::{Cue, Note, Story},
     text::Look,
-    voice::{Doing, Glyphs, Mood, Scene, H},
+    voice::{Doing, Glyphs, Mood, Scene, H, NOTE, R},
 };
 use super::caret::Caret;
 use crate::{
@@ -269,7 +269,7 @@ impl Told {
             does,
             close,
             after: TEXT + words + GAP,
-            size: ((wide - f64::from(voice::NOTE)) as f32, tall as f32),
+            size: ((wide - f64::from(NOTE)) as f32, tall as f32),
             own: 0.0,
             x: voice::Spring::new(-10.0, 620.0, 0.92),
             seen: 0.0,
@@ -278,7 +278,6 @@ impl Told {
 
     fn draw(&mut self, h: CGFloat, over: Option<CGFloat>, with: &Type, shown: bool, dt: f32) {
         self.own += dt;
-        let shown = shown && self.own > 0.09;
         self.seen = fades(self.seen, shown, dt);
         self.x.to = 0.0;
         if shown {
@@ -659,7 +658,6 @@ impl Hud {
         self.place();
         let Some(mtm) = MainThreadMarker::new() else { return };
         self.day = !NSApplication::sharedApplication(mtm).effectiveAppearance().name().to_string().contains("Dark");
-        self.story.voice.calm = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
         if !self.visible {
             self.visible = true;
             self.panel.orderFrontRegardless();
@@ -668,6 +666,7 @@ impl Hud {
     }
 
     fn tell(&mut self, status: &Status) {
+        self.story.voice.calm = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
         self.story.tell(status);
         if self.story.voice.doing == Doing::Listen && self.story.voice.t == 0.0 {
             self.hints = 0.0;
@@ -833,7 +832,9 @@ impl Hud {
         self.cancel.put(INSET, mid - 9.0);
         let key = &self.key.1.size;
         self.key.0.setFrame(rect(INSET + self.cancel.size.width + 7.0, mid - 9.0, key.width + 10.0, key.height + 3.0));
-        let shown = self.story.voice.doing == Doing::Note;
+        // As soon as the moon is out of the way.
+        let v = &self.story.voice;
+        let shown = v.doing == Doing::Note && v.own() > 0.09 && v.moon() + v.w.x / 2.0 + R < NOTE + 6.0;
         if let Some(t) = &mut self.told {
             t.draw(f.size.height, self.over, &self.with, shown, dt);
         }

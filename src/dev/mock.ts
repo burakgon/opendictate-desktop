@@ -542,27 +542,23 @@ const SAID = [
   ["um hi Kate the the tickets for Lisbon are booked we fly on the third no wait the fourth of February", "Hi Kate, the tickets for Lisbon are booked. We fly on the fourth of February."],
   ["running ten minutes late uh please start without me", "Running ten minutes late, please start without me."],
 ];
-let dictating = 0;
+let dictating = false;
 let session = 0;
 let turn = 0;
-const status = (over: Partial<Status>): Status => ({ phase: "idle", mode: "dictate", message: null, preview: null, session, selection_chars: null, step: null, retryable: false, detail: null, about: "", act: null, ...over });
+const status = (over: Partial<Status>): Status => ({ phase: "idle", mode: "dictate", message: null, preview: null, session, selection_chars: null, step: null, retryable: false, detail: null, about: "", act: null, hint: null, words: [], ...over });
 let latest: Status | null = null;
 const tell = (over: Partial<Status>) => emit("od://status", (latest = status(over)));
 function quiet(phase: Status["phase"], message: string | null) {
-  window.clearInterval(dictating);
-  dictating = 0;
+  dictating = false;
   tell({ phase, message });
 }
 async function dictate(mode: Status["mode"]) {
   if (!dictating) {
     session++;
-    tell({ phase: "recording", mode });
-    let t = 0;
-    dictating = window.setInterval(() => emit("od://level", Math.max(0, Math.sin((t += 0.2) * 1.3) * 0.05 + Math.sin(t * 3.1) * 0.02 + Math.random() * 0.02)), 33);
-    return;
+    dictating = true;
+    return tell({ phase: "recording", mode });
   }
-  window.clearInterval(dictating);
-  dictating = 0;
+  dictating = false;
   const [transcript, text] = SAID[turn++ % SAID.length];
   tell({ phase: "processing", mode, step: "transcribing" });
   await wait(700);
@@ -628,7 +624,7 @@ const commands: Record<string, (a: any) => unknown> = {
   last_status: () =>
     latest ??
     (scene === "trouble"
-      ? { phase: "error", mode: "dictate", message: "OpenRouter didn’t answer in time.", preview: null, session: 1, selection_chars: null, step: null, retryable: true, detail: null, about: "", act: null }
+      ? { phase: "error", mode: "dictate", message: "OpenRouter didn’t answer in time.", preview: null, session: 1, selection_chars: null, step: null, retryable: true, detail: null, about: "", act: null, hint: null, words: [] }
       : null) as Status | null,
   mic_test: (a) => {
     window.clearInterval(test);
