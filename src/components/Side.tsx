@@ -14,8 +14,8 @@ import { isMac, keys } from "../lib/platform";
 import { player } from "../lib/player";
 import { useStore } from "../lib/store";
 import { Cover } from "./Cover";
-import { Back, Chip, Gear, Logo, Mic, People, Plus, Search, Wand, Waves } from "./icons";
-import { UpdateNews } from "./Issues";
+import { Back, Chip, Gear, Info, Logo, Mic, People, Plus, Search, Wand, Waves } from "./icons";
+import { News } from "./News";
 import { Swap, Tells } from "./parts";
 import { RecordButton, useRecording } from "./Recorder";
 import { openSearch } from "./Search";
@@ -131,7 +131,7 @@ function Meetings({ current }: { current: string | null }) {
           </AnimatePresence>
         )}
       </div>
-      <UpdateNews />
+      <News />
       <div className="foot">
         <RecordButton />
         <Tells text="Settings" keys={keys(",")} at="above">
@@ -144,7 +144,7 @@ function Meetings({ current }: { current: string | null }) {
   );
 }
 
-const ICONS: Record<Tab, ReactNode> = { general: <Gear />, models: <Chip />, dictation: <Mic />, commands: <Wand />, meetings: <People />, microphone: <Waves /> };
+const ICONS: Record<Tab, ReactNode> = { general: <Gear />, models: <Chip />, dictation: <Mic />, commands: <Wand />, meetings: <People />, microphone: <Waves />, about: <Info /> };
 function Pages({ tab }: { tab: Tab }) {
   const { go, leave } = useNav();
   return (

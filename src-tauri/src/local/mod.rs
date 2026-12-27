@@ -184,6 +184,11 @@ pub async fn warm_up(model: &str) {
     }
 }
 
+/// A model is being downloaded or tried out.
+pub fn at_work() -> bool {
+    LOCAL.get().is_some_and(|local| !local.jobs.lock().is_empty())
+}
+
 /// Ends what runs models, so that an update can replace it.
 #[cfg(target_os = "windows")]
 pub async fn close() {

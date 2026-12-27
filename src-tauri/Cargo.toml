@@ -65,8 +65,10 @@ gtk = "0.18"
 libloading = "0.8"
 # The version Tauri has.
 webkit2gtk = { version = "2", features = ["v2_16"] }
-rustix = { version = "1", features = ["fs"] }
 zbus = { version = "5", default-features = false, features = ["tokio", "blocking-api"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tauri-plugin-global-shortcut = "2"

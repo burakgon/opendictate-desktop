@@ -200,18 +200,22 @@ export interface Stats {
   first_use: number;
 }
 
-export interface UpdateInfo {
-  version: string;
-  /** The release page. */
-  url: string;
+/** What there is to know about newer versions. */
+export interface Update {
+  step: "current" | "looking" | "found" | "fetching" | "ready" | "installing";
+  /** What brings one: OpenDictate, whatever brought this copy, or OpenDictate once it was moved. */
+  way: "itself" | "package" | "moved";
+  version: string | null;
   notes: string | null;
-  /** This copy can download and install the update itself. */
-  can_install: boolean;
-}
-
-export interface UpdateProgress {
-  downloaded: number;
-  total: number | null;
+  /** How much of it is here, 0 to 1. */
+  share: number;
+  /** Somebody wants it now, and doesn't just let it come. */
+  asked: boolean;
+  checked: number | null;
+  /** Why nothing came of it the last time. */
+  trouble: string | null;
+  /** This version is new here, and nobody has looked at what is new in it. */
+  news: boolean;
 }
 
 // Meetings (src-tauri/src/meetings) ----------------------------------------------------------
@@ -460,10 +464,12 @@ export const api = {
   openShortcutSettings: () => invoke<void>("open_shortcut_settings"),
   /** Opens a page in the browser. */
   openUrl: (url: string) => invoke<void>("open_url", { url }),
-  updateInfo: () => invoke<UpdateInfo | null>("update_info"),
-  checkForUpdates: () => invoke<UpdateInfo | null>("check_for_updates"),
-  /** Downloads, verifies and installs the latest release, then restarts the app. */
-  installUpdate: () => invoke<void>("install_update"),
+  updateNow: () => invoke<Update>("update_now"),
+  /** What comes of it is told with `od://update`. */
+  updateLook: () => invoke<void>("update_look"),
+  /** Starts again as the newest version. `page`: where the window goes on then. */
+  updateGo: (page: string | null) => invoke<void>("update_go", { page }),
+  updateSeen: () => invoke<void>("update_seen"),
   /** macOS: shows the system prompt for a privacy permission. */
   requestPermission: (kind: "accessibility" | "microphone") => invoke<void>("request_permission", { kind }),
   /** macOS: opens System Settings → Privacy & Security at the given pane. */

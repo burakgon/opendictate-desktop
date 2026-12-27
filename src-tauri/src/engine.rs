@@ -251,7 +251,8 @@ pub struct Engine {
     failed: Mutex<Option<FailedJob>>,
     /// Cleaning up didn't work the last time, and the user knows.
     unpolished: AtomicBool,
-    pub update: Mutex<Option<crate::updates::UpdateInfo>>,
+    /// When somebody last dictated something, in milliseconds since 1970. 0: not yet.
+    used: AtomicU64,
     /// Escape is registered as a global shortcut while busy (macOS / Windows).
     #[cfg(not(target_os = "linux"))]
     escape_grabbed: AtomicBool,
@@ -290,7 +291,7 @@ impl Engine {
             io_lock: tokio::sync::Mutex::new(()),
             failed: Mutex::new(None),
             unpolished: AtomicBool::new(false),
-            update: Mutex::new(None),
+            used: AtomicU64::new(0),
             #[cfg(not(target_os = "linux"))]
             escape_grabbed: AtomicBool::new(false),
         });
@@ -344,9 +345,20 @@ impl Engine {
         self.recording_id().is_some() || !self.inflight.lock().is_empty()
     }
 
+    /// When somebody last dictated something, since OpenDictate has been running.
+    pub fn used(&self) -> Option<u64> {
+        Some(self.used.load(Ordering::Relaxed)).filter(|at| *at > 0)
+    }
+
+    /// The last recording couldn't be written down, and is kept to try it again.
+    pub fn can_retry(&self) -> bool {
+        self.failed.lock().is_some()
+    }
+
     /// Updates everything that reflects "OpenDictate is listening or working": the tray icon,
     /// and (macOS / Windows) grabbing Escape so it cancels instead of reaching the focused app.
     fn set_busy_ui(&self, busy: bool) {
+        self.used.store(crate::history::now_ms(), Ordering::Relaxed);
         tray::set_active(&self.app, busy);
         #[cfg(target_os = "macos")]
         crate::macos::system::set_busy(busy);
@@ -803,25 +815,6 @@ impl Engine {
             }
         }
         self.set_busy_ui(self.busy());
-    }
-
-    /// Asks GitHub for a newer release; remembers and announces it. Returns what was found, or
-    /// why GitHub could not be asked - what was known before is kept then.
-    pub async fn check_updates(&self) -> Result<Option<crate::updates::UpdateInfo>> {
-        let found = crate::updates::check(&self.app, &self.llm.http).await?;
-        if let Some(info) = &found {
-            log::info!("OpenDictate {} is available", info.version);
-            let _ = self.app.emit("od://update", info);
-        }
-        let changed = self.update.lock().as_ref().map(|u| u.version.clone()) != found.as_ref().map(|u| u.version.clone());
-        *self.update.lock() = found.clone();
-        if changed {
-            // Not under the settings lock: rebuilding the menu waits for the main thread, which
-            // may itself be waiting to write the settings.
-            let settings = self.settings.read().clone();
-            tray::refresh_menu(&self.app, &settings);
-        }
-        Ok(found)
     }
 
     fn fail(self: &Arc<Self>, id: u64, mode: Mode, message: String) {

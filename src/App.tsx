@@ -18,6 +18,7 @@ import { MeetingPage } from "./pages/Meeting";
 import { Nothing } from "./pages/Nothing";
 import { Onboarding } from "./pages/Onboarding";
 import { SettingsPage } from "./pages/Settings";
+import { lookNow } from "./pages/settings/About";
 
 /** What the menus, the command line and the shortcuts of this window ask for. */
 function Commands({ current }: { current: string | null }) {
@@ -33,7 +34,8 @@ function Commands({ current }: { current: string | null }) {
     if (name === "search") return finding.value ? finding.set(false) : openSearch();
     // Where there is nothing to search on the page itself, everything is searched.
     if (name === "find") return void (askToFind() && openSearch());
-    const to = routeOf(name);
+    if (name === "update") lookNow();
+    const to = routeOf(name === "update" ? "about" : name);
     if (!to) return;
     finding.set(false);
     go(to);

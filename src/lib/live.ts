@@ -1,10 +1,10 @@
 // What is going on right now, whichever page is shown: the recording that is running, the list of
-// meetings, an update that is being installed. Kept outside
+// meetings, a newer version that is on its way. Kept outside
 // React, because the recording reports a dozen times a second.
 
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
-import { meetings, type Brief, type ChatGpt, type Local, type LocalModel, type Meeting, type Now, type Status, type UpdateInfo, type UpdateProgress, api, errorText } from "./api";
+import { meetings, type Brief, type ChatGpt, type Local, type LocalModel, type Meeting, type Now, type Status, type Update, api, errorText } from "./api";
 import { Cell, useCell } from "./cell";
 
 const now = new Cell<Now | null>(null);
@@ -12,7 +12,7 @@ const briefs = new Cell<Brief[] | null>(null);
 const chatgpt = new Cell<ChatGpt | null>(null);
 const local = new Cell<Local>({ models: [], chip: null });
 const status = new Cell<Status | null>(null);
-const update = new Cell<Update>({ known: null, installing: false, progress: null, failure: null });
+export const update = new Cell<Update | null>(null);
 
 let waiting: number | undefined;
 function refreshList() {
@@ -36,11 +36,8 @@ export function follow() {
   listen<ChatGpt>("od://chatgpt", (e) => chatgpt.set(e.payload));
   listen<Local>("od://local", (e) => local.set(e.payload));
 
-  api.updateInfo().then((known) => tell({ known }), console.error);
-  listen<UpdateInfo>("od://update", (e) => tell({ known: e.payload }));
-  // Also in a window that was opened after the download had begun.
-  listen<UpdateProgress>("od://update-progress", (e) => tell({ progress: e.payload, installing: true }));
-  listen<string>("od://update-failed", (e) => failed(e.payload));
+  api.updateNow().then((u) => update.set(u), console.error);
+  listen<Update>("od://update", (e) => update.set(e.payload));
 }
 
 // What the running recording sounds like ----------------------------------------------------------
@@ -134,29 +131,8 @@ export function useLocal(): Local & { find: (id: string) => LocalModel | undefin
   return { ...all, find: (id) => all.models.find((m) => m.id === id) };
 }
 
-interface Update {
-  known: UpdateInfo | null;
-  installing: boolean;
-  progress: UpdateProgress | null;
-  /** Why the last attempt to install it failed. */
-  failure: string | null;
-}
-const tell = (change: Partial<Update>) => update.set({ ...update.value, ...change });
-const failed = (failure: string) => tell({ installing: false, progress: null, failure });
-
-/** Downloads and installs the update. OpenDictate restarts when that succeeds. */
-function install() {
-  if (update.value.installing) return;
-  tell({ installing: true, progress: null, failure: null });
-  api.installUpdate().catch((e) => failed(errorText(e)));
-}
-
-/** The update OpenDictate knows about, and installing it. */
-export function useUpdate() {
-  const { known, installing, progress, failure } = useCell(update, (u) => u);
-  const percent = progress?.total ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100)) : null;
-  return { update: known, setUpdate: (known: UpdateInfo | null) => tell({ known }), installing, percent, install, failure };
-}
+/** What there is to know about newer versions. */
+export const useUpdate = () => update.use();
 
 /** One meeting, always as it is. `null` while it is loaded, "gone" when there is none. */
 export function useMeeting(id: string): [Meeting | "gone" | null, (change: (m: Meeting) => Meeting) => void] {

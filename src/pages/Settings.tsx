@@ -6,6 +6,7 @@ import { cx, Notice } from "../components/ui";
 import { rise } from "../lib/move";
 import { TABS, useNav, type Tab } from "../lib/nav";
 import { useStore } from "../lib/store";
+import { About } from "./settings/About";
 import { Commands } from "./settings/Commands";
 import { Dictation } from "./settings/Dictation";
 import { General } from "./settings/General";
@@ -14,7 +15,7 @@ import { Microphone } from "./settings/Microphone";
 import { Models } from "./settings/Models";
 import { Line, of, plain, shown, useWorld, type CardOf, type PageOf, type World } from "./settings/parts";
 
-const PAGES: Record<Tab, PageOf> = { general: General, models: Models, dictation: Dictation, commands: Commands, meetings: Meetings, microphone: Microphone };
+const PAGES: Record<Tab, PageOf> = { general: General, models: Models, dictation: Dictation, commands: Commands, meetings: Meetings, microphone: Microphone, about: About };
 
 /** The pages on which what is rarely needed is unfolded. */
 const unfolded = new Set<Tab>();

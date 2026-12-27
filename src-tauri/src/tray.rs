@@ -21,6 +21,7 @@ use crate::{
     engine::{Input, Trigger},
     meetings::{self, store::Kind, Meetings, Now},
     settings::Settings,
+    updates::{Step, Updates, Way},
 };
 
 const TRAY_ID: &str = "main";
@@ -71,11 +72,12 @@ fn build_menu(app: &AppHandle, settings: &Settings) -> tauri::Result<Menu<Wry>> 
     let menu = Menu::new(app)?;
     let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
     let line = || PredefinedMenuItem::separator(app);
-    let update = app.try_state::<std::sync::Arc<crate::engine::Engine>>().and_then(|engine| engine.update.lock().clone());
-    if let Some(u) = update {
-        let (id, label) = match u.can_install {
-            true => ("update:install", format!("Update to {} and Restart", u.version)),
-            false => ("update:page", format!("Download OpenDictate {}…", u.version)),
+    // What is on its way comes by itself, and is only told when it is here.
+    let update = app.try_state::<std::sync::Arc<Updates>>().map(|u| u.now());
+    if let Some(version) = update.as_ref().and_then(|u| u.version.as_deref().filter(|_| matches!(u.step, Step::Found | Step::Ready))) {
+        let (id, label) = match update.as_ref().map(|u| u.way) {
+            Some(Way::Itself) => ("update:go", format!("Restart as {version}")),
+            _ => ("nav:about", format!("OpenDictate {version}…")),
         };
         menu.append_items(&[&item(id, &label)?, &line()?])?;
     }
@@ -113,24 +115,14 @@ fn build_menu(app: &AppHandle, settings: &Settings) -> tauri::Result<Menu<Wry>> 
 /// The menu bar of the app while its window is open (macOS).
 #[cfg(target_os = "macos")]
 pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    use tauri::menu::AboutMetadata;
-
-    let info = app.package_info();
-    let about = AboutMetadata {
-        name: Some("OpenDictate".into()),
-        version: Some(info.version.to_string()),
-        copyright: app.config().bundle.copyright.clone(),
-        website: Some("https://github.com/burakgon/opendictate-desktop".into()),
-        website_label: Some("github.com/burakgon/opendictate-desktop".into()),
-        ..Default::default()
-    };
     let sep = || PredefinedMenuItem::separator(app);
     let app_menu = Submenu::with_items(
         app,
         "OpenDictate",
         true,
         &[
-            &PredefinedMenuItem::about(app, Some("About OpenDictate"), Some(about))?,
+            &MenuItem::with_id(app, "nav:about", "About OpenDictate", true, None::<&str>)?,
+            &MenuItem::with_id(app, "nav:update", "Check for Updates…", true, None::<&str>)?,
             &sep()?,
             &MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?,
             &sep()?,
@@ -231,19 +223,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
                 _ => {}
             }
         }
-        "update:install" => {
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = crate::updates::install(app.clone()).await {
-                    log::error!("update failed: {e:#}");
-                    crate::notify::send("OpenDictate".into(), format!("The update failed: {e:#}"));
-                }
-            });
-        }
-        "update:page" => {
-            let url = app.try_state::<std::sync::Arc<crate::engine::Engine>>().and_then(|e| e.update.lock().as_ref().map(|u| u.url.clone()));
-            open_url(app, url.as_deref().unwrap_or("https://github.com/burakgon/opendictate-desktop/releases/latest"));
-        }
+        "update:go" => crate::updates::go(app),
         "help" => open_url(app, "https://github.com/burakgon/opendictate-desktop#readme"),
         "issue" => open_url(app, "https://github.com/burakgon/opendictate-desktop/issues/new/choose"),
         id if id.starts_with("nav:") => show_main(app, Some(&id[4..])),
