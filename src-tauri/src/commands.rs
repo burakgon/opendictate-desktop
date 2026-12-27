@@ -150,34 +150,28 @@ pub fn providers_info() -> Vec<ProviderInfo> {
 }
 
 #[tauri::command]
-pub async fn list_models(engine: State<'_, Arc<Engine>>, provider: String, kind: String) -> R<Vec<ModelInfo>> {
+pub async fn list_models(engine: State<'_, Arc<Engine>>, provider: String, kind: String, own: Option<ProviderConfig>) -> R<Vec<ModelInfo>> {
     if provider == chatgpt::PROVIDER {
         return engine.llm.chatgpt.models().await.map_err(|e| format!("{e:#}"));
     }
-    let ep = {
-        let s = engine.settings.read();
-        Endpoint::resolve(&s.providers, &provider).map_err(err)?
-    };
+    let ep = endpoint(&engine, &provider, own)?;
     providers::list_models(engine.http(), &ep, &kind).await.map_err(|e| format!("{e:#}"))
 }
 
 /// Tests credentials that may not be saved yet.
 #[tauri::command]
-pub async fn test_provider(engine: State<'_, Arc<Engine>>, provider: String, api_key: String, base_url: String) -> R<usize> {
-    let mut providers_cfg = engine.settings.read().providers.clone();
-    let cfg = ProviderConfig { api_key, base_url };
-    match provider.as_str() {
-        "openrouter" => providers_cfg.openrouter = cfg,
-        "openai" => providers_cfg.openai = cfg,
-        "groq" => providers_cfg.groq = cfg,
-        "mistral" => providers_cfg.mistral = cfg,
-        "gemini" => providers_cfg.gemini = cfg,
-        "anthropic" => providers_cfg.anthropic = cfg,
-        "custom" => providers_cfg.custom = cfg,
-        _ => return Err("unknown provider".into()),
-    }
-    let ep = Endpoint::resolve(&providers_cfg, &provider).map_err(err)?;
+pub async fn test_provider(engine: State<'_, Arc<Engine>>, provider: String, own: ProviderConfig) -> R<usize> {
+    let ep = endpoint(&engine, &provider, Some(own))?;
     providers::test_provider(engine.http(), &ep).await.map_err(|e| format!("{e:#}"))
+}
+
+/// Where a provider is reached, with the key that is saved or with `own`.
+fn endpoint(engine: &Engine, provider: &str, own: Option<ProviderConfig>) -> R<Endpoint> {
+    let mut all = engine.settings.read().providers.clone();
+    if let Some(own) = own {
+        *all.get_mut(provider).ok_or("unknown provider")? = own;
+    }
+    Endpoint::resolve(&all, provider).map_err(err)
 }
 
 #[tauri::command]

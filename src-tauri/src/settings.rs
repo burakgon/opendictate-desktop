@@ -53,6 +53,19 @@ impl Providers {
             _ => return None,
         })
     }
+
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut ProviderConfig> {
+        Some(match id {
+            "openrouter" => &mut self.openrouter,
+            "openai" => &mut self.openai,
+            "groq" => &mut self.groq,
+            "mistral" => &mut self.mistral,
+            "gemini" => &mut self.gemini,
+            "anthropic" => &mut self.anthropic,
+            "custom" => &mut self.custom,
+            _ => return None,
+        })
+    }
 }
 
 /// A provider + model pair. Without a provider, nobody does the job.
