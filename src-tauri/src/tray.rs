@@ -315,6 +315,8 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
         .title("OpenDictate")
         .inner_size(1180.0, 760.0)
         .min_inner_size(780.0, 540.0)
+        // Many a screen is smaller than that, with large text chosen for example.
+        .prevent_overflow_with_margin(tauri::LogicalSize::new(24.0, 24.0))
         .center()
         .resizable(true)
         // On Windows it is shown as soon as it has its ground.
