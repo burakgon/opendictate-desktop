@@ -80,6 +80,7 @@ async fn rehearsal() {
             terms: Arc::new(var("OD_TERMS").map(|t| t.split(',').map(|s| s.trim().to_string()).collect()).unwrap_or_default()),
             dir: dir.clone(),
             computer,
+            call: computer,
             company: false,
             memory: Arc::default(),
         };
@@ -121,7 +122,7 @@ async fn rehearsal() {
     let started = var("OD_STARTED").and_then(|s| s.parse().ok()).unwrap_or_else(crate::history::now_ms);
     let template = summary::templates().into_iter().find(|t| Some(&t.id) == var("OD_TEMPLATE").as_ref()).map(|t| t.prompt).unwrap_or_default();
     let (notes, terms) = (var("OD_NOTES").unwrap_or_default(), var("OD_TERMS").unwrap_or_default());
-    let input = Input { transcript: &book, started, computer, notes: &notes, template_id: "auto", template: &template, instructions: "", language: "", terms: &terms };
+    let input = Input { transcript: &book, started, computer, notes: &notes, template_id: "auto", template: &template, kinds: &summary::templates()[1..], instructions: "", language: "", terms: &terms };
     let begun = Instant::now();
     let progress = |step| println!("{step:?} after {:.1} s", begun.elapsed().as_secs_f32());
     let written = writer.write(&input, progress, |draft| println!("draft: {}", draft.title)).await.unwrap();

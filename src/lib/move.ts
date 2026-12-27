@@ -1,10 +1,22 @@
 // How things move: like something with weight, and never longer than it takes to look there.
 
 import { isLinux } from "./platform";
+import { calm } from "./tick";
 
 /** What comes is out of focus at first. Not on Linux: without a graphics card that takes the
  *  processor so long that nothing seems to move at all. */
 export const hazy = (px: number) => (isLinux ? {} : { filter: `blur(${px}px)` });
+
+/** Makes room for something that comes into a list, or closes it again when it goes. Rows that rest don't need anything
+ *  for that, so there can be hundreds of them. */
+export async function room(el: HTMLElement | null, goes = false) {
+  if (!el || calm()) return;
+  const all = [
+    { height: "0px", opacity: 0, overflow: "hidden" },
+    { height: `${el.offsetHeight}px`, opacity: 1, overflow: "hidden" },
+  ];
+  await el.animate(goes ? all.reverse() : all, { duration: goes ? 200 : 360, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: goes ? "forwards" : "none" }).finished.catch(() => {});
+}
 
 export const quick = { type: "spring", stiffness: 620, damping: 46 } as const;
 export const soft = { type: "spring", stiffness: 320, damping: 34 } as const;

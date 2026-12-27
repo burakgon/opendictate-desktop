@@ -15,11 +15,11 @@ OpenDictate is a small open-source app for macOS, Linux and Windows. It has no s
 
 ## Meetings
 
-Choose **Record meeting**. In the small menu beside it you can say what it is:
+Press **Record meeting**. There is nothing to choose: whether it is a call or people around a table shows by itself.
 
-- **A call.** Zoom, Meet, Teams, a browser tab: whatever the computer plays, next to your microphone. No bot joins the call. If the others also come out of your loudspeakers and back into the microphone, that echo is recognised and left out. If colleagues sit next to you during the call, tick a box and they are told apart too.
-- **A meeting in the room.** One microphone on the table is enough. Voices are told apart and stay the same person from the first minute to the last.
-- **A recording** you already have, sound or video.
+- **A call.** Zoom, Meet, Teams, a browser tab: whatever the computer plays, next to your microphone. No bot joins the call. If the others also come out of your loudspeakers and back into the microphone, that echo is recognised and left out.
+- **People around a table.** One microphone is enough. Voices are told apart and stay the same person from the first minute to the last. If colleagues sit next to you during a call, say so in the menu of the meeting, and they are told apart too.
+- **A recording** you already have, sound or video. Open it with the **+** above the list.
 
 What is said is written down while you talk, and you can take notes next to it. After you stop, the summary follows:
 
@@ -30,7 +30,7 @@ What is said is written down while you talk, and you can take notes next to it. 
 - **Questions**, about one meeting or about all of them. "What exactly did Arjun promise?", "What did we decide about the price, and when?", "Write a follow-up e-mail." The answers say where they come from as well.
 - **Found again.** <kbd>⌘</kbd><kbd>K</kbd> (<kbd>Ctrl</kbd>+<kbd>K</kbd>) goes through the summaries, transcripts and notes of all meetings, and answers questions about them.
 
-Copy a summary, save it as Markdown, or let OpenDictate keep a folder of Markdown files up to date, for Obsidian and the like. There are templates for one-on-ones, stand-ups, client calls, interviews and talks, and you can write your own. Meetings in any language work, and the summary can be in another one.
+Copy a summary, save it as Markdown, or let OpenDictate keep a folder of Markdown files up to date, for Obsidian and the like. The summary suits the meeting: OpenDictate recognises a stand-up, a one-on-one, a client call, an interview or a talk, and says so below the title, where you can change it. You can add types of your own. Meetings in any language work, and the summary can be in another one.
 
 If the connection drops, the recording goes on and the rest is caught up on later. If the computer crashes, the recording is still there when OpenDictate starts again.
 
@@ -188,7 +188,7 @@ The strip at the edge of the screen uses [gtk-layer-shell](https://github.com/wm
 
 ## From the command line
 
-Commands go to the running app, which is started if need be. On a Mac every command is also a URL, for Shortcuts, Raycast and the like: `open opendictate://toggle`, `open opendictate://meeting/call`.
+Commands go to the running app, which is started if need be. On a Mac every command is also a URL, for Shortcuts, Raycast and the like: `open opendictate://toggle`, `open opendictate://meeting`.
 
 ```text
 opendictate toggle            start dictating, or stop
@@ -202,7 +202,7 @@ opendictate update            install the latest version and restart
 opendictate --hidden          start in the background
 ```
 
-Quick actions: `fix`, `formal`, `shorter`, `english`, `bullets`, `explain`, and your own. Meetings: `call`, `room`, `stop`, `pause`, `resume`, `mute`, `unmute`. Pages: `meetings`, `dictations`, `settings`, and of the settings `general`, `models`, `dictation`, `commands`, `meeting-settings`, `microphone`.
+Quick actions: `fix`, `formal`, `shorter`, `english`, `bullets`, `explain`, and your own. Meetings: `start`, `stop`, `pause`, `resume`, `mute`, `unmute`, and `room` to record nothing but the microphone. Pages: `meetings`, `dictations`, `settings`, and of the settings `general`, `models`, `dictation`, `commands`, `meeting-settings`, `microphone`.
 
 ## Privacy
 

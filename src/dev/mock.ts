@@ -6,6 +6,7 @@
 //   http://localhost:1420/?scene=trouble     what it looks like when things go wrong
 //   http://localhost:1420/?scene=nobody      without a model that writes
 //   http://localhost:1420/?local             with a speech model on this computer
+//   http://localhost:1420/?many              with hundreds of dictations and dozens of meetings
 //   http://localhost:1420/?os=linux#models   another system, another page
 
 import { emit } from "@tauri-apps/api/event";
@@ -46,6 +47,7 @@ function meeting(over: Partial<Meeting>): Meeting {
     started: NOW - 84 * MINUTE,
     secs: 302,
     kind: "computer",
+    call: true,
     company: false,
     state: "ready",
     trouble: null,
@@ -98,7 +100,7 @@ const all: Meeting[] =
         }),
         meeting({
           id: "hanson",
-          kind: "room",
+          call: false,
           started: NOW - 3 * 24 * HOUR - 2 * HOUR,
           secs: 68 * 60,
           title: "Visit from Hanson Logistics",
@@ -120,6 +122,7 @@ const all: Meeting[] =
         meeting({
           id: "talk",
           kind: "file",
+          call: false,
           started: NOW - 11 * 24 * HOUR,
           secs: 54 * 60,
           title: "Talk: how small teams run databases",
@@ -171,11 +174,7 @@ if (scene === "trouble") {
   );
 }
 
-const templates: Template[] = ["Automatic", "Team meeting", "One-on-one", "Stand-up", "Client or sales call", "Job interview", "User interview", "Talk or lecture", "Brainstorming"].map((name, i) => ({
-  id: i ? name.toLowerCase().replace(/\W+/g, "_") : "auto",
-  name,
-  prompt: "",
-}));
+const templates: Template[] = Object.entries({ auto: "Automatic", team: "Team meeting", one_on_one: "One-on-one", standup: "Stand-up", client: "Client or sales call", interview: "Job interview", research: "User interview", lecture: "Talk or lecture", brainstorm: "Brainstorming" }).map(([id, name]) => ({ id, name, prompt: "" }));
 
 const provider = (id: ProviderInfo["id"], name: string, stt: ProviderInfo["stt"], base_url: string, key_url: string, key_hint: string): ProviderInfo => ({
   id,
@@ -327,6 +326,15 @@ let history: HistoryEntry[] =
         said(3, 4 * 24 * HOUR, "Two tickets for Lisbon, the early price ends on Friday.", "Calendar"),
       ];
 
+if (query.has("many")) {
+  const parts = all[0].lines.map((l) => l.text);
+  for (let i = 0; i < 240; i++) {
+    const text = parts.slice(i % 40, (i % 40) + 1 + ((i * 7) % 9)).join(" ");
+    history.push(said(-1 - i, (5 * 24 + 7 * i) * HOUR, text, ["Mail", "Slack", "Notes", "Linear", "Safari"][i % 5], i % 6 ? { transcript: text.toLowerCase() } : {}));
+  }
+  for (let i = 0; i < 40; i++) all.push({ ...all[1 + (i % 4)], id: `more${i}`, started: NOW - (12 + 2 * i) * 24 * HOUR });
+}
+
 const listed = (m: Meeting): Brief => ({
   id: m.id,
   started: m.started,
@@ -435,15 +443,20 @@ const find = (id: string) => {
   return m;
 };
 
-function begin(kind: Meeting["kind"], company: boolean): string {
+function begin(room = false): string {
   const id = `live-${real()}`;
-  const m = meeting({ id, kind, company, started: Date.now(), secs: 0, state: "recording", title: "", written: 0, sound: false });
+  const m = meeting({ id, call: false, started: Date.now(), secs: 0, state: "recording", title: "", written: 0, sound: false });
   all.unshift(m);
-  now = { id, kind, company, secs: Number(query.get("from") ?? 0), paused: false, muted: false, mic: 0, system: 0, problem: null };
+  now = { id, call: false, company: false, secs: Number(query.get("from") ?? 0), paused: false, muted: false, mic: 0, system: 0, problem: null };
   let phase = 0;
   let piece = now.secs ? now.secs - 1 : 12;
   clockwork = window.setInterval(() => {
     if (!now) return;
+    // An app is seen in a call after a few seconds.
+    if (!now.call && !room && now.secs > 1.5) {
+      now.call = m.call = true;
+      changed(id);
+    }
     if (!now.paused) {
       now.secs += 0.083;
       phase += 0.45;
@@ -483,7 +496,7 @@ function summarize(m: Meeting) {
   const steps: [number, () => void][] = [
     [0, () => Object.assign(m, { state: "summarizing", trouble: null, work: { doing: "writing", done: null, hitch: null } })],
     [2600, () => (m.work = { doing: "checking", done: null, hitch: null })],
-    [5200, () => Object.assign(m, { state: "ready", work: null, sound: true, title: m.titled ? m.title : all[all.length - 5]?.title, summary: structuredClone(demo.summary), speakers: speakers(m.lines) })],
+    [5200, () => Object.assign(m, { state: "ready", work: null, sound: true, title: m.titled ? m.title : all[all.length - 5]?.title, summary: { ...structuredClone(demo.summary as Summary), template: m.template && m.template !== "auto" ? m.template : "team" }, speakers: speakers(m.lines) })],
   ];
   for (const [after, f] of steps)
     window.setTimeout(() => {
@@ -679,7 +692,16 @@ const commands: Record<string, (a: any) => unknown> = {
   meeting_names: () => ["Arjun", "Ines", "Kate", "Lena", "Mr Hanson", "Nora", "Priya"],
   meeting_templates: () => [...templates, ...settings.meetings.templates],
   meeting_now: () => now,
-  meeting_start: (a) => begin(a.kind, a.company),
+  meeting_start: () => begin(),
+  meeting_tell_apart: (a) => {
+    const m = find(a.id);
+    m.company = true;
+    if (now?.id === m.id) now.company = true;
+    else m.summary = null;
+    changed(a.id);
+    if (now?.id !== m.id) summarize(m);
+  },
+  meeting_listen_again: (a) => summarize(Object.assign(find(a.id), { summary: null })),
   meeting_stop: finish,
   meeting_pause: (a) => void (now && (now.paused = a.paused)),
   meeting_mute: (a) => void (now && (now.muted = a.muted)),
@@ -786,5 +808,5 @@ export function pretend() {
     },
     { shouldMockEvents: true },
   );
-  if (query.has("record")) window.setTimeout(() => begin(query.get("record") === "room" ? "room" : "computer", false), 0);
+  if (query.has("record")) window.setTimeout(() => begin(query.get("record") === "room"), 0);
 }

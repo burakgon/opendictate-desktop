@@ -340,24 +340,23 @@ pub fn request_permission(done: impl Fn(bool) + Send + 'static) {
 // ---------------------------------------------------------------------------------------------
 
 /// Bundle ids of the other apps that are listening to a microphone and playing something right now.
-pub fn apps_in_conversation() -> Vec<String> {
+/// `None` before macOS 14.
+pub fn apps_in_conversation() -> Option<Vec<String>> {
     let list = address(b"prs#");
     let mut size = 0u32;
     // SAFETY: asks for the size of the list, then for the list; Core Audio updates `size`.
     let ids = unsafe {
         if AudioObjectGetPropertyDataSize(SYSTEM, &list, 0, ptr::null(), &mut size) != 0 {
-            return vec![];
+            return None;
         }
         let mut ids = vec![0u32; size as usize / 4];
         if AudioObjectGetPropertyData(SYSTEM, &list, 0, ptr::null(), &mut size, ids.as_mut_ptr().cast()) != 0 {
-            return vec![];
+            return None;
         }
         ids.truncate(size as usize / 4);
         ids
     };
     let ours = this_process();
-    ids.into_iter()
-        .filter(|id| Some(*id) != ours && get::<u32>(*id, b"piri") == Some(1) && get::<u32>(*id, b"piro") == Some(1))
-        .filter_map(|id| get_string(id, b"pbid"))
-        .collect()
+    let talks = |id: &u32| Some(*id) != ours && get::<u32>(*id, b"piri") == Some(1) && get::<u32>(*id, b"piro") == Some(1);
+    Some(ids.into_iter().filter(talks).filter_map(|id| get_string(id, b"pbid")).collect())
 }

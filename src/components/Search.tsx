@@ -161,7 +161,7 @@ function Box() {
     return [
       ...(running
         ? [start("Stop recording", "end meeting finish", <i className="dot" />, stop, keys("."))]
-        : [start("Record a call", "record meeting start new call online", <i className="dot" />, () => record("computer"), keys("R")), start("Record a meeting in this room", "record meeting start new microphone people", <i className="dot" />, () => record("room"), keys("Shift+R"))]),
+        : [start("Record a meeting", "record call start new online room microphone people", <i className="dot" />, record, keys("R"))]),
       start("Open a recording…", "open file import audio video", <File />, openFile, keys("O")),
       start("Dictation", "dictations dictated history", <Mic />, () => go({ page: "dictations" })),
       start("Settings", "preferences options", <Gear />, () => go({ page: "settings", tab: "general" }), keys(",")),

@@ -27,8 +27,7 @@ function Commands({ current }: { current: string | null }) {
   const briefs = useBriefs();
 
   const run = (name: string) => {
-    if (name === "record-call") return void (running || record("computer"));
-    if (name === "record-room") return void (running || record("room"));
+    if (name === "record") return void (running || record());
     if (name === "record-stop") return void (running && stop());
     if (name === "import") return void open();
     if (name === "search") return finding.value ? finding.set(false) : openSearch();
@@ -70,7 +69,7 @@ function Commands({ current }: { current: string | null }) {
       }
       // On a Mac the rest is in the menu bar.
       if (isMac || !e.ctrlKey || e.altKey) return;
-      const names: Record<string, string> = { r: e.shiftKey ? "record-room" : "record-call", ".": "record-stop", o: "import", f: "find", "1": "meetings", "2": "dictations", ",": "settings" };
+      const names: Record<string, string> = { r: "record", ".": "record-stop", o: "import", f: "find", "1": "meetings", "2": "dictations", ",": "settings" };
       const name = names[e.key.toLowerCase()];
       if (!name) return;
       e.preventDefault();
@@ -82,10 +81,19 @@ function Commands({ current }: { current: string | null }) {
   return null;
 }
 
+/** What was looked at last. */
+const LAST = "page";
+
 function Shell() {
   const { settings, update } = useStore();
-  const { route } = useNav();
+  const { route, go } = useNav();
   const briefs = useBriefs();
+  useEffect(() => {
+    if (route.page === "home") {
+      // Whoever only dictates doesn't open the window to see how meetings are recorded.
+      if (briefs) go({ page: !briefs.length || localStorage.getItem(LAST) === "dictations" ? "dictations" : "meetings" }, true);
+    } else if (route.page !== "settings") localStorage.setItem(LAST, route.page === "dictations" ? "dictations" : "meetings");
+  }, [route, !!briefs]);
   // The meeting that was looked at last is still there after a visit to the settings.
   const last = useRef<string | null>(null);
   if (route.page === "meeting") last.current = route.id;
@@ -110,6 +118,7 @@ function Shell() {
   newest.current = route.page === "meetings" ? current : null;
   const page = () => {
     if (route.page === "dictations") return <Dictations find={route.find} />;
+    if (route.page === "home") return null;
     if (route.page === "settings") return <SettingsPage key={route.tab} tab={route.tab} find={route.find} />;
     if (current) return <MeetingPage key={current} id={current} line={route.page === "meeting" ? route.line : undefined} />;
     return briefs && <Nothing />;

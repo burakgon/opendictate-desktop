@@ -301,6 +301,9 @@ export interface Meeting {
   started: number;
   secs: number;
   kind: MeetingKind;
+  /** Others took part through the computer. Then whoever was at the microphone is the user. */
+  call: boolean;
+  /** Unless others sat there, too. */
   company: boolean;
   state: MeetingState;
   trouble: Trouble | null;
@@ -331,14 +334,14 @@ export interface Meeting {
 /** The recording that is running. */
 export interface Now {
   id: string;
-  kind: MeetingKind;
+  call: boolean;
   company: boolean;
   secs: number;
   paused: boolean;
   muted: boolean;
   mic: number;
   system: number;
-  problem: string | null;
+  problem: Trouble | null;
 }
 
 export interface Hit {
@@ -495,7 +498,10 @@ export const meetings = {
   names: () => invoke<string[]>("meeting_names"),
   templates: () => invoke<Template[]>("meeting_templates"),
   now: () => invoke<Now | null>("meeting_now"),
-  start: (kind: MeetingKind, company: boolean) => invoke<string>("meeting_start", { kind, company }),
+  start: () => invoke<string>("meeting_start"),
+  /** Not only the user is at the microphone. */
+  tellApart: (id: string) => invoke<void>("meeting_tell_apart", { id }),
+  listenAgain: (id: string) => invoke<void>("meeting_listen_again", { id }),
   stop: () => invoke<string | null>("meeting_stop"),
   pause: (paused: boolean) => invoke<void>("meeting_pause", { paused }),
   mute: (muted: boolean) => invoke<void>("meeting_mute", { muted }),

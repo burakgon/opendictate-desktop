@@ -18,10 +18,11 @@ use crate::{files, history::now_ms};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
-    /// A call: what the computer plays, and the user at the microphone.
+    /// Recorded here: the microphone, and what the computer plays. Whether that is a call or people
+    /// around a table shows by itself, see [`Transcript::is_call`].
     #[default]
     Computer,
-    /// People around one microphone.
+    /// Recorded here, but only the microphone.
     Room,
     /// A recording made with something else.
     File,
@@ -80,6 +81,8 @@ pub struct Meeting {
     /// Length of the recording.
     pub secs: f32,
     pub kind: Kind,
+    /// An app was in a call while it was recorded.
+    pub call: bool,
     /// Others sat next to the user during a call.
     pub company: bool,
     pub state: State,

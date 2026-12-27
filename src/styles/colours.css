@@ -1,39 +1,38 @@
 /*
- * Night and moon, without any tint. Colour is only where it says something:
+ * Night and moon, without any tint, and flat: nothing shines and nothing is embossed. What is chosen is lighter than what
+ * isn't. Colour is only where it says something:
  *   warm: who it is
  *   red:  what is being recorded, and what went wrong
- *   blue: what is on, what is chosen, what was found and what comes next
+ *   blue: what is switched on
  */
 :root {
   color-scheme: dark;
   --ink: 255 255 255;
-  --night: #0a0a0a;
-  --pane: #121212;
-  --sheet: #242424;
-  --float: #2b2b2b;
-  --glass: rgb(34 34 34 / 0.72);
-  --t1: #ededed;
-  --t2: #a6a6a6;
-  --t3: #8f8f8f;
+  --night: #0c0c0c;
+  --pane: #141414;
+  --sheet: #1f1f1f;
+  --float: #292929;
+  --t1: #ececec;
+  --t2: #a3a3a3;
+  --t3: #8a8a8a;
   --strong: #fff;
-  --read: #d4d4d4;
+  --side: #cdcdcd;
+  --read: #d3d3d3;
   --waits: #9e9e9e;
   --faint: #5c5c5c;
-  --hair: rgb(255 255 255 / 0.07);
-  --hover: rgb(255 255 255 / 0.045);
-  --on: rgb(255 255 255 / 0.085);
-  --card: rgb(255 255 255 / 0.04);
-  --well: rgb(0 0 0 / 0.36);
-  --edge: rgb(255 255 255 / 0.09);
-  --shine: rgb(255 255 255 / 0.07);
-  --key: linear-gradient(rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.075));
-  --key-over: linear-gradient(rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.11));
-  --push: linear-gradient(rgb(255 255 255 / 0.2), rgb(255 255 255 / 0.13));
-  --push-over: linear-gradient(rgb(255 255 255 / 0.25), rgb(255 255 255 / 0.17));
+  --hair: rgb(255 255 255 / 0.065);
+  --hover: rgb(255 255 255 / 0.04);
+  --on: rgb(255 255 255 / 0.08);
+  --card: rgb(255 255 255 / 0.035);
+  --well: rgb(255 255 255 / 0.045);
+  --edge: rgb(255 255 255 / 0.1);
+  --key: rgb(255 255 255 / 0.085);
+  --key-over: rgb(255 255 255 / 0.13);
+  --push: rgb(255 255 255 / 0.14);
+  --push-over: rgb(255 255 255 / 0.19);
   --push-text: #ededed;
-  --s1: 0 2px 6px rgb(0 0 0 / 0.4);
-  --s2: 0 14px 34px rgb(0 0 0 / 0.55), 0 3px 10px rgb(0 0 0 / 0.3);
-  --s3: 0 32px 80px rgb(0 0 0 / 0.65);
+  --s2: 0 12px 32px rgb(0 0 0 / 0.42), 0 2px 8px rgb(0 0 0 / 0.24);
+  --s3: 0 24px 72px rgb(0 0 0 / 0.55);
   --veil: rgb(0 0 0 / 0.5);
   --you: #f2f2f2;
   --someone: #b4b4b4;
@@ -50,9 +49,9 @@
   --bad-over: rgb(255 95 91 / 0.24);
   --bad-text: #ffa9a5;
   --live: var(--red);
-  --lit: #4c8bf4;
+  --lit: #5a93f2;
   --lit-text: #88b3fa;
-  --lit-mark: rgb(84 142 255 / 0.32);
+  --lit-mark: rgb(108 158 255 / 0.3);
   --focus: rgb(255 255 255 / 0.6);
   --out: cubic-bezier(0.2, 0.8, 0.2, 1);
   /* The fonts of Windows and Linux know fewer weights: src/styles/systems.css. */
@@ -64,33 +63,31 @@
 :root[data-theme="light"] {
   color-scheme: light;
   --ink: 0 0 0;
-  --night: #dadada;
-  --pane: #efefef;
-  --sheet: #f6f6f6;
-  --float: #f8f8f8;
-  --glass: rgb(248 248 248 / 0.78);
+  --night: #dedede;
+  --pane: #f0f0f0;
+  --sheet: #f8f8f8;
+  --float: #fbfbfb;
   --t1: #1f1f1f;
   --t2: #535353;
   --t3: #636363;
   --strong: #000;
+  --side: #333;
   --read: #333;
   --waits: #6a6a6a;
   --faint: #a2a2a2;
-  --hair: rgb(0 0 0 / 0.085);
+  --hair: rgb(0 0 0 / 0.075);
   --hover: rgb(0 0 0 / 0.04);
   --on: rgb(0 0 0 / 0.075);
-  --card: rgb(255 255 255 / 0.45);
-  --well: rgb(0 0 0 / 0.045);
+  --card: rgb(255 255 255 / 0.55);
+  --well: rgb(0 0 0 / 0.04);
   --edge: rgb(0 0 0 / 0.1);
-  --shine: rgb(255 255 255 / 0.7);
-  --key: linear-gradient(#f7f7f7, #ededed);
-  --key-over: linear-gradient(#fcfcfc, #f3f3f3);
-  --push: linear-gradient(#444, #2e2e2e);
-  --push-over: linear-gradient(#505050, #383838);
+  --key: rgb(0 0 0 / 0.065);
+  --key-over: rgb(0 0 0 / 0.1);
+  --push: #333;
+  --push-over: #414141;
   --push-text: #fafafa;
-  --s1: 0 1px 3px rgb(0 0 0 / 0.16);
-  --s2: 0 14px 34px rgb(0 0 0 / 0.18), 0 3px 10px rgb(0 0 0 / 0.08);
-  --s3: 0 32px 80px rgb(0 0 0 / 0.28);
+  --s2: 0 12px 32px rgb(0 0 0 / 0.16), 0 2px 8px rgb(0 0 0 / 0.07);
+  --s3: 0 24px 72px rgb(0 0 0 / 0.24);
   --veil: rgb(60 60 60 / 0.24);
   --you: #3a3a3a;
   --someone: #636363;
@@ -107,9 +104,9 @@
   --bad-over: rgb(214 48 44 / 0.18);
   --bad-text: #971a16;
   --live: #a01c18;
-  --lit: #2a71e5;
+  --lit: #3a7be8;
   --lit-text: #1c55b2;
-  --lit-mark: rgb(48 118 240 / 0.22);
+  --lit-mark: rgb(60 126 240 / 0.2);
   --focus: rgb(0 0 0 / 0.6);
 }
 @media (prefers-contrast: more) {

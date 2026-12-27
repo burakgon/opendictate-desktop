@@ -2,15 +2,21 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { Avatar } from "../../components/Avatar";
-import { Down, Plus } from "../../components/icons";
+import { Down, People, Plus } from "../../components/icons";
 import { Fits } from "../../components/parts";
 import { PlayIcon } from "../../components/PlayIcon";
 import { cx, MenuItem, MenuLine, Popover, Text } from "../../components/ui";
-import { meetings, type Line, type Meeting } from "../../lib/api";
+import { api, meetings, type Line, type Meeting } from "../../lib/api";
 import { castOf, YOU } from "../../lib/people";
 import { pause, player, seek } from "../../lib/player";
 import { castIn } from "../../lib/sound";
 import { failed } from "../../lib/say";
+
+/** Writes a meeting down again. `apart`: not only the user was at the microphone. */
+export async function listenAgain(m: Meeting, apart = false) {
+  const about = `The transcript${m.summary ? " and the summary are" : " is"} written again from the recording. What you have changed in ${m.summary ? "them" : "it"} is lost, except for corrected words.`;
+  if (await api.confirm(apart ? "Tell the voices apart?" : "Transcribe it again?", about, "Transcribe Again")) (apart ? meetings.tellApart : meetings.listenAgain)(m.id).catch(failed);
+}
 
 /** Something they said, long enough to know the voice, and nobody else in it. */
 function sample(lines: Line[], who: number): number {
@@ -85,8 +91,13 @@ function Names({ m, who, part, close }: { m: Meeting; who: number; part?: [numbe
         </button>
       )}
       {same && <p className="hint">{same} is here already. The two become one person.</p>}
-      {/* In a call the user has a track of their own, unless several people sit there. */}
-      {person && !person.me && (m.kind !== "computer" || m.company) && (
+      {/* In a call whoever is at the microphone is the user, unless others sit there, too. */}
+      {person?.me && m.call && !m.company && m.sound && !m.work && (
+        <MenuItem icon={<People />} note="Tells the voices at your microphone apart" onClick={() => (close(), listenAgain(m, true))}>
+          Others were here with me…
+        </MenuItem>
+      )}
+      {person && !person.me && (!m.call || m.company) && (
         <button type="button" role="menuitem" onClick={() => act(meetings.me(m.id, person.id))}>
           <Avatar who={YOU} size={20} />
           <span>This is me</span>

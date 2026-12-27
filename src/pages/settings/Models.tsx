@@ -3,13 +3,13 @@ import { useState, type ReactNode } from "react";
 import { ContinueWithChatGpt, InBrowser, USAGE_URL, UsingPlan, useSignIn } from "../../components/ChatGpt";
 import { Down, More, Tick, Trash } from "../../components/icons";
 import { Logo } from "../../components/logos";
-import { ModelPicker, percent, Thinking, thinks, useChoose, useModelName } from "../../components/ModelPicker";
+import { ModelPicker, percent, thinks, useChoose, useModelName } from "../../components/ModelPicker";
 import { full, Moon, upTo, writes } from "../../components/Moon";
 import { AboutKey, KeyField, sends, useKey, Ways, type Way } from "../../components/Online";
 import { Fits, Swap, Tells } from "../../components/parts";
 import { Button, IconButton, Link, MenuItem, MenuLine, Popover } from "../../components/ui";
-import { api, type Account, type LocalModel, type LocalTask, type ModelRef, type Reasoning, type Settings } from "../../lib/api";
-import { doing, fitModels, localNote, recommended, size, SPEECH, TEXT, type Job } from "../../lib/catalog";
+import { api, type Account, type LocalModel, type LocalTask, type ModelRef, type Settings } from "../../lib/api";
+import { doing, fitModels, levelOf, localNote, recommended, size, SPEECH, TEXT, type Job } from "../../lib/catalog";
 import { count } from "../../lib/format";
 import { useLocal } from "../../lib/live";
 import { quick, soft } from "../../lib/move";
@@ -192,16 +192,16 @@ const PARTS: Record<Kind, Job[][]> = { speech: [["dictation"], ["meeting_speech"
 /** Its models, for each thing it does. */
 function Uses({ id, kind }: { id: Account; kind: Kind }) {
   const { settings } = useStore();
-  // Those that are done by the same model are chosen together.
+  // Those that are done in the same way are chosen together.
   const parts = PARTS[kind]
     .map((to) => to.filter((j) => doing(settings, j).provider === id))
-    .flatMap((to) => (new Set(to.map((j) => doing(settings, j).model)).size > 1 ? to.map((j) => [j]) : to.length ? [to] : []));
+    .flatMap((to) => (new Set(to.map((j) => `${doing(settings, j).model} ${levelOf(settings, j)}`)).size > 1 ? to.map((j) => [j]) : to.length ? [to] : []));
   return (
     <div className="uses">
       {parts.map((to) => (
         <div key={to.join()}>
           <span>{listed(to)}</span>
-          <ModelPicker jobs={to} value={doing(settings, to[0])} label={`Model for ${listed(to).toLowerCase()}`} only={id} />
+          <ModelPicker jobs={to} label={`Model for ${listed(to).toLowerCase()}`} only={id} />
         </div>
       ))}
       {id === "chatgpt" && <UsingPlan />}
@@ -490,18 +490,7 @@ function About({ job, children }: { job: Job; children?: string }) {
   return <span className="wrong">{value.provider === "custom" ? "The address of your server is missing." : `There is no key for ${serviceOf(value.provider)?.name} yet.`}</span>;
 }
 
-/** A model, and right beside it how much it thinks before it answers. */
-function TextModel({ job, level }: { job: Job; level: (s: Settings, v?: Reasoning) => Reasoning }) {
-  const { settings, update } = useStore();
-  const value = doing(settings, job);
-  const label = NAMES[job].toLowerCase();
-  return (
-    <>
-      {thinks(value) && <Thinking label={`Thinking for ${label}`} value={level(settings)} set={(v) => update((s) => void level(s, v))} />}
-      <ModelPicker jobs={[job]} value={value} label={`Model for ${label}`} />
-    </>
-  );
-}
+const chooses = (job: Job) => () => <ModelPicker jobs={[job]} label={`Model for ${NAMES[job].toLowerCase()}`} />;
 
 export const Models: PageOf = {
   tab: "models",
@@ -520,20 +509,19 @@ export const Models: PageOf = {
   more: "Choose a model for each task",
   rare: [
     {
-      note: "Beside a model: how much it thinks before it answers. More helps with tricky texts, but takes longer.",
       rows: {
         m_dictation: {
           name: NAMES.dictation,
           title: "Model for dictation",
           hint: <About job="dictation" />,
-          control: ({ settings: s }) => <ModelPicker jobs={["dictation"]} value={s.dictation.stt} label="Model for dictation" />,
+          control: chooses("dictation"),
           words: "model speech to text whisper",
         },
         m_meetings: {
           name: NAMES.meeting_speech,
           title: "Model for meetings",
           hint: <About job="meeting_speech" />,
-          control: ({ settings: s }) => <ModelPicker jobs={["meeting_speech"]} value={s.meetings.stt} label="Model for meetings" />,
+          control: chooses("meeting_speech"),
           words: "model speech to text diarize speakers",
         },
         m_clean: {
@@ -545,21 +533,21 @@ export const Models: PageOf = {
             ) : (
               "Turned off under Dictation."
             ),
-          control: () => <TextModel job="polish" level={(s, v) => (s.dictation.polish_reasoning = v ?? s.dictation.polish_reasoning)} />,
+          control: chooses("polish"),
           words: "model polish llm thinking reasoning effort clean-up",
         },
         m_command: {
           name: NAMES.command,
           title: "Model for commands",
           hint: <About job="command" />,
-          control: () => <TextModel job="command" level={(s, v) => (s.command.reasoning = v ?? s.command.reasoning)} />,
+          control: chooses("command"),
           words: "model llm thinking reasoning effort",
         },
         m_summary: {
           name: NAMES.meeting_text,
           title: "Model for summaries",
           hint: <About job="meeting_text">And for questions about meetings.</About>,
-          control: () => <TextModel job="meeting_text" level={(s, v) => (s.meetings.reasoning = v ?? s.meetings.reasoning)} />,
+          control: chooses("meeting_text"),
           words: "model llm record thinking reasoning effort questions",
         },
       },

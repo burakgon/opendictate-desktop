@@ -1,18 +1,17 @@
 import { useEffect, useState } from "react";
 import { Pick } from "../../components/controls";
 import { Area, Button, Dialog, Switch, Text } from "../../components/ui";
-import { meetings, type Meeting, type Template } from "../../lib/api";
+import { meetings, type Meeting } from "../../lib/api";
 import { isEnter } from "../../lib/keys";
 import { failed, say } from "../../lib/say";
-import { useStore } from "../../lib/store";
+import { useStore, useTemplates } from "../../lib/store";
 
 /** The summary again, in another form. */
 export function Rewrite({ m, onClose }: { m: Meeting; onClose: () => void }) {
   const { settings } = useStore();
-  const [templates, setTemplates] = useState<Template[]>([]);
+  const templates = useTemplates();
   const [template, setTemplate] = useState(m.template || settings.meetings.template || "auto");
   const [wishes, setWishes] = useState(m.wishes);
-  useEffect(() => void meetings.templates().then(setTemplates, failed), []);
   const start = () => {
     onClose();
     meetings.summarize(m.id, template, wishes).catch(failed);
@@ -33,8 +32,8 @@ export function Rewrite({ m, onClose }: { m: Meeting; onClose: () => void }) {
       }
     >
       <div className="asks-for">
-        <span>Kind of meeting</span>
-        <Pick label="Kind of meeting" value={template} set={setTemplate} options={templates.map((t) => ({ value: t.id, name: t.name }))} />
+        <span>Meeting type</span>
+        <Pick label="Meeting type" value={template} set={setTemplate} options={templates.map((t) => ({ value: t.id, name: t.name }))} />
       </div>
       <label className="asks-below">
         <span>Anything it should pay attention to?</span>

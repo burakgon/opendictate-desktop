@@ -3,10 +3,11 @@ import { Pairs, Pick } from "../../components/controls";
 import { HotkeyRecorder } from "../../components/HotkeyRecorder";
 import { Folder } from "../../components/icons";
 import { Area, Button, Notice } from "../../components/ui";
-import { api, meetings, type Template } from "../../lib/api";
+import { api, meetings } from "../../lib/api";
 import { LANGUAGES } from "../../lib/catalog";
-import { computer, isMac } from "../../lib/platform";
+import { computer, isLinux, isMac } from "../../lib/platform";
 import { failed } from "../../lib/say";
+import { useTemplates } from "../../lib/store";
 import { useWorld, type PageOf, type World } from "./parts";
 
 /** Whether calls can be heard on this computer. */
@@ -26,22 +27,14 @@ function Hearing() {
     );
   if (state === "unsupported")
     return (
-      <Notice title="Calls can’t be recorded here">
-        {isMac ? "That needs macOS 14.4 or later. Meetings in the room can be recorded." : "That needs parec, from the package pulseaudio-utils. Meetings in the room can be recorded without it."}
-      </Notice>
+      <Notice title="Only your microphone can be recorded here">{`To hear the others in a call, OpenDictate needs ${isMac ? "macOS 14.4 or later" : "parec, from the package pulseaudio-utils or libpulse"}.`}</Notice>
     );
   return null;
 }
 
 function TemplateOf() {
   const { settings, update } = useWorld();
-  const [templates, setTemplates] = useState<Template[]>([]);
-  const own = JSON.stringify(settings.meetings.templates);
-  useEffect(() => {
-    // Saved a moment after they were changed.
-    const id = window.setTimeout(() => meetings.templates().then(setTemplates, console.error), templates.length ? 600 : 0);
-    return () => window.clearTimeout(id);
-  }, [own]);
+  const templates = useTemplates();
   return <Pick label="Meeting type" value={settings.meetings.template} set={(v) => update((s) => void (s.meetings.template = v))} options={templates.map((t) => ({ value: t.id, name: t.name || "Untitled" }))} />;
 }
 
@@ -72,14 +65,14 @@ export const Meetings: PageOf = {
         remind: {
           name: "Ask to record when a call starts",
           hint: "Zoom, Meet, Teams and others. It never records without asking.",
-          when: () => isMac,
+          when: () => isMac || isLinux,
           on: ({ settings: s }) => s.meetings.remind,
           turn: ({ update }, v) => update((s) => void (s.meetings.remind = v)),
           words: "reminder zoom teams meet",
         },
         meetingKey: {
           name: "Shortcut to record",
-          hint: "Starts a recording like the last one, and ends it. In any app.",
+          hint: "Starts a recording, and ends it. In any app.",
           control: ({ settings: s, update, os }) => <HotkeyRecorder allowNone name="meeting" label="The shortcut to record" value={s.hotkeys.meeting} os={os} onChange={(v) => update((s) => void (s.hotkeys.meeting = v))} />,
           words: "hotkey shortcut key call",
         },
@@ -101,7 +94,6 @@ export const Meetings: PageOf = {
     {
       title: "Summaries",
       rows: {
-        template: { name: "Meeting type", hint: "You can choose another one for each meeting.", control: () => <TemplateOf />, words: "template structure" },
         written: {
           name: "Language",
           title: "Language of the summaries",
@@ -169,13 +161,14 @@ export const Meetings: PageOf = {
           ),
           words: "instructions prompt wishes always",
         },
+        template: { name: "Meeting type", hint: "It shows by itself whether it was a stand-up, an interview or something else. You can change it below the title of each meeting.", control: () => <TemplateOf />, words: "template structure kind" },
         templates: {
           name: "Your own meeting types",
           hint: ({ settings: s }) =>
             s.meetings.templates
               .map((t) => t.name)
               .filter(Boolean)
-              .join(", ") || "For meetings that need a structure of their own.",
+              .join(", ") || "For meetings that need a structure of their own. They are recognized, too.",
           fold: true,
           below: ({ settings: s, update }) => (
             <Pairs

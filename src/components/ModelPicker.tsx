@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, errorText, type LocalModel, type LocalTask, type ModelInfo, type ModelRef, type ProviderId, type Reasoning } from "../lib/api";
-import { assign, doing, localNote, modelName, size, suggestions, type Job } from "../lib/catalog";
+import { assign, doing, levelOf, localNote, modelName, setLevel, size, suggestions, type Job } from "../lib/catalog";
 import { isEnter } from "../lib/keys";
 import { useChatGpt, useLocal } from "../lib/live";
 import { useNav } from "../lib/nav";
 import { computer } from "../lib/platform";
 import { serviceOf } from "../lib/services";
 import { useStore, useUsable } from "../lib/store";
-import { Pick } from "./controls";
+import { Segments } from "./controls";
 import { Search, Tick, UpDown } from "./icons";
 import { Mark } from "./logos";
 import { full, Moon } from "./Moon";
@@ -41,22 +41,32 @@ export function useChoose(): (job: Job, model: ModelRef) => void {
 /** Whose model it is. */
 const Whose = ({ id }: { id: ProviderId }) => (id === "local" ? <Moon size={14} rows={5} goal={full()} dark={0} /> : <Mark of={id} size={14} />);
 
-/** Who does a job: a model, and where it runs. `only`: of this service. */
-export function ModelPicker({ jobs, value, label, only }: { jobs: Job[]; value: ModelRef; label: string; only?: ProviderId }) {
+/** Who does a job: a model, where it runs, and how much it thinks. `only`: of this service. */
+export function ModelPicker({ jobs, label, only }: { jobs: Job[]; label: string; only?: ProviderId }) {
+  const { settings, update } = useStore();
+  const value = doing(settings, jobs[0]);
+  const level = levelOf(settings, jobs[0]);
   const name = useModelName()(jobs[0], value);
   const choose = useChoose();
+  const thinking = level && thinks(value) ? called(level) : "";
   return (
     <Popover
       align="end"
-      most={430}
+      most={level ? 380 : 430}
       className="models"
       button={(props) => (
-        <button type="button" className={cx("pick", props["aria-expanded"] && "on")} aria-haspopup="menu" aria-label={`${label}: ${name || "nothing chosen"}`} {...props}>
+        <button type="button" className={cx("pick", props["aria-expanded"] && "on")} aria-haspopup="menu" aria-label={[`${label}: ${name || "nothing chosen"}`, thinking && `thinking: ${thinking}`].filter(Boolean).join(", ")} {...props}>
           {value.provider && !only && <Whose id={value.provider} />}
           <Swap text={name || "Choose…"} />
+          {thinking && (
+            <small>
+              <Swap text={thinking} />
+            </small>
+          )}
           <UpDown size={13} />
         </button>
       )}
+      foot={level && <Thinks model={value} value={level} set={(v) => update((s) => jobs.forEach((job) => setLevel(s, job, v)))} />}
     >
       {(close) => (
         <Models
@@ -64,7 +74,8 @@ export function ModelPicker({ jobs, value, label, only }: { jobs: Job[]; value: 
           value={value}
           only={only}
           choose={(m) => {
-            close();
+            // How much it thinks can be chosen right after it. Whoever clicks it again is done.
+            if (!level || !thinks(m) || (m.provider === value.provider && m.model === value.model)) close();
             jobs.forEach((job) => choose(job, m));
           }}
           close={close}
@@ -117,9 +128,6 @@ function Models({ job, value, only, choose, close }: { job: Job; value: ModelRef
   // Once it is where it belongs: a field that takes the focus before would scroll the page.
   useEffect(() => {
     field.current?.focus({ preventScroll: true });
-    const on = list.current?.querySelector<HTMLElement>('[aria-checked="true"]');
-    const box = list.current?.closest<HTMLElement>(".roll");
-    if (on && box) box.scrollTop = on.offsetTop - 120;
   }, []);
 
   const words = query.trim().toLowerCase();
@@ -238,29 +246,28 @@ export const percent = (m: LocalModel) => `${Math.floor((m.done / m.size) * 100)
 // ---------------------------------------------------------------------------------------------
 
 const LEVELS: { value: Reasoning; name: string; hint: string }[] = [
-  { value: "off", name: "No thinking", hint: "Answers at once" },
-  { value: "low", name: "Low thinking", hint: "Thinks briefly" },
-  { value: "medium", name: "Medium thinking", hint: "Takes its time" },
-  { value: "high", name: "High thinking", hint: "Takes longest, and most tokens" },
-  { value: "default", name: "Model’s choice", hint: "What it does by itself" },
+  { value: "off", name: "None", hint: "Answers at once" },
+  { value: "low", name: "Low", hint: "Thinks briefly" },
+  { value: "medium", name: "Medium", hint: "Takes its time" },
+  { value: "high", name: "High", hint: "Takes longest, uses most" },
+  { value: "default", name: "Auto", hint: "As the model likes" },
 ];
+const called = (level: Reasoning) => (level === "off" ? "No thinking" : LEVELS.find((l) => l.value === level)!.name);
 
 /** OpenDictate can tell the models of these three how much to think. Those of the others decide by
  *  themselves. */
 export const thinks = (m: ModelRef) => ["chatgpt", "openrouter", "openai"].includes(m.provider);
 
-function Level({ value }: { value: Reasoning }) {
-  const n = ["off", "low", "medium", "high"].indexOf(value);
+/** Below the models: how much the chosen one thinks before it answers. */
+function Thinks({ model, value, set }: { model: ModelRef; value: Reasoning; set: (v: Reasoning) => void }) {
+  const can = thinks(model);
   return (
-    <svg className="level" width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
-      {[5, 8.5, 12].map((h, i) => (
-        <rect key={h} x={0.6 + i * 4.8} y={13 - h} width="2.8" height={h} rx="1.4" opacity={i < n ? 1 : n < 0 ? 0.6 : 0.28} />
-      ))}
-    </svg>
+    <div className="effort">
+      <p>
+        <b>Thinking</b>
+        <Swap text={can ? LEVELS.find((l) => l.value === value)!.hint : model.provider ? "This model decides by itself" : ""} />
+      </p>
+      <Segments label="Thinking" value={value} set={set} options={LEVELS} disabled={!can} />
+    </div>
   );
-}
-
-/** Beside a model: how much it thinks before it answers. */
-export function Thinking({ value, set, label }: { value: Reasoning; set: (v: Reasoning) => void; label: string }) {
-  return <Pick label={label} value={value} set={set} options={LEVELS.map((l) => ({ ...l, mark: <Level value={l.value} /> }))} />;
 }

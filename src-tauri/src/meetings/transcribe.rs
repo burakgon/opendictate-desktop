@@ -42,6 +42,9 @@ pub struct Line {
     /// `None` when nobody can tell.
     pub speaker: Option<u32>,
     pub text: String,
+    /// It isn't known who, but it was at the microphone and not in the computer.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub near: bool,
 }
 
 /// A few seconds in which only one person speaks.
@@ -93,6 +96,9 @@ pub struct Transcript {
     /// Where something that sounds like speech was last heard, in seconds, whether or not
     /// anything could be made out.
     pub voices: f32,
+    /// For how many seconds there was sound at the microphone and from the computer, of what is
+    /// written down. `None`: recorded by an older version, which was told what it was.
+    pub heard: Option<(f32, f32)>,
     /// What the user has corrected, wrong and right: the same mistakes are likely to come again.
     pub corrected: Vec<(String, String)>,
     pub language: Option<String>,
@@ -105,6 +111,27 @@ impl Transcript {
     pub fn correct(&self, text: &mut String) {
         for words in &self.corrected {
             *text = rename_in(text, std::slice::from_ref(words));
+        }
+    }
+
+    /// Whether others take part through the computer. `known`: an app was seen in a call. Otherwise
+    /// it is one when enough of what is heard comes from there; a video somebody shows isn't.
+    pub fn is_call(&self, known: bool) -> bool {
+        known || self.heard.is_none_or(calls)
+    }
+
+    /// It was a call. Whoever was heard at the microphone before that was known is the user, if it
+    /// was only one.
+    pub fn settle(&mut self) {
+        let here = |s: &&Speaker| !s.me && s.same_as.is_none() && s.name.is_empty() && s.sample.as_ref().is_some_and(|v| v.track == Track::Mic);
+        let alone: Vec<u32> = self.speakers.iter().filter(here).map(|s| s.id).collect();
+        match alone[..] {
+            [] => {}
+            [one] => self.merge(one, ME),
+            _ => return,
+        }
+        for l in self.lines.iter_mut().filter(|l| l.near && l.speaker.is_none()) {
+            (l.speaker, l.near) = (Some(ME), false);
         }
     }
 
@@ -216,6 +243,7 @@ struct Said {
     start: f32,
     end: f32,
     who: Who,
+    track: Track,
     text: String,
 }
 
@@ -232,6 +260,18 @@ pub struct Piece {
     better: Vec<(u32, Sample)>,
     language: Option<String>,
     cost: f64,
+    /// See [`Transcript::heard`].
+    heard: (f32, f32),
+    /// Two tracks were recorded, and at the microphone there may be several people.
+    near: bool,
+}
+
+/// What an app has to play before it counts as a call, in seconds, and as a part of what is said
+/// at the microphone meanwhile.
+const FAR: (f32, f32) = (3.0, 0.3);
+
+fn calls((near, far): (f32, f32)) -> bool {
+    far > FAR.0 && far > near * FAR.1
 }
 
 impl Piece {
@@ -257,8 +297,11 @@ impl Piece {
                 Who::Unknown => None,
             };
             book.correct(&mut s.text);
-            book.lines.push(Line { start: s.start, end: s.end, speaker, text: s.text });
+            let near = self.near && speaker.is_none() && s.track == Track::Mic;
+            book.lines.push(Line { start: s.start, end: s.end, speaker, text: s.text, near });
         }
+        let (near, far) = book.heard.unwrap_or_default();
+        book.heard = Some((near + self.heard.0, far + self.heard.1));
         book.done = self.upto;
         book.voices = self.voices.unwrap_or(book.voices);
         book.cost += self.cost;
@@ -293,8 +336,10 @@ pub struct Scribe {
     pub terms: Arc<Vec<String>>,
     /// Where the recording is.
     pub dir: PathBuf,
-    /// The computer's sound was recorded too; the microphone is only the user.
+    /// The computer's sound was recorded too.
     pub computer: bool,
+    /// An app was in a call meanwhile, see [`Transcript::is_call`].
+    pub call: bool,
     /// Others sit next to the user in a call.
     pub company: bool,
     pub memory: Arc<Memory>,
@@ -365,13 +410,18 @@ impl Scribe {
         })
         .await??;
         let Some((range, mic, system, echo)) = prepared else { return Ok(None) };
+        let long = |found: &[Range<usize>]| secs(found.iter().map(ExactSizeIterator::len).sum());
+        let heard = (long(&mic.0), long(&system.0));
+        // In a call there is one person at the microphone.
+        let so_far = book.heard.map(|(near, far)| (near + heard.0, far + heard.1));
+        let alone = self.computer && !self.company && (self.call || so_far.is_none_or(calls));
         let voices = [&mic.0, &system.0]
             .into_iter()
             .filter(|found| found.iter().map(ExactSizeIterator::len).sum::<usize>() as f32 > (range.end - range.start) as f32 * TALK)
             .filter_map(|found| Some(secs(range.start as usize + found.last()?.end)))
             .reduce(f32::max);
 
-        let (own, others) = tokio::join!(self.listen(book, Track::Mic, mic, range.start), self.listen(book, Track::System, system, range.start));
+        let (own, others) = tokio::join!(self.listen(book, Track::Mic, alone, mic, range.start), self.listen(book, Track::System, false, system, range.start));
         let (mut own, others) = (own?, others?);
         if let Some(delay) = echo {
             own.forget_echo(&others, delay);
@@ -393,6 +443,8 @@ impl Scribe {
             better: mic.better.into_iter().chain(system.better).collect(),
             language: system.language.or(mic.language),
             cost: mic.cost + system.cost,
+            heard,
+            near: self.computer && !alone,
         };
         piece.said.sort_by(|a, b| a.start.total_cmp(&b.start));
         self.memory.clear();
@@ -400,16 +452,15 @@ impl Scribe {
     }
 
     /// Has the stretches with speech written down that were found in `audio`, which begins at
-    /// sample `from` of the recording.
-    async fn listen(&self, book: &Transcript, track: Track, (found, audio): (Vec<Range<usize>>, Vec<f32>), from: u64) -> Result<Answer> {
+    /// sample `from` of the recording. `alone`: there is only the user to hear.
+    async fn listen(&self, book: &Transcript, track: Track, alone: bool, (found, audio): (Vec<Range<usize>>, Vec<f32>), from: u64) -> Result<Answer> {
         let from = from as usize;
         if found.is_empty() {
             return Ok(Answer::default());
         }
-        let alone = track == Track::Mic && self.computer && !self.company;
         let can = stt::abilities(&self.http, &self.endpoint, &self.model).await.best(!alone);
         if can == Detail::Text {
-            return self.listen_bit_by_bit(track, &audio, found, from).await;
+            return self.listen_bit_by_bit(track, alone, &audio, found, from).await;
         }
         let split = !alone && can == Detail::Speakers;
         let mut clip = Clip::default();
@@ -432,7 +483,7 @@ impl Scribe {
         let heard = self.transcribe(&clip, split).await?;
         if heard.spoken.is_empty() && !heard.text.is_empty() {
             // The model can't tell the time after all.
-            return self.listen_bit_by_bit(track, &audio, found, from).await;
+            return self.listen_bit_by_bit(track, alone, &audio, found, from).await;
         }
         Ok(Answer { heard, clip, known, track: Some(track), only: alone.then_some(ME), done: None })
     }
@@ -457,11 +508,8 @@ impl Scribe {
     }
 
     /// For models that return nothing but text: short clips, so that we know when it was said.
-    async fn listen_bit_by_bit(&self, track: Track, audio: &[f32], found: Vec<Range<usize>>, from: usize) -> Result<Answer> {
-        let who = match track {
-            Track::Mic if self.computer && !self.company => Who::Known(ME),
-            _ => Who::Unknown,
-        };
+    async fn listen_bit_by_bit(&self, track: Track, alone: bool, audio: &[f32], found: Vec<Range<usize>>, from: usize) -> Result<Answer> {
+        let who = if alone { Who::Known(ME) } else { Who::Unknown };
         let mut piece = Piece::default();
         let groups = group(audio, found);
         for batch in groups.chunks(4) {
@@ -476,7 +524,7 @@ impl Scribe {
                 piece.language = piece.language.or(heard.language);
                 let (first, last) = (&ranges[0], &ranges[ranges.len() - 1]);
                 if !heard.text.is_empty() {
-                    piece.said.push(Said { start: secs(from + first.start), end: secs(from + last.end), who, text: heard.text });
+                    piece.said.push(Said { start: secs(from + first.start), end: secs(from + last.end), who, track, text: heard.text });
                 }
             }
         }
@@ -605,17 +653,21 @@ fn understand(heard: Heard, clip: &Clip, known: &[u32], track: Track, only: Opti
         names.entry(voice).or_insert(Who::Known(known[part]));
     }
 
-    let mut lines = lines(rest, clip, heard.words);
+    let mut lines = lines(rest, clip, heard.words, track);
     let mut piece = Piece { cost: heard.cost, language: heard.language, ..Default::default() };
+    // The clearest seconds of a voice: a long line, from its beginning.
+    let sample_of = |l: &Said| Sample { track, start: l.start, end: l.end.min(l.start + VOICE.end) };
     if let Some(id) = only {
+        // Should others come to sit there, it is known who this is.
+        let clearest = lines.iter().map(|(l, _)| sample_of(l)).filter(|s| s.secs() >= VOICE.start).max_by(|a, b| a.secs().total_cmp(&b.secs()));
+        piece.better = clearest.map(|s| (id, s)).into_iter().collect();
         piece.said = lines.into_iter().map(|(l, _)| Said { who: Who::Known(id), ..l }).collect();
         return piece;
     }
-    // The clearest seconds of every voice: a long line, from its beginning.
     let mut best: HashMap<String, Sample> = HashMap::new();
     for (l, voice) in &lines {
         let Some(voice) = voice else { continue };
-        let sample = Sample { track, start: l.start, end: l.end.min(l.start + VOICE.end) };
+        let sample = sample_of(l);
         if sample.secs() >= VOICE.start && best.get(voice).is_none_or(|b| sample.secs() > b.secs() + 0.5) {
             best.insert(voice.clone(), sample);
         }
@@ -670,7 +722,7 @@ fn ends_sentence(text: &str) -> bool {
 
 /// Puts words together into lines, with times in the recording: a new line starts with another
 /// voice, after a pause, and at the end of a sentence once it is long enough to stand alone.
-fn lines(spoken: Vec<Spoken>, clip: &Clip, words: bool) -> Vec<(Said, Option<String>)> {
+fn lines(spoken: Vec<Spoken>, clip: &Clip, words: bool, track: Track) -> Vec<(Said, Option<String>)> {
     let mut out: Vec<(Said, Option<String>)> = Vec::new();
     for s in spoken {
         let (start, end) = clip.stretch(s.start, s.end);
@@ -686,7 +738,7 @@ fn lines(spoken: Vec<Spoken>, clip: &Clip, words: bool) -> Vec<(Said, Option<Str
                 continue;
             }
         }
-        out.push((Said { start, end: end.max(start), who: Who::Unknown, text: s.text }, s.voice));
+        out.push((Said { start, end: end.max(start), who: Who::Unknown, track, text: s.text }, s.voice));
     }
     out
 }
@@ -785,6 +837,28 @@ mod tests {
         assert_eq!((labels[&1].as_str(), labels[&3].as_str()), ("Speaker 1", "Speaker 3"));
     }
 
+    #[test]
+    fn whoever_waited_for_the_call_is_the_user() {
+        let sample = |track| Some(Sample { track, start: 0.0, end: 4.0 });
+        let near = Line { near: true, ..Default::default() };
+        let book = |own: u32| {
+            let me = Speaker { id: ME, me: true, ..Default::default() };
+            let here = (1..=own).map(|id| Speaker { id, sample: sample(Track::Mic), ..Default::default() });
+            let there = Speaker { id: 9, sample: sample(Track::System), ..Default::default() };
+            Transcript { speakers: [me].into_iter().chain(here).chain([there]).collect(), lines: vec![near.clone(), Line::default()], ..Default::default() }
+        };
+        for (own, user) in [(0, Some(ME)), (1, Some(ME)), (2, None)] {
+            let mut t = book(own);
+            t.settle();
+            assert_eq!(t.lines.iter().map(|l| l.speaker).collect::<Vec<_>>(), [user, None], "{own} at the microphone");
+            assert_eq!(t.person(1).map(|p| p.id), [None, Some(ME), Some(1)][own as usize]);
+        }
+        // An older meeting was a call when both sides were recorded.
+        let heard = |near, far| Transcript { heard: Some((near, far)), ..Default::default() };
+        assert!(Transcript::default().is_call(false) && heard(0.0, 0.0).is_call(true) && heard(60.0, 40.0).is_call(false));
+        assert!(!heard(0.0, 0.0).is_call(false) && !heard(60.0, 10.0).is_call(false) && !heard(1.0, 2.0).is_call(false));
+    }
+
     /// The model splits Ada's sample between two numbers, one of which is Bob's.
     #[test]
     fn everyone_gets_a_voice_of_their_own() {
@@ -812,7 +886,7 @@ mod tests {
         let pcm: Vec<u8> = (0..samples(400.0)).flat_map(|i| (if secs(i) % 10.0 < 9.0 { (i as f32 * 0.4).sin() * 6000.0 } else { 0.0 } as i16).to_le_bytes()).collect();
         std::fs::write(Track::Mic.path(&dir), pcm).unwrap();
         let endpoint = Arc::new(Endpoint { info: crate::providers::info("custom").unwrap(), base_url: String::new(), api_key: String::new() });
-        let scribe = Scribe { http: crate::providers::client(), endpoint, model: String::new(), language: None, terms: Arc::default(), dir: dir.clone(), computer: false, company: false, memory: Arc::default() };
+        let scribe = Scribe { http: crate::providers::client(), endpoint, model: String::new(), language: None, terms: Arc::default(), dir: dir.clone(), computer: false, call: false, company: false, memory: Arc::default() };
         let next = |first: bool, available: f32, ended: bool| scribe.cut(0, first, samples(available) as u64, ended).map(|r| secs(r.end as usize));
         assert!(next(true, 57.0, false).is_none() && next(false, 165.0, false).is_none());
         let end = next(true, 59.0, false).unwrap();
@@ -874,7 +948,7 @@ mod tests {
 
     #[test]
     fn the_print_shows_who_speaks_when() {
-        let line = |start: f32, end: f32, speaker: Option<u32>| Line { start, end, speaker, text: "x".into() };
+        let line = |start: f32, end: f32, speaker: Option<u32>| Line { start, end, speaker, text: "x".into(), ..Default::default() };
         let person = |id: u32| Speaker { id, me: id == ME, ..Default::default() };
         let mut book = Transcript { speakers: (0..=10).map(person).collect(), ..Default::default() };
         assert_eq!(book.print(60.0), "");
@@ -908,7 +982,7 @@ mod tests {
         clip.add(&tone(60.0), 0);
         let mut words: Vec<Spoken> = (0..30).map(|i| word(if i % 5 == 4 { "end." } else { "word" }, i as f32 * 0.5, "a")).collect();
         words.push(word("Later.", 20.0, "a"));
-        let lines: Vec<String> = lines(words, &clip, true).into_iter().map(|(l, _)| l.text).collect();
+        let lines: Vec<String> = lines(words, &clip, true, Track::Mic).into_iter().map(|(l, _)| l.text).collect();
         assert_eq!(lines.len(), 3, "{lines:?}");
         assert!(lines[0].ends_with("end."));
         assert_eq!(lines[2], "Later.");
@@ -916,7 +990,7 @@ mod tests {
 
     #[test]
     fn echoes_are_dropped() {
-        let say = |start: f32, text: &str| Said { start, end: start + 3.0, who: Who::Unknown, text: text.into() };
+        let say = |start: f32, text: &str| Said { start, end: start + 3.0, who: Who::Unknown, track: Track::Mic, text: text.into() };
         let others = [say(10.0, "The release moves to the end of January."), say(20.0, "Yes.")];
         let own = vec![say(10.3, "release moves to the end of January"), say(14.5, "I will tell the customers about it"), say(20.2, "Yes."), say(40.0, "The release moves to the end of January.")];
         let left: Vec<f32> = without_echo(own, &others).iter().map(|l| l.start).collect();

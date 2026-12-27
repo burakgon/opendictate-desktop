@@ -233,6 +233,7 @@ export interface Opener {
 export function Popover({
   button,
   children,
+  foot,
   align = "start",
   most = 340,
   className,
@@ -240,6 +241,8 @@ export function Popover({
 }: {
   button: (props: Opener) => ReactNode;
   children: (close: () => void) => ReactNode;
+  /** What stays in sight below it. */
+  foot?: ReactNode;
   align?: "start" | "end";
   /** How tall it may get before it scrolls. */
   most?: number;
@@ -292,11 +295,11 @@ export function Popover({
   const placed = !!place;
   useEffect(() => {
     const box = roll.current;
-    if (!placed || !box || box.contains(document.activeElement)) return;
+    if (!placed || !box) return;
     const on = box.querySelector<HTMLElement>('[aria-checked="true"]') ?? box.querySelector<HTMLElement>("button");
     if (!on) return;
-    box.scrollTop = on.offsetTop - 90;
-    on.focus({ preventScroll: true });
+    box.scrollTop += on.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight * 0.4;
+    if (!box.contains(document.activeElement)) on.focus({ preventScroll: true });
   }, [placed]);
 
   useEffect(() => {
@@ -354,6 +357,7 @@ export function Popover({
               <div ref={roll} className="roll" style={place ? { height: place.room } : undefined}>
                 <div>{children(close)}</div>
               </div>
+              {foot}
             </motion.div>
           )}
         </AnimatePresence>,

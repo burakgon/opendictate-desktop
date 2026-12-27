@@ -239,6 +239,11 @@ export const full =
   (colour?: string): Goal =>
   () => ({ v: 1, colour });
 export const none: Goal = () => ({ v: 0, a: 0 });
+/** It could go on at any moment. */
+export const rests =
+  (colour?: string): Goal =>
+  (i, n) =>
+    breathes(colour)(i, n, 0.7);
 /** Somebody breathes. */
 export const breathes =
   (colour?: string): Goal =>

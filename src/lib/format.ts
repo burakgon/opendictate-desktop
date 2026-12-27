@@ -2,6 +2,15 @@
 
 const DAY = 24 * 3600 * 1000;
 
+/** Writes dates in one way. Making it takes long, so each is made once and not for every row of a list. */
+const as = (o: Intl.DateTimeFormatOptions, locale: string | undefined = "en-GB") => new Intl.DateTimeFormat(locale, o);
+const WEEKDAY = as({ weekday: "long" });
+const THIS_YEAR = as({ weekday: "short", day: "numeric", month: "short" });
+const OTHER_YEAR = as({ day: "numeric", month: "short", year: "numeric" });
+const LONG = as({ weekday: "short", day: "numeric", month: "long" });
+const LONG_YEAR = as({ day: "numeric", month: "long", year: "numeric" });
+const TIME = as({ hour: "numeric", minute: "2-digit" }, undefined);
+
 function midnight(ms: number): number {
   return new Date(ms).setHours(0, 0, 0, 0);
 }
@@ -12,20 +21,19 @@ export function day(ms: number, now = Date.now()): string {
   const d = new Date(ms);
   if (ago === 0) return "Today";
   if (ago === 1) return "Yesterday";
-  if (ago > 1 && ago < 7) return d.toLocaleDateString("en-GB", { weekday: "long" });
-  if (d.getFullYear() === new Date(now).getFullYear()) return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
-  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  if (ago > 1 && ago < 7) return WEEKDAY.format(d);
+  return d.getFullYear() === new Date(now).getFullYear() ? THIS_YEAR.format(d).replace(",", "") : OTHER_YEAR.format(d);
 }
 
 /** For a page about that day: "Mon 14 December", "14 December 2025". */
 export function longDay(ms: number, now = Date.now()): string {
   const same = new Date(ms).getFullYear() === new Date(now).getFullYear();
-  return new Date(ms).toLocaleDateString("en-GB", same ? { weekday: "short", day: "numeric", month: "long" } : { day: "numeric", month: "long", year: "numeric" }).replace(",", "");
+  return (same ? LONG : LONG_YEAR).format(new Date(ms)).replace(",", "");
 }
 
 /** The time of day, as the user's system writes it. */
 export function time(ms: number): string {
-  return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return TIME.format(new Date(ms));
 }
 
 /** A place in a recording: "4:07", "1:12:30". */

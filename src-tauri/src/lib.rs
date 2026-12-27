@@ -21,6 +21,8 @@ mod outside;
 mod overlay;
 mod platform;
 mod providers;
+#[cfg(target_os = "windows")]
+mod registry;
 mod settings;
 #[cfg(test)]
 mod testing;
@@ -56,7 +58,8 @@ Commands (sent to the running instance; it is started if needed):
   cancel               Cancel recording / processing
   retry                Retry the last recording whose transcription failed
   action <id>          Apply a quick action to the selected text (e.g. `action fix`)
-  meeting [what]       Record a meeting, or end it: call, room, stop, pause, resume, mute, unmute
+  meeting [what]       Record a meeting, or end it: start, stop, pause, resume, mute, unmute;
+                       room records only the microphone
   show [page]          Open the main window (meetings, dictations, settings, shortcuts, microphone,
                        dictation, commands, meeting-settings, models, general)
   update               Install the latest version (macOS, Windows, AppImage) and restart
@@ -283,7 +286,7 @@ pub fn run() {
                 }
             });
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(not(target_os = "windows"))]
         meetings::calls::watch(&handle);
 
         let hidden = current.onboarded && (args.iter().any(|a| a == "--hidden") || current.general.start_hidden);
@@ -365,6 +368,8 @@ pub fn run() {
             meetings::commands::meeting_templates,
             meetings::commands::meeting_now,
             meetings::commands::meeting_start,
+            meetings::commands::meeting_tell_apart,
+            meetings::commands::meeting_listen_again,
             meetings::commands::meeting_stop,
             meetings::commands::meeting_pause,
             meetings::commands::meeting_mute,
