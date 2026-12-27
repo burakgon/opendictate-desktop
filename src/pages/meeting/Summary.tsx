@@ -168,6 +168,9 @@ function Ring({ done, fixed, onClick }: { done: boolean; fixed: boolean; onClick
 /** Who a thing to do belongs to, and getting rid of it. */
 function Owner({ m, cast, owner, onChange, onDelete }: { m: Meeting; cast: Cast[]; owner: string | null; onChange: (name: string | null) => void; onDelete: () => void }) {
   const [name, setName] = useState("");
+  const people = m.speakers.map((s, i) => ({ label: s.label, who: cast[i] }));
+  // Also when they only listened, or when nobody knows which voice is theirs.
+  if (!cast.some((c) => c.me)) people.unshift({ label: m.me ?? "Me", who: YOU });
   return (
     <Popover className="names-it" align="end" button={(props) => <IconButton {...props} className="whose" label="Who does it?"><More /></IconButton>}>
       {(close) => {
@@ -183,11 +186,11 @@ function Owner({ m, cast, owner, onChange, onDelete }: { m: Meeting; cast: Cast[
             }}
           >
             <p className="hint">Who does it?</p>
-            {m.speakers.map((s, i) => (
-              <button key={s.id} type="button" role="menuitemradio" aria-checked={s.label === owner} onClick={() => choose(s.label)}>
-                <Avatar who={cast[i]} size={20} />
-                <span>{cast[i].name}</span>
-                {s.label === owner && <Tick size={14} />}
+            {people.map(({ label, who }, i) => (
+              <button key={i} type="button" role="menuitemradio" aria-checked={label === owner} onClick={() => choose(label)}>
+                <Avatar who={who} size={20} />
+                <span>{who.name}</span>
+                {label === owner && <Tick size={14} />}
               </button>
             ))}
             {owner && (
@@ -240,7 +243,7 @@ export function Summary({ m, change, onShow }: { m: Meeting; change: Change; onS
   /** Also those who weren't there, and the user when they only listened. */
   const castFor = (owner: string | null): Cast => {
     if (owner === null) return { ...SOMEONE, name: "Nobody yet" };
-    return cast[placeOf(owner)] ?? (owner === m.me ? YOU : castOf([...m.speakers, { label: owner, known: true, me: false }])[m.speakers.length]);
+    return cast[placeOf(owner)] ?? (owner === m.me || owner === "Me" ? YOU : castOf([...m.speakers, { label: owner, known: true, me: false }])[m.speakers.length]);
   };
   const owners = [...new Set((s?.actions ?? []).map((a) => a.owner))].sort((a, b) => Number(castFor(b).me) - Number(castFor(a).me) || Number(a === null) - Number(b === null));
   const [sel, setSel] = useState<string | null | undefined>(undefined);

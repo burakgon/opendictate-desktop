@@ -763,6 +763,12 @@ fn read(v: &Value, t: &Transcript, labels: &HashMap<u32, String>, noted: bool) -
             }
         }
     }
+    // The model was told that "Me" is the user, and may say so where they are called by their name.
+    if let Some(me) = t.speakers.iter().find(|s| s.me).filter(|s| !s.name.is_empty()) {
+        for a in summary.actions.iter_mut().filter(|a| a.owner.as_deref() == Some("Me")) {
+            a.owner = Some(me.label());
+        }
+    }
     Written { title, kind: text(&v["kind"]), summary, names }
 }
 
@@ -849,6 +855,19 @@ mod tests {
         let t = transcript();
         let v = json!({ "overview": "x", "speakers": [{ "label": "Speaker 1", "name": "Ada" }, { "label": "Speaker 2", "name": "Ada" }, { "label": "Me", "name": "Grace" }] });
         assert_eq!(read(&v, &t, &t.labels(), false).names, [(1, "Ada".to_string()), (0, "Grace".to_string())]);
+    }
+
+    #[test]
+    fn me_is_the_user_by_any_name() {
+        let v = json!({ "overview": "x", "actions": [{ "task": "Send it", "owner": "Me" }] });
+        let owner = |t: &Transcript| read(&v, t, &t.labels(), true).summary.actions.remove(0).owner.unwrap();
+        let mut t = transcript();
+        assert_eq!(owner(&t), "Me");
+        t.speakers[0].name = "Grace".into();
+        assert_eq!(owner(&t), "Grace");
+        // In a room nobody knows which voice is theirs.
+        t.speakers.remove(0);
+        assert_eq!(owner(&t), "Me");
     }
 
     #[test]
