@@ -473,7 +473,8 @@ impl Updates {
         let rested = engine.used().is_none_or(|at| now_ms().abs_diff(at) > REST);
         // A recording that couldn't be written down is only kept until OpenDictate ends.
         let idle = !engine.busy() && !engine.can_retry() && !meetings.recording() && !meetings.answering() && !meetings.at_work() && !crate::local::at_work();
-        onboarded && rested && idle && !in_sight(&self.app)
+        // Whoever was asked whether to record a call may still say yes.
+        onboarded && rested && idle && !crate::meetings::ask::asked() && !in_sight(&self.app)
     }
 }
 
