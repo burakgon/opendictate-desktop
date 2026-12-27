@@ -57,6 +57,10 @@ export function Try({ first }: { first?: boolean }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const down = usePressed(s.hotkeys.dictate);
   const on = status?.phase === "recording" ? (status.mode === "command" ? "command" : true) : false;
+  // Without the permission to type, a text is only copied. In here it can appear all the same.
+  useEvent<HistoryEntry | null>("od://history", (e) => {
+    if (e && !e.inserted && document.hasFocus() && document.activeElement === field.current) setText((t) => (t.trim() ? `${t.trimEnd()} ` : "") + e.text);
+  });
   const tap = () => {
     field.current?.focus();
     api.trigger("dictate").catch(failed);
