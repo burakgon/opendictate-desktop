@@ -194,11 +194,11 @@ export function Dictations({ find }: { find?: string }) {
         <motion.header className="title" {...rise(0)}>
           <div>
             <h1>Dictation</h1>
-            {!!stats?.words && (
-              <p className="about">
-                {count(stats.words, "word")} so far{saved > 600 && `, about ${length(saved)} faster than typing them`}
-              </p>
-            )}
+            {/* Always there: the first text would jump away under the eyes of who has just spoken it. */}
+            <p className="about">
+              {!stats ? "\u00a0" : stats.words ? `${count(stats.words, "word")} so far` : "No words yet"}
+              {saved > 600 && `, about ${length(saved)} faster than typing them`}
+            </p>
           </div>
           {can &&
             (query === null ? (
