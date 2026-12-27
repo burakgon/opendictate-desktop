@@ -566,10 +566,12 @@ async function dictate(mode: Status["mode"]) {
   tell({ phase: "processing", mode, step: "polishing" });
   await wait(600);
   tell({ phase: "processing", mode, step: "inserting" });
-  if (document.activeElement?.matches("textarea, input")) document.execCommand("insertText", false, `${text} `);
-  history = [said(100 + turn, 0, text, "OpenDictate", { ts: Date.now(), transcript }), ...history];
-  emit("od://history", null);
-  tell({ phase: "done", mode, preview: text });
+  const { os, accessibility, uinput_access } = system.environment;
+  const inserted = os === "macos" ? accessibility : os !== "linux" || uinput_access;
+  if (inserted && document.activeElement?.matches("textarea, input")) document.execCommand("insertText", false, `${text} `);
+  history = [said(100 + turn, 0, text, "OpenDictate", { ts: Date.now(), transcript, inserted }), ...history];
+  emit("od://history", history[0]);
+  tell({ phase: "done", mode, preview: text, message: inserted ? "Inserted" : "Copied to clipboard" });
   await wait(1400);
   if (!dictating) tell({ phase: "idle" });
 }
