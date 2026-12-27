@@ -53,7 +53,8 @@ function Names({ m, who, part, close }: { m: Meeting; who: number; part?: [numbe
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (person) name(changed && offers[0]?.toLowerCase() !== typed && offers.length === 1 ? offers[0] : text);
+        // As it is written elsewhere, if it is known. Otherwise just as it was typed.
+        if (person) name(offers.find((n) => n.toLowerCase() === typed) ?? text);
       }}
     >
       {person && !person.known && !person.me && said && (
@@ -84,7 +85,8 @@ function Names({ m, who, part, close }: { m: Meeting; who: number; part?: [numbe
         </button>
       )}
       {same && <p className="hint">{same} is here already. The two become one person.</p>}
-      {person && !person.me && !m.speakers.some((s) => s.me) && (
+      {/* In a call the user has a track of their own, unless several people sit there. */}
+      {person && !person.me && (m.kind !== "computer" || m.company) && (
         <button type="button" role="menuitem" onClick={() => act(meetings.me(m.id, person.id))}>
           <Avatar who={YOU} size={20} />
           <span>This is me</span>
