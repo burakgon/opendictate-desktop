@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
-import { Area, Button, Notice, Pick, Toggle } from "../../components/ui";
-import { api, errorText, meetings, type Template } from "../../lib/api";
+import { Pairs, Pick } from "../../components/controls";
+import { HotkeyRecorder } from "../../components/HotkeyRecorder";
+import { Folder } from "../../components/icons";
+import { Area, Button, Notice } from "../../components/ui";
+import { api, meetings, type Template } from "../../lib/api";
 import { LANGUAGES } from "../../lib/catalog";
 import { computer, isMac } from "../../lib/platform";
-import { Pairs, useWorld, type PageOf } from "./parts";
+import { failed } from "../../lib/say";
+import { useWorld, type PageOf, type World } from "./parts";
 
 /** Whether calls can be heard on this computer. */
 function Hearing() {
@@ -16,7 +20,7 @@ function Hearing() {
   }, []);
   if (state === "denied")
     return (
-      <Notice title="OpenDictate may not hear what this Mac plays" action={<Button onClick={() => api.openPrivacySettings("system_audio")}>Open System Settings</Button>}>
+      <Notice title="OpenDictate may not hear what this Mac plays" action={<Button onClick={() => api.openPrivacySettings("system_audio").catch(failed)}>Open System Settings</Button>}>
         In a call it would only record you. Allow it under Screen & System Audio Recording.
       </Notice>
     );
@@ -38,103 +42,135 @@ function TemplateOf() {
     const id = window.setTimeout(() => meetings.templates().then(setTemplates, console.error), templates.length ? 600 : 0);
     return () => window.clearTimeout(id);
   }, [own]);
-  const value = settings.meetings.template;
-  return (
-    <Pick
-      label="Template"
-      value={value}
-      onChange={(v) => update((s) => void (s.meetings.template = v))}
-      shown={templates.find((t) => t.id === value)?.name || (templates.length ? "Untitled" : "")}
-      options={templates.map((t) => ({ value: t.id, label: t.name || "Untitled" }))}
-    />
-  );
+  return <Pick label="Meeting type" value={settings.meetings.template} set={(v) => update((s) => void (s.meetings.template = v))} options={templates.map((t) => ({ value: t.id, name: t.name || "Untitled" }))} />;
 }
 
-function Folder() {
-  const { settings, update } = useWorld();
-  const { folder } = settings.meetings;
-  const pick = async () => {
-    try {
-      const chosen = await api.pickFolder(folder);
-      if (chosen) update((s) => void (s.meetings.folder = chosen));
-    } catch (e) {
-      console.error(errorText(e));
-    }
-  };
-  if (!folder) return <Button onClick={pick}>Choose a folder…</Button>;
-  return (
-    <>
-      <span className="path selectable" title={folder}>
-        {folder}
-      </span>
-      <Button onClick={pick}>Change…</Button>
-      <Button onClick={() => update((s) => void (s.meetings.folder = ""))}>Don’t save</Button>
-    </>
-  );
+async function pick({ settings, update }: World) {
+  try {
+    const chosen = await api.pickFolder(settings.meetings.folder);
+    if (chosen) update((s) => void (s.meetings.folder = chosen));
+  } catch (e) {
+    failed(e);
+  }
 }
 
 const KEEP = [
-  { value: "0", label: "Until it is written down" },
-  { value: "7", label: "For a week" },
-  { value: "30", label: "For 30 days" },
-  { value: "90", label: "For 90 days" },
-  { value: "forever", label: "Until I delete it" },
+  { value: "0", name: "Until transcribed" },
+  { value: "7", name: "1 week" },
+  { value: "30", name: "30 days" },
+  { value: "90", name: "90 days" },
+  { value: "forever", name: "Forever" },
 ];
-const kept = (days: number | null) => (days === null ? "forever" : String(days));
+const QUIET = [5, 10, 15, 30, 60];
 
 export const Meetings: PageOf = {
   tab: "meetings",
-  name: "Meetings",
-  state: ({ settings: s }) => {
-    const days = s.meetings.keep_audio_days;
-    if (days === 0) return "Sound is not kept";
-    return days === null ? "Sound is kept" : `Sound kept ${KEEP.find((k) => k.value === kept(days))?.label.toLowerCase() ?? `for ${days} days`}`;
-  },
   notices: () => <Hearing />,
   cards: [
     {
-      title: "Recording",
       rows: {
         remind: {
-          name: "Ask whether to record when a call begins",
-          hint: "Only looks at which app uses the microphone, not at what is said.",
+          name: "Ask to record when a call starts",
+          hint: "Zoom, Meet, Teams and others. It never records without asking.",
           when: () => isMac,
-          control: ({ settings: s, update }) => <Toggle label="Reminder" checked={s.meetings.remind} onChange={(v) => update((s) => void (s.meetings.remind = v))} />,
+          on: ({ settings: s }) => s.meetings.remind,
+          turn: ({ update }, v) => update((s) => void (s.meetings.remind = v)),
           words: "reminder zoom teams meet",
         },
+        meetingKey: {
+          name: "Shortcut to record",
+          hint: "Starts a recording like the last one, and ends it. In any app.",
+          control: ({ settings: s, update, os }) => <HotkeyRecorder allowNone name="meeting" label="The shortcut to record" value={s.hotkeys.meeting} os={os} onChange={(v) => update((s) => void (s.hotkeys.meeting = v))} />,
+          words: "hotkey shortcut key call",
+        },
         quiet: {
-          name: "End by itself",
+          name: "Stop automatically",
+          hint: "When nobody has spoken for this long.",
           control: ({ settings: s, update }) => (
             <Pick
-              label="End by itself"
+              label="Stop automatically"
               value={String(s.meetings.quiet_minutes)}
-              onChange={(v) => update((s) => void (s.meetings.quiet_minutes = Number(v)))}
-              options={[...[5, 10, 15, 30, 60].map((n) => ({ value: String(n), label: `After ${n} minutes without a word` })), { value: "0", label: "Never" }]}
+              set={(v) => update((s) => void (s.meetings.quiet_minutes = Number(v)))}
+              options={[...QUIET.map((n) => ({ value: String(n), name: `${n} minutes` })), { value: "0", name: "Never" }]}
             />
           ),
-          words: "silence stop automatic",
+          words: "silence stop automatic end by itself",
         },
       },
     },
     {
-      title: "Summary",
+      title: "Summaries",
       rows: {
+        template: { name: "Meeting type", hint: "You can choose another one for each meeting.", control: () => <TemplateOf />, words: "template structure" },
         written: {
-          name: "Written in",
+          name: "Language",
+          title: "Language of the summaries",
           control: ({ settings: s, update }) => (
             <Pick
-              label="The language of summaries"
+              label="Language of the summaries"
               value={s.meetings.record_language}
-              onChange={(v) => update((s) => void (s.meetings.record_language = v))}
-              options={[{ value: "", label: "The language of the meeting" }, ...LANGUAGES.filter((l) => l.code !== "auto").map((l) => ({ value: l.name, label: l.name }))]}
+              set={(v) => update((s) => void (s.meetings.record_language = v))}
+              options={[{ value: "", name: "Same as the meeting" }, ...LANGUAGES.filter((l) => l.code !== "auto").map((l) => ({ value: l.name, name: l.name }))]}
             />
           ),
           words: "language translate summary",
           options: LANGUAGES.map((l) => l.name),
         },
-        template: { name: "Template", hint: "You can choose another one for each meeting.", control: () => <TemplateOf />, words: "structure" },
+        check: {
+          name: "Double-check summaries",
+          hint: "Finds what is wrong or missing. Takes a little longer, and about twice as many tokens.",
+          on: ({ settings: s }) => s.meetings.check,
+          turn: ({ update }, v) => update((s) => void (s.meetings.check = v)),
+          words: "second look verify check",
+        },
+      },
+    },
+    {
+      title: "Storage",
+      rows: {
+        keep: {
+          name: "Keep recordings",
+          hint: `Only on this ${computer}. The transcript always stays.`,
+          control: ({ settings: s, update }) => (
+            <Pick
+              label="Keep recordings"
+              value={s.meetings.keep_audio_days === null ? "forever" : String(s.meetings.keep_audio_days)}
+              set={(v) => update((s) => void (s.meetings.keep_audio_days = v === "forever" ? null : Number(v)))}
+              options={KEEP}
+            />
+          ),
+          words: "audio sound recording delete storage days privacy",
+        },
+        folder: {
+          name: "Save a copy in a folder",
+          hint: "Every meeting as a Markdown file, for Obsidian and other apps. It follows what you change here, until you change the file itself.",
+          on: ({ settings: s }) => !!s.meetings.folder,
+          turn: (w, v) => (v ? pick(w) : w.update((s) => void (s.meetings.folder = ""))),
+          below: (w) =>
+            w.settings.meetings.folder && (
+              <button type="button" className="where" onClick={() => pick(w)}>
+                <Folder /> <bdi title={w.settings.meetings.folder}>{w.settings.meetings.folder}</bdi> <span>Change…</span>
+              </button>
+            ),
+          words: "export markdown obsidian save",
+        },
+      },
+    },
+  ],
+  rare: [
+    {
+      rows: {
+        always: {
+          name: "Wishes for every summary",
+          below: ({ settings: s, update }) => (
+            <div className="writes-in">
+              <Area minRows={2} value={s.meetings.instructions} placeholder="Keep it short. Always name the customer." aria-label="Wishes for every summary" onChange={(e) => update((s) => void (s.meetings.instructions = e.target.value))} />
+            </div>
+          ),
+          words: "instructions prompt wishes always",
+        },
         templates: {
-          name: "Your own templates",
+          name: "Your own meeting types",
           hint: ({ settings: s }) =>
             s.meetings.templates
               .map((t) => t.name)
@@ -146,9 +182,9 @@ export const Meetings: PageOf = {
               long
               list={s.meetings.templates}
               get={(t) => [t.name, t.prompt]}
-              set={(i, which, v) => update((s) => void (s.meetings.templates[i][which ? "prompt" : "name"] = v))}
+              put={(i, which, v) => update((s) => void (s.meetings.templates[i][which ? "prompt" : "name"] = v))}
               names={["Name", "Which topics there should be, and what matters"]}
-              add="Add a template"
+              add="Add a meeting type"
               onAdd={() => update((s) => void s.meetings.templates.push({ id: `own-${Date.now().toString(36)}`, name: "", prompt: "" }))}
               onRemove={(i) =>
                 update((s) => {
@@ -158,40 +194,7 @@ export const Meetings: PageOf = {
               }
             />
           ),
-          words: "structure custom",
-        },
-        always: {
-          name: "For every summary",
-          wide: true,
-          control: ({ settings: s, update }) => (
-            <Area minRows={2} value={s.meetings.instructions} placeholder="Keep it short. Always name the customer." aria-label="Wishes for every summary" onChange={(e) => update((s) => void (s.meetings.instructions = e.target.value))} />
-          ),
-          words: "instructions prompt wishes always",
-        },
-        check: {
-          name: "Check it against what was said",
-          hint: "Finds what is wrong or missing. Takes a little longer and about twice as many tokens.",
-          control: ({ settings: s, update }) => <Toggle label="Check every summary" checked={s.meetings.check} onChange={(v) => update((s) => void (s.meetings.check = v))} />,
-          words: "second look verify",
-        },
-      },
-    },
-    {
-      title: "What is kept",
-      rows: {
-        keep: {
-          name: "The sound",
-          hint: `It stays on this ${computer}. Without it, you can’t listen to a passage again.`,
-          control: ({ settings: s, update }) => (
-            <Pick label="Keep the sound" value={kept(s.meetings.keep_audio_days)} onChange={(v) => update((s) => void (s.meetings.keep_audio_days = v === "forever" ? null : Number(v)))} options={KEEP} />
-          ),
-          words: "audio recording delete storage days privacy",
-        },
-        folder: {
-          name: "A copy in a folder",
-          hint: "A Markdown file for each meeting, for Obsidian and the like. It follows what you change here, until you change the file itself.",
-          control: () => <Folder />,
-          words: "export markdown obsidian save",
+          words: "template structure custom",
         },
       },
     },

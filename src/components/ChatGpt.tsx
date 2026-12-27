@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { api, errorText, type Settings } from "../lib/api";
 import { useChatGpt } from "../lib/live";
+import { say } from "../lib/say";
 import { useStore } from "../lib/store";
-import { OpenAi } from "./icons";
-import { Button, Dialog, Link, Toggle, useSay } from "./ui";
+import { Toggle } from "./controls";
+import { Mark } from "./logos";
+import { Swap } from "./parts";
+import { Button, cx, Dialog, Link } from "./ui";
 
 export const USAGE_URL = "https://chatgpt.com/settings/usage";
 
@@ -14,7 +17,6 @@ const GOOD = "gpt-6.2-sol";
 /** Signs in through the browser. `busy` while the user is there. */
 export function useSignIn() {
   const status = useChatGpt();
-  const say = useSay();
   const signIn = async (account?: string) => {
     try {
       await api.chatgptSignIn(account);
@@ -31,33 +33,30 @@ export function useSignIn() {
 /** What the user does next is in the browser. */
 export function InBrowser() {
   return (
-    <span className="fine">
-      Go on in your browser.
-      <Link onClick={() => api.chatgptCancel()}>Cancel</Link>
+    <span className="in-browser">
+      Go on in your browser <Link onClick={() => api.chatgptCancel()}>Cancel</Link>
     </span>
   );
 }
 
-/** The button OpenAI asks apps to use. */
-export function ContinueWithChatGpt() {
+/** The button OpenAI asks apps to use. `push`: it is what the page is about. `text`: it is one of
+ *  several ways. `bare`: the mark is beside it already. */
+export function ContinueWithChatGpt({ push, text, bare }: { push?: boolean; text?: boolean; bare?: boolean }) {
   const { signIn, busy } = useSignIn();
   return (
-    <>
-      <button type="button" className="chatgpt" disabled={busy} onClick={() => signIn()}>
-        <OpenAi size={17} />
-        Continue with ChatGPT
-      </button>
-      {busy && <InBrowser />}
-    </>
+    <button type="button" className={cx(push ? "push" : text ? "text-button" : "press", "with-mark", busy && "waits")} onClick={() => !busy && signIn()}>
+      {!bare && <Mark of="chatgpt" size={push ? 17 : 15} />}
+      <Swap text={busy ? "Waiting for your browser…" : "Continue with ChatGPT"} />
+    </button>
   );
 }
 
 /** Next to every choice of a model that runs on the plan. */
 export function UsingPlan() {
   return (
-    <span className="fine">
-      <OpenAi size={13} />
-      Using ChatGPT plan.
+    <span className="using">
+      <Mark of="chatgpt" size={13} />
+      Using ChatGPT plan
       <Link onClick={() => api.openUrl(USAGE_URL)}>Manage usage</Link>
     </span>
   );
@@ -65,15 +64,18 @@ export function UsingPlan() {
 
 type Job = "polish" | "command" | "meetings";
 const JOBS: { job: Job; name: string; hint: string }[] = [
-  { job: "polish", name: "Cleaning up what you dictate", hint: "GPT-6 Luna, because it has to be quick" },
-  { job: "command", name: "Voice commands and quick actions", hint: "GPT-6 Luna" },
+  { job: "polish", name: "Tidying up what you dictate", hint: "GPT-6 Luna, because it has to be quick" },
+  { job: "command", name: "Commands and quick actions", hint: "GPT-6 Luna" },
   { job: "meetings", name: "Meeting summaries and questions", hint: "GPT-6.2 Sol" },
 ];
 
-/** Lets ChatGPT do these jobs. */
+/** Lets ChatGPT do these jobs. Whoever wants it to tidy up gets that. */
 export function letChatGpt(jobs: Job[] = JOBS.map((j) => j.job)) {
   return (s: Settings) => {
-    if (jobs.includes("polish")) s.dictation.polish_model = { provider: "chatgpt", model: FAST };
+    if (jobs.includes("polish")) {
+      s.dictation.polish = true;
+      s.dictation.polish_model = { provider: "chatgpt", model: FAST };
+    }
     if (jobs.includes("command")) s.command.llm = { provider: "chatgpt", model: FAST };
     if (jobs.includes("meetings")) s.meetings.llm = { provider: "chatgpt", model: GOOD };
   };
@@ -100,21 +102,14 @@ export function Welcome() {
       }
     >
       <p>
-        Eligible requests in OpenDictate now use your ChatGPT plan instead of an API key. You can see and limit that in ChatGPT under{" "}
-        <Link onClick={() => api.openUrl(USAGE_URL)}>Usage</Link>.
+        Eligible requests in OpenDictate now use your ChatGPT plan instead of an API key. You can see and limit that in ChatGPT under <Link onClick={() => api.openUrl(USAGE_URL)}>Usage</Link>.
       </p>
       <div className="card">
         {JOBS.map((j) => (
-          <div key={j.job} className="set">
-            <div>
-              <b>{j.name}</b>
-              <p>{j.hint}</p>
-            </div>
-            <Toggle label={j.name} checked={jobs.includes(j.job)} onChange={(on) => setJobs((l) => (on ? [...l, j.job] : l.filter((x) => x !== j.job)))} />
-          </div>
+          <Toggle key={j.job} name={j.name} hint={j.hint} on={jobs.includes(j.job)} set={(on) => setJobs((l) => (on ? [...l, j.job] : l.filter((x) => x !== j.job)))} />
         ))}
       </div>
-      <p className="hint">Turning speech into text isn’t part of the plan. That still goes through the provider you chose for it.</p>
+      <p className="hint">Turning speech into text isn’t part of the plan. That is still done where you chose.</p>
     </Dialog>
   );
 }

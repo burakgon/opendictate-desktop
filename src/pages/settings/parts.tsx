@@ -1,9 +1,11 @@
 // What the pages of the settings are made of. Each setting is described once: the page shows it,
-// and the search in the sidebar finds it.
+// and the search finds it.
 
+import { AnimatePresence, motion } from "motion/react";
 import { isValidElement, useEffect, useRef, useState, type ReactNode } from "react";
-import { Close, Down } from "../../components/icons";
-import { Area, Button, cx, IconButton, Text } from "../../components/ui";
+import { Down } from "../../components/icons";
+import { Fits } from "../../components/parts";
+import { Area, cx } from "../../components/ui";
 import type { Local, ModelRef, Settings, SystemStatus } from "../../lib/api";
 import { useLocal } from "../../lib/live";
 import type { Tab } from "../../lib/nav";
@@ -36,32 +38,41 @@ export interface Row {
   /** What the search shows instead. */
   title?: string;
   hint?: Of<ReactNode>;
+  /** A picture before it. */
+  before?: ReactNode;
+  /** The whole row is a switch: whether it is on, and what turns it. */
+  on?: (w: World) => boolean;
+  turn?: (w: World, on: boolean) => void;
   control?: (w: World) => ReactNode;
   /** What needs the whole width. */
   below?: (w: World) => ReactNode;
   /** `below` is unfolded with a click. */
   fold?: boolean;
-  /** The control takes all the room there is. */
-  wide?: boolean;
   when?: (w: World) => boolean;
+  /** It can't be used at the moment. */
+  off?: (w: World) => boolean;
   /** What else people call it. */
   words?: string;
   /** What can be chosen, for the search. */
   options?: string[];
 }
-
+export interface CardOf {
+  title?: Of<string>;
+  /** Below the card. */
+  note?: Of<ReactNode>;
+  /** The rows aren't in a card: each of them looks as it wants to. */
+  bare?: boolean;
+  rows: Record<string, Row>;
+}
 export interface PageOf {
   tab: Tab;
-  name: string;
-  /** What is set on it, in a few words. */
-  state: (w: World) => string;
-  /** What the page is about, or a picture of what is set. */
-  lead?: string;
-  picture?: () => ReactNode;
+  intro?: Of<ReactNode>;
   /** What needs the user. */
   notices?: () => ReactNode;
-  cards: { title?: Of<string>; hint?: Of<ReactNode>; rows: Record<string, Row> }[];
-  rare?: Record<string, Row>;
+  cards: CardOf[];
+  /** What is needed less often, and what that is called. */
+  rare?: CardOf[];
+  more?: string;
 }
 
 export const shown = (row: Row, w: World) => !row.when || row.when(w);
@@ -82,111 +93,75 @@ export function Line({ id, row, here }: { id: string; row: Row; here: boolean })
     if (!here) return;
     setOpen(true);
     // Once what it lies in has been unfolded.
-    const wait = window.setTimeout(() => box.current?.scrollIntoView({ block: "center" }), 30);
+    const wait = window.setTimeout(() => box.current?.scrollIntoView({ block: "center" }), 60);
     return () => window.clearTimeout(wait);
   }, [here]);
 
   const name = row.name && of(row.name, w);
   const hint = row.hint && of(row.hint, w);
-  const control = row.control?.(w);
+  const off = row.off?.(w);
   const below = row.below?.(w);
-  const words = (
-    <div>
+  const says = (
+    <span className="says">
       {name && <b>{name}</b>}
-      {hint && <p>{hint}</p>}
-    </div>
+      {hint && <span className="p">{hint}</span>}
+    </span>
   );
+  const on = row.on?.(w);
   return (
-    <div ref={box} data-row={id} className={cx("set", row.wide && "wide", here && "here")}>
-      {row.fold ? (
-        <button type="button" className="opener" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {words}
-          <Down />
+    <div ref={box} data-row={id} className={cx("set", here && "flash", off && "off")}>
+      {row.turn ? (
+        <button type="button" role="switch" aria-checked={on} disabled={off} className="line-of turn" onClick={() => row.turn!(w, !on)}>
+          {says}
+          <span className={cx("switch", on && "on")}>
+            <i />
+          </span>
+        </button>
+      ) : row.fold ? (
+        <button type="button" className="line-of turn opens-it" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {says}
+          <Down size={14} />
         </button>
       ) : (
-        (name || control) && (
-          <>
-            {words}
-            <div className="control">{control}</div>
-          </>
+        (name || row.control) && (
+          <div className="line-of">
+            {row.before}
+            {says}
+            {row.control && <div className="does">{row.control(w)}</div>}
+          </div>
         )
       )}
-      {below && <Below open={!row.fold || open}>{below}</Below>}
+      {below && (row.fold ? <Unfolds open={open}>{below}</Unfolds> : below)}
     </div>
   );
 }
 
-export function Below({ open, children }: { open: boolean; children: ReactNode }) {
+/** What comes and goes below something. */
+export function Unfolds({ open, children }: { open: boolean; children: ReactNode }) {
   return (
-    <div className="below" data-open={open} inert={!open}>
-      <div>{children}</div>
-    </div>
-  );
-}
-
-/** Pairs that can be written into, one below the other. */
-export function Pairs<T>({
-  list,
-  get,
-  set,
-  names,
-  add,
-  onAdd,
-  onRemove,
-  long,
-}: {
-  list: T[];
-  get: (item: T) => [string, string];
-  /** Writes `value` into the first or the second field of the item at `i`. */
-  set: (i: number, which: 0 | 1, value: string) => void;
-  names: [string, string];
-  add: string;
-  onAdd: () => void;
-  onRemove: (i: number) => void;
-  /** The second one takes more than a line. */
-  long?: boolean;
-}) {
-  const box = useRef<HTMLDivElement>(null);
-  const count = useRef(list.length);
-  // Whoever adds one wants to write into it.
-  useEffect(() => {
-    if (list.length > count.current) box.current?.querySelector<HTMLElement>("div:last-of-type input")?.focus();
-    count.current = list.length;
-  }, [list.length]);
-  return (
-    <div ref={box} className="pairs">
-      {list.map((item, i) => {
-        const [a, b] = get(item);
-        return (
-          <div key={i}>
-            <Text className="line" value={a} placeholder={names[0]} aria-label={names[0]} onChange={(e) => set(i, 0, e.target.value)} />
-            {long ? (
-              <Area className="line" minRows={1} value={b} placeholder={names[1]} aria-label={names[1]} onChange={(e) => set(i, 1, e.target.value)} />
-            ) : (
-              <Text className="line" value={b} placeholder={names[1]} aria-label={names[1]} onChange={(e) => set(i, 1, e.target.value)} />
-            )}
-            <IconButton className="less" label="Remove" onClick={() => onRemove(i)}>
-              <Close />
-            </IconButton>
-          </div>
-        );
-      })}
-      <Button onClick={onAdd}>{add}</Button>
-    </div>
+    <Fits>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.08 } }} transition={{ duration: 0.22 }}>
+            {children}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </Fits>
   );
 }
 
 /** Instructions for a model: the built-in ones, until the user writes others. */
 export function Instructions({ label, value, original, onChange }: { label: string; value: string; original: string; onChange: (v: string) => void }) {
   return (
-    <>
+    <div className="writes-in">
       <Area minRows={4} aria-label={label} value={value || original} onChange={(e) => onChange(e.target.value === original ? "" : e.target.value)} />
       {value && (
-        <p>
-          <Button onClick={() => onChange("")}>Back to the original</Button>
-        </p>
+        <button type="button" className="text-button" onClick={() => onChange("")}>
+          Back to the original
+        </button>
       )}
-    </>
+    </div>
   );
 }
 

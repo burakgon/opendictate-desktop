@@ -1,26 +1,31 @@
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { Cell } from "../lib/cell";
 import { buildAccelerator, codeToToken, isModifier, neededForWriting, prettyToken } from "../lib/keys";
-import { Cell, useCell } from "../lib/live";
+import { quick } from "../lib/move";
 import { Close } from "./icons";
-import { Button, IconButton, Keys } from "./ui";
+import { Button, cx, IconButton, Keys } from "./ui";
 
 const MOUSE: Record<number, string> = { 1: "MouseMiddle", 3: "Mouse4", 4: "Mouse5" };
 
-/** Which shortcut is being taken in, by its name. The picture of the keyboard shows that, too. */
+/** Which shortcut is being taken in, by its name. The picture of the key shows that, too. */
 const taking = new Cell<string | null>(null);
-export const useTaking = () => useCell(taking, (t) => t);
-export const stopTaking = () => taking.set(null);
+export const useTaking = () => taking.use();
+const stopTaking = () => taking.set(null);
 
 /** Shows a shortcut and takes in a new one as it is pressed. */
 export function HotkeyRecorder({
   name,
+  label,
   value,
   onChange,
   os,
   allowNone,
 }: {
   name: string;
+  /** What it is for. */
+  label: string;
   value: string;
   onChange: (accel: string) => void;
   os?: string;
@@ -31,6 +36,7 @@ export function HotkeyRecorder({
   const [refused, setRefused] = useState<string | null>(null);
   const down = useRef(new Set<string>());
   const all = useRef<string[]>([]);
+  const box = useRef<HTMLButtonElement>(null);
   const allowMouse = os === "linux" || os === "macos";
   // The page is drawn again every few seconds: that is no reason to forget which keys are down.
   const done = useRef(onChange);
@@ -82,9 +88,12 @@ export function HotkeyRecorder({
     };
     const onMouse = (e: MouseEvent) => {
       const t = MOUSE[e.button];
-      if (!t || !allowMouse) return;
-      e.preventDefault();
-      finish(buildAccelerator([...down.current, t]));
+      if (t && allowMouse) {
+        e.preventDefault();
+        return finish(buildAccelerator([...down.current, t]));
+      }
+      // Whoever clicks somewhere else has changed their mind.
+      if (!box.current?.parentElement?.contains(e.target as Node)) stopTaking();
     };
     window.addEventListener("keydown", onDown, true);
     window.addEventListener("keyup", onUp, true);
@@ -102,33 +111,27 @@ export function HotkeyRecorder({
   // The page is left: nobody waits for the keys any more.
   useEffect(() => () => void (taking.value === name && stopTaking()), [name]);
 
-  if (!recording) {
-    if (!value) return <Button onClick={() => taking.set(name)}>Add a shortcut</Button>;
-    return (
-      <>
-        <Keys accel={value} os={os} />
-        <Button onClick={() => taking.set(name)}>Change</Button>
-        {allowNone && (
-          <IconButton className="less" label="Remove the shortcut" onClick={() => onChange("")}>
-            <Close />
-          </IconButton>
-        )}
-      </>
-    );
-  }
+  if (!value && !recording) return <Button onClick={() => taking.set(name)}>Add a shortcut</Button>;
+  const needs = refused && `${refused.split("+").map((k) => prettyToken(k, os)).join(" ")} is needed for writing. Add ${os === "macos" ? "⌘, ⌥ or ⌃" : "Ctrl or Alt"}.`;
+  const shows = !recording ? value : live.length ? live.join("+") : "";
   return (
-    <>
-      <span className="capture" role="status">
-        {live.length ? (
-          <Keys accel={live.join("+")} os={os} />
-        ) : refused ? (
-          `${refused.split("+").map((k) => prettyToken(k, os)).join(" ")} is needed for writing. Add ${os === "macos" ? "⌘, ⌥ or ⌃" : "Ctrl or Alt"}.`
-        ) : (
-          "Press the keys…"
-        )}
-      </span>
+    <span className="takes">
+      <button
+        ref={box}
+        type="button"
+        className={cx("pick key", recording && "asks")}
+        title={recording ? "Cancel" : "Change it"}
+        aria-label={recording ? "Press the keys" : `${label}: ${value.split("+").map((k) => prettyToken(k, os)).join(" ")}. Change it`}
+        onClick={() => (recording ? stopTaking() : taking.set(name))}
+      >
+        <AnimatePresence mode="popLayout" initial={false}>
+          <motion.span key={shows || (needs ? "no" : "asks")} initial={{ opacity: 0, y: 7 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -7, transition: { duration: 0.1 } }} transition={quick}>
+            {shows ? <Keys accel={shows} os={os} /> : needs || "Press the keys…"}
+          </motion.span>
+        </AnimatePresence>
+      </button>
       {/* macOS doesn't pass the fn (🌐) key to web content, so it can't be recorded by pressing it. */}
-      {os === "macos" && (
+      {recording && os === "macos" && !live.length && (
         <Button
           title="The fn key on its own"
           onClick={() => {
@@ -139,7 +142,11 @@ export function HotkeyRecorder({
           Use fn
         </Button>
       )}
-      <Button onClick={stopTaking}>Cancel</Button>
-    </>
+      {!recording && allowNone && (
+        <IconButton label="Remove the shortcut" title="Remove" onClick={() => onChange("")}>
+          <Close size={14} />
+        </IconButton>
+      )}
+    </span>
   );
 }

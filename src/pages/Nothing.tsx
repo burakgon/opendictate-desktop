@@ -1,47 +1,44 @@
+// What somebody sees who has no meetings yet.
+
+import { motion } from "motion/react";
 import { Issues } from "../components/Issues";
+import { breathes, Moon } from "../components/Moon";
 import { Page } from "../components/Page";
 import { useRecording } from "../components/Recorder";
-import { Button, Link } from "../components/ui";
-import { useNav } from "../lib/nav";
-import { computer } from "../lib/platform";
+import { Keys } from "../components/ui";
+import { rise } from "../lib/move";
+import { useStore } from "../lib/store";
+import { shares } from "./settings/Dictation";
 
-/** Before the first meeting. */
 export function Nothing() {
   const { record, open, busy } = useRecording();
-  const { go } = useNav();
-  const ways = [
-    { name: "Record a call", what: `Hears what this ${computer} plays and your microphone, so it works with every app. Nobody else joins the call.`, start: () => record("computer") },
-    { name: "Record the room", what: `Put the ${computer} on the table. The voices around it are told apart.`, start: () => record("room") },
-    { name: "Open a recording…", what: "From your phone, a recorder or the meeting app: audio or video.", start: open },
-  ];
+  const { settings: s, system } = useStore();
+  const holds = s.hotkeys.dictate_mode === "hold" && !shares(s);
   return (
-    <Page view="nothing" top={<b className="small">Meetings</b>}>
-      <article className="doc narrow">
-        <header>
-          <h1>Record a meeting</h1>
-        </header>
+    <Page>
+      <div className="first">
         <Issues page="meetings" />
-        <p className="lead">
-          OpenDictate writes down who said what, and sums it up: what was decided, who does what by when, and what is still open. Every point leads to the moment it was said.
-        </p>
-        <div className="card">
-          {ways.map((w) => (
-            <div key={w.name} className="set">
-              <div>
-                <b>{w.name.replace("…", "")}</b>
-                <p>{w.what}</p>
-              </div>
-              <Button busy={busy} onClick={w.start}>
-                {w.name === "Open a recording…" ? "Open…" : "Record"}
-              </Button>
-            </div>
-          ))}
+        <div className="starts">
+          <motion.span {...rise(0)}>
+            <Moon tile size={104} rows={15} goal={breathes()} live opens step={0.05} />
+          </motion.span>
+          <motion.h1 {...rise(2)}>Record your first meeting</motion.h1>
+          <motion.p {...rise(3)}>OpenDictate hears the call and you, and writes everything down. No bot joins, so let the others know.</motion.p>
+          <motion.span {...rise(4)}>
+            <button type="button" className="push" disabled={busy} onClick={() => record("computer")}>
+              <i className="dot" /> Record a meeting
+            </button>
+          </motion.span>
+          <motion.span {...rise(5)}>
+            <button type="button" className="text-button" disabled={busy} onClick={open}>
+              Open a recording…
+            </button>
+          </motion.span>
         </div>
-        <p className="hint">
-          Tell the others that you are recording. Everything is kept on this {computer}. Only the providers you chose get to hear the sound and read the transcript.{" "}
-          <Link onClick={() => go({ page: "settings", tab: "meetings" })}>Settings for meetings</Link>
-        </p>
-      </article>
+        <motion.p className="bye" {...rise(7)}>
+          To dictate, {holds ? "hold" : "tap"} <Keys accel={s.hotkeys.dictate} os={system?.environment.os} /> in any app.
+        </motion.p>
+      </div>
     </Page>
   );
 }

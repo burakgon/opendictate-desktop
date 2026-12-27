@@ -1,10 +1,12 @@
+import { MotionConfig } from "motion/react";
 import { useEffect, useRef } from "react";
 import { Welcome } from "./components/ChatGpt";
 import { askToFind } from "./components/Find";
 import { RecordingProvider, useRecording } from "./components/Recorder";
 import { Safe } from "./components/Safe";
+import { finding, openSearch, Search } from "./components/Search";
 import { Side } from "./components/Side";
-import { Messages } from "./components/ui";
+import { Toast } from "./components/ui";
 import { WindowButtons } from "./components/WindowButtons";
 import { useEvent } from "./lib/api";
 import { useBriefs, useNow } from "./lib/live";
@@ -18,36 +20,61 @@ import { Onboarding } from "./pages/Onboarding";
 import { SettingsPage } from "./pages/Settings";
 
 /** What the menus, the command line and the shortcuts of this window ask for. */
-function Commands() {
+function Commands({ current }: { current: string | null }) {
   const { route, go, back, leave } = useNav();
   const { record, stop, open } = useRecording();
   const running = useNow((n) => !!n);
+  const briefs = useBriefs();
 
   const run = (name: string) => {
     if (name === "record-call") return void (running || record("computer"));
     if (name === "record-room") return void (running || record("room"));
     if (name === "record-stop") return void (running && stop());
     if (name === "import") return void open();
-    if (name === "find") return void askToFind();
+    if (name === "search") return finding.value ? finding.set(false) : openSearch();
+    // Where there is nothing to search on the page itself, everything is searched.
+    if (name === "find") return void (askToFind() && openSearch());
     const to = routeOf(name);
-    if (to) go(to);
+    if (!to) return;
+    finding.set(false);
+    go(to);
   };
   useEvent<string>("od://navigate", run);
 
-  const act = useRef(run);
-  act.current = run;
+  /** From one row of the list to the next. */
+  const step = (by: number) => {
+    const rows = ["", ...(briefs ?? []).map((b) => b.id)];
+    const to = rows[rows.indexOf(route.page === "dictations" ? "" : (current ?? "")) + by];
+    if (to === undefined) return;
+    go(to ? { page: "meeting", id: to } : { page: "dictations" }, true);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(".side [aria-current]")?.focus({ preventScroll: true }));
+  };
+  const act = useRef({ run, step });
+  act.current = { run, step };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement).closest?.("input, textarea, [contenteditable]");
-      if (e.key === "Escape" && !typing && route.page === "settings" && !document.querySelector("dialog, .menu")) return leave();
-      if ((isMac ? e.metaKey : e.ctrlKey) && e.key === "[") return back();
+      const on = e.target as HTMLElement;
+      const mod = isMac ? e.metaKey : e.ctrlKey;
+      const typing = on.closest?.("input, textarea, [contenteditable]");
+      const busy = document.querySelector("dialog[open], .sheet") || finding.value;
+      if (e.key === "Escape" && !typing && !busy && route.page === "settings") return leave();
+      if (mod && e.key === "[") return back();
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        return act.current.run("search");
+      }
+      // Buttons keep their own keys. Only in the list, one means the row above or below.
+      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !mod && !e.altKey && !busy && route.page !== "settings" && (on === document.body || on.matches?.(".row, .way"))) {
+        e.preventDefault();
+        return act.current.step(e.key === "ArrowUp" ? -1 : 1);
+      }
       // On a Mac the rest is in the menu bar.
       if (isMac || !e.ctrlKey || e.altKey) return;
       const names: Record<string, string> = { r: e.shiftKey ? "record-room" : "record-call", ".": "record-stop", o: "import", f: "find", "1": "meetings", "2": "dictations", ",": "settings" };
       const name = names[e.key.toLowerCase()];
       if (!name) return;
       e.preventDefault();
-      act.current(name);
+      act.current.run(name);
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -70,43 +97,53 @@ function Shell() {
     on.forEach((e) => window.addEventListener(e, keep, true));
     return () => on.forEach((e) => window.removeEventListener(e, keep, true));
   }, []);
-  if (!settings.onboarded) return <Onboarding onDone={() => update((s) => void (s.onboarded = true))} />;
+  if (!settings.onboarded)
+    return (
+      <Safe className="setup">
+        <Onboarding onDone={() => update((s) => void (s.onboarded = true))} />
+        <Toast />
+      </Safe>
+    );
 
   const known = briefs?.find((b) => b.id === last.current) ?? briefs?.[0];
   const current = route.page === "meeting" ? route.id : (known?.id ?? null);
   newest.current = route.page === "meetings" ? current : null;
   const page = () => {
-    if (route.page === "dictations") return <Dictations />;
+    if (route.page === "dictations") return <Dictations find={route.find} />;
     if (route.page === "settings") return <SettingsPage key={route.tab} tab={route.tab} find={route.find} />;
     if (current) return <MeetingPage key={current} id={current} line={route.page === "meeting" ? route.line : undefined} />;
-    return briefs ? <Nothing /> : <div className="main" />;
+    return briefs && <Nothing />;
   };
   return (
     <RecordingProvider>
-      <Commands />
+      <Commands current={route.page === "settings" ? null : current} />
       <Welcome />
       <Safe className="side">
         <Side current={current} />
       </Safe>
-      <Safe key={route.page === "settings" ? route.tab : route.page === "dictations" ? route.page : current} className="main">
-        {page()}
-      </Safe>
+      <main className="pane">
+        <Safe key={route.page === "settings" ? route.tab : route.page === "dictations" ? route.page : current} className="scroll plain">
+          {page()}
+        </Safe>
+        <Toast />
+      </main>
+      <Search />
     </RecordingProvider>
   );
 }
 
 export default function App() {
   return (
-    // On Windows it is seen above the page, as the title bar.
-    <div className="win" data-tauri-drag-region>
-      <Messages>
-        <StoreProvider fallback={<div className="main" />}>
+    <MotionConfig reducedMotion="user">
+      {/* What lies between its parts moves the window. */}
+      <div className="win" data-tauri-drag-region>
+        <StoreProvider fallback={null}>
           <NavProvider>
             <Shell />
           </NavProvider>
           {!isMac && <WindowButtons />}
         </StoreProvider>
-      </Messages>
-    </div>
+      </div>
+    </MotionConfig>
   );
 }

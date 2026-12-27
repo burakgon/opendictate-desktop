@@ -8,20 +8,20 @@ import { isMac, os } from "./lib/platform";
 import { setTheme } from "./lib/theme";
 import "./styles/index.css";
 
-// What the window is made of: glass on macOS, the system's own where there is some, and solid
-// surfaces elsewhere. See src/styles.
 const root = document.documentElement;
 root.dataset.os = os;
-// Not in a browser: there the page has to draw what the window lays under it.
+// Not in a browser: there nothing rounds the corners of the page.
 if ("__TAURI_INTERNALS__" in window) root.dataset.window = "";
-if ("hasMica" in window) root.dataset.mica = "";
-if (!isMac) root.dataset.matt = "";
-else root.dataset.glass = CSS.supports("-apple-visual-effect", "-apple-system-glass-material") ? "sys" : "blur";
+// On a Mac scrollbars lie over the page and come when they are needed, unless a mouse is connected.
+const box = document.body.appendChild(document.createElement("div"));
+box.style.cssText = "position: absolute; width: 50px; height: 50px; overflow: scroll";
+root.dataset.bars = isMac && box.offsetWidth === box.clientWidth ? "over" : "thin";
+box.remove();
 setTheme("system");
 
 // The web view's own menu only makes sense where there is text to work with.
 window.addEventListener("contextmenu", (e) => {
-  if (!(e.target as HTMLElement).closest("input, textarea, .selectable")) e.preventDefault();
+  if (!(e.target as HTMLElement).closest("input, textarea, .selectable, .editable")) e.preventDefault();
 });
 
 // In a browser there is no backend: `npm run dev` shows the app with made-up meetings.
@@ -32,7 +32,7 @@ pretend.then(() => {
   watchLeaving();
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
-      <Safe className="main" whole>
+      <Safe className="pane" whole>
         <App />
       </Safe>
     </StrictMode>,
