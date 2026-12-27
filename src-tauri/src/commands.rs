@@ -53,15 +53,7 @@ pub fn apply_settings(app: &AppHandle, engine: &Engine, state: &AppState) {
     let settings = engine.settings.read().clone();
     let modifier_only = state.hotkeys.apply(app, &settings, state.hotkey_tx.clone());
     *engine.modifier_only.write() = modifier_only;
-    tray::refresh_menu(app, &settings);
-}
-
-/// Shows or hides the tray icon if `general.show_tray_icon` says otherwise than it is now.
-/// Called where that setting changes, which is always on the main thread.
-fn sync_tray_icon(app: &AppHandle, settings: &Settings) {
-    if let Err(e) = tray::sync(app, settings) {
-        log::error!("could not {} the tray icon: {e}", if settings.general.show_tray_icon { "show" } else { "hide" });
-    }
+    tray::refresh(app);
 }
 
 /// Changes the settings from here rather than from the window, which gets to know.
@@ -83,18 +75,12 @@ pub fn save_settings(app: AppHandle, engine: State<'_, Arc<Engine>>, state: Stat
     local::commands::settings_saved(&mut old, &mut settings);
     let hotkeys_changed = serde_json::to_string(&old.hotkeys).ok() != serde_json::to_string(&settings.hotkeys).ok()
         || old.command.enabled != settings.command.enabled;
-    let menu_changed = serde_json::to_string(&old.command.quick_actions).ok()
-        != serde_json::to_string(&settings.command.quick_actions).ok()
-        || old.command.enabled != settings.command.enabled;
     *engine.settings.write() = settings.clone();
     if hotkeys_changed {
         let modifier_only = state.hotkeys.apply(&app, &settings, state.hotkey_tx.clone());
         *engine.modifier_only.write() = modifier_only;
     }
-    if menu_changed {
-        tray::refresh_menu(&app, &settings);
-    }
-    sync_tray_icon(&app, &settings);
+    tray::refresh(&app);
     if old.general.theme != settings.general.theme {
         tray::sync_theme(&app, &settings);
     }
@@ -117,7 +103,6 @@ pub fn reset_settings(app: AppHandle, engine: State<'_, Arc<Engine>>, state: Sta
     fresh.save(&state.settings_path).map_err(err)?;
     *engine.settings.write() = fresh.clone();
     apply_settings(&app, &engine, &state);
-    sync_tray_icon(&app, &fresh);
     tray::sync_theme(&app, &fresh);
     let _ = app.emit("od://settings", &fresh);
     Ok(fresh)

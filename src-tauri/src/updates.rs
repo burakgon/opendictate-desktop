@@ -181,12 +181,7 @@ impl Updates {
         }
         let _ = self.app.emit("od://update", &now);
         if (before.step, &before.version) != (now.step, &now.version) {
-            if let Some(engine) = self.app.try_state::<Arc<Engine>>() {
-                // Not under the settings' lock: the menu is made on the main thread, which may be
-                // waiting to write them.
-                let settings = engine.settings.read().clone();
-                crate::tray::refresh_menu(&self.app, &settings);
-            }
+            crate::tray::refresh(&self.app);
         }
     }
 

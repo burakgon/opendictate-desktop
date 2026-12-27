@@ -172,6 +172,8 @@ pub fn run() {
     let (launch_tx, launch_rx) = std::sync::mpsc::channel::<(AppHandle, Vec<String>)>();
     std::thread::spawn(move || {
         for (app, args) in launch_rx {
+            #[cfg(target_os = "linux")]
+            tray::clicked(args.iter().find_map(|a| a.strip_prefix(appimage::CLICKED)).map(String::from));
             // Started at login while it runs already: nobody asked for its window.
             if !handle_args(&app, &args) && !args.iter().any(|a| a == "--hidden") {
                 tray::show_main(&app, None);
@@ -251,7 +253,7 @@ pub fn run() {
 
         let current = settings.read().clone();
         overlay::create(&handle, current.general.overlay_position)?;
-        tray::sync(&handle, &current)?;
+        tray::refresh(&handle);
 
         app.manage(AppState {
             settings_path,

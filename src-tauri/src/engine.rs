@@ -359,7 +359,7 @@ impl Engine {
     /// and (macOS / Windows) grabbing Escape so it cancels instead of reaching the focused app.
     fn set_busy_ui(&self, busy: bool) {
         self.used.store(crate::history::now_ms(), Ordering::Relaxed);
-        tray::set_active(&self.app, busy);
+        tray::set_dictation(&self.app, self.recording_id().is_some(), busy);
         #[cfg(target_os = "macos")]
         crate::macos::system::set_busy(busy);
         #[cfg(not(target_os = "linux"))]

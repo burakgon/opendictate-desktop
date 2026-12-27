@@ -2,7 +2,10 @@
 
 use std::ptr;
 
-use windows_sys::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_QWORD};
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY_CURRENT_USER, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_LAST_SET,
+    RRF_RT_REG_DWORD, RRF_RT_REG_QWORD,
+};
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
@@ -17,6 +20,20 @@ pub fn number(key: &str, name: &str) -> Option<u64> {
         RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD | RRF_RT_REG_QWORD, ptr::null_mut(), ptr::from_mut(&mut value).cast(), &mut size)
     };
     (failed == 0).then_some(value)
+}
+
+/// Waits until something in a key changes. False when that will never be known.
+pub fn wait_for_change(key: &str) -> bool {
+    let (path, mut open) = (wide(key), ptr::null_mut());
+    // SAFETY: the key is closed again, and only when it was opened. Without an event to signal, the call itself waits.
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, KEY_NOTIFY, &mut open) != 0 {
+            return false;
+        }
+        let failed = RegNotifyChangeKeyValue(open, 0, REG_NOTIFY_CHANGE_LAST_SET, ptr::null_mut(), 0);
+        RegCloseKey(open);
+        failed == 0
+    }
 }
 
 /// The names of the keys in one.

@@ -1,19 +1,22 @@
-//! System tray (macOS: menu bar) icon and menu, the main window, and the macOS app menu.
+//! The icon in the tray (on a Mac: in the menu bar) with its menu, the main window, and the macOS app menu.
 
-use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
-};
+mod moon;
+#[cfg(target_os = "linux")]
+#[path = "tray/linux.rs"]
+mod place;
+#[cfg(not(target_os = "linux"))]
+#[path = "tray/native.rs"]
+mod place;
+
+use std::time::Duration;
 
 use parking_lot::Mutex;
 
-#[cfg(not(target_os = "macos"))]
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager};
+#[cfg(target_os = "macos")]
 use tauri::{
-    image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
-    tray::TrayIconBuilder,
-    AppHandle, Emitter, Manager, Wry,
+    Wry,
 };
 use tokio::sync::Notify;
 
@@ -24,15 +27,16 @@ use crate::{
     updates::{Step, Updates, Way},
 };
 
-const TRAY_ID: &str = "main";
 pub const MAIN_WINDOW: &str = "main";
 
-/// Whether the tray icon is shown (it is optional, see [`sync`]).
-static SHOWN: AtomicBool = AtomicBool::new(false);
-/// Whether OpenDictate is listening or working, so an icon that is built later starts out right.
-static ACTIVE: AtomicBool = AtomicBool::new(false);
-/// The meeting being recorded, as far as the menu and the icon show it.
-static MEETING: Mutex<Option<Recorded>> = Mutex::new(None);
+/// What is going on, as far as the icon and its menu tell it.
+#[derive(Clone, Copy, PartialEq)]
+struct Doing {
+    listening: bool,
+    /// Listening, or busy with what was heard.
+    busy: bool,
+    meeting: Option<Recorded>,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 struct Recorded {
@@ -41,75 +45,123 @@ struct Recorded {
     minutes: u32,
 }
 
-fn active() -> bool {
-    ACTIVE.load(Ordering::Relaxed) || MEETING.lock().is_some()
+static DOING: Mutex<Doing> = Mutex::new(Doing { listening: false, busy: false, meeting: None });
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Look {
+    Rests,
+    /// A microphone is on.
+    Listens,
+    Paused,
 }
 
-fn tooltip() -> String {
-    match *MEETING.lock() {
-        Some(m) if m.paused => "OpenDictate: the recording is paused".into(),
-        Some(m) => format!("OpenDictate: recording a meeting, {} min", m.minutes),
-        None if ACTIVE.load(Ordering::Relaxed) => "OpenDictate: listening".into(),
-        None => "OpenDictate".into(),
+/// Something in the menu.
+#[derive(Clone, PartialEq, Debug)]
+enum Entry {
+    /// What it is called in here, and what it says.
+    Item(String, String),
+    More(String, Vec<Entry>),
+    Line,
+}
+
+/// The icon and all that belongs to it.
+#[derive(Clone, PartialEq, Debug)]
+struct Shown {
+    look: Look,
+    says: String,
+    /// Next to the icon, where there is room for that.
+    beside: Option<String>,
+    menu: Vec<Entry>,
+}
+
+/// What is to be seen, or nothing. The icon can be turned off, but nobody is recorded without a sign of it.
+fn shown(app: &AppHandle) -> Option<Shown> {
+    let engine = app.try_state::<std::sync::Arc<crate::engine::Engine>>()?;
+    let settings = engine.settings.read().clone();
+    let doing = *DOING.lock();
+    if !settings.general.show_tray_icon && doing.meeting.is_none() {
+        return None;
     }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn icon(active: bool) -> Option<Image<'static>> {
-    let bytes: &[u8] = if active { include_bytes!("../icons/tray-active.png") } else { include_bytes!("../icons/tray.png") };
-    Image::from_bytes(bytes).ok()
-}
-
-/// macOS menu bar icons are monochrome templates that adapt to light and dark menu bars.
-#[cfg(target_os = "macos")]
-fn icon(active: bool) -> Option<Image<'static>> {
-    let bytes: &[u8] =
-        if active { include_bytes!("../icons/tray-template-active.png") } else { include_bytes!("../icons/tray-template.png") };
-    Image::from_bytes(bytes).ok()
-}
-
-fn build_menu(app: &AppHandle, settings: &Settings) -> tauri::Result<Menu<Wry>> {
-    let menu = Menu::new(app)?;
-    let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
-    let line = || PredefinedMenuItem::separator(app);
-    // What is on its way comes by itself, and is only told when it is here.
+    let (says, beside) = match doing.meeting {
+        Some(m) if m.paused => ("The recording is paused".into(), Some("Paused".into())),
+        Some(m) => (format!("Recording a meeting, {} min", m.minutes), Some(format!("{} min", m.minutes))),
+        None if doing.listening => ("Listening".into(), None),
+        None => (String::new(), None),
+    };
+    let look = match doing.meeting {
+        Some(m) if m.paused && !doing.listening => Look::Paused,
+        None if !doing.listening => Look::Rests,
+        _ => Look::Listens,
+    };
     let update = app.try_state::<std::sync::Arc<Updates>>().map(|u| u.now());
-    if let Some(version) = update.as_ref().and_then(|u| u.version.as_deref().filter(|_| matches!(u.step, Step::Found | Step::Ready))) {
-        let (id, label) = match update.as_ref().map(|u| u.way) {
-            Some(Way::Itself) => ("update:go", format!("Restart as {version}")),
-            _ => ("nav:about", format!("OpenDictate {version}…")),
-        };
-        menu.append_items(&[&item(id, &label)?, &line()?])?;
+    // What is on its way comes by itself, and is only told when it is here.
+    let update = update.filter(|u| matches!(u.step, Step::Found | Step::Ready)).and_then(|u| Some((u.way, u.version?)));
+    Some(Shown { look, says, beside, menu: menu(&settings, doing, engine.can_retry(), update) })
+}
+
+fn menu(settings: &Settings, doing: Doing, retry: bool, update: Option<(Way, String)>) -> Vec<Entry> {
+    let item = |id: &str, says: &str| Entry::Item(id.into(), says.into());
+    let mut menu = Vec::new();
+    match update {
+        Some((Way::Itself, version)) => menu.extend([item("update:go", &format!("Restart to Update to {version}")), Entry::Line]),
+        Some((_, version)) => menu.extend([item("nav:about", &format!("OpenDictate {version}…")), Entry::Line]),
+        None => {}
     }
-    let meeting = *MEETING.lock();
-    if let Some(m) = meeting {
-        menu.append_items(&[
-            &item("meeting:stop", "Stop Recording")?,
-            &if m.paused { item("meeting:resume", "Continue Recording")? } else { item("meeting:pause", "Pause Recording")? },
-            &if m.muted { item("meeting:unmute", "Turn My Microphone On")? } else { item("meeting:mute", "Turn My Microphone Off")? },
-            &line()?,
-        ])?;
+    if let Some(m) = doing.meeting {
+        menu.extend([
+            item("meeting:stop", "Stop Recording"),
+            if m.paused { item("meeting:resume", "Continue Recording") } else { item("meeting:pause", "Pause Recording") },
+            if m.muted { item("meeting:unmute", "Turn My Microphone On") } else { item("meeting:mute", "Turn My Microphone Off") },
+            Entry::Line,
+        ]);
     }
-    menu.append_items(&[
-        &item("dictate", "Start / Stop Dictation")?,
-        &MenuItem::with_id(app, "command", "Voice Command", settings.command.enabled, None::<&str>)?,
-        &item("cancel", "Cancel")?,
-        &item("retry", "Retry Last Dictation")?,
-    ])?;
-    let actions = Submenu::with_id(app, "actions", "Apply to Selection", !settings.command.quick_actions.is_empty())?;
-    for a in &settings.command.quick_actions {
-        actions.append(&item(&format!("action:{}", a.id), &a.name)?)?;
+    if doing.busy {
+        if doing.listening {
+            menu.push(item("stop", "Finish Speaking"));
+        }
+        menu.push(item("cancel", "Cancel"));
+    } else {
+        menu.push(item("dictate", "Start Dictating"));
+        if settings.command.enabled {
+            menu.push(item("command", "Speak a Command"));
+        }
+        if retry {
+            menu.push(item("retry", "Retry Last Dictation"));
+        }
+        let actions = &settings.command.quick_actions;
+        if !actions.is_empty() {
+            menu.push(Entry::More("Apply to Selection".into(), actions.iter().map(|a| item(&format!("action:{}", a.id), &a.name)).collect()));
+        }
     }
-    menu.append_items(&[&actions, &line()?])?;
-    if meeting.is_none() {
-        menu.append_items(&[&item("meeting:record", "Record Meeting")?, &line()?])?;
+    menu.push(Entry::Line);
+    if doing.meeting.is_none() {
+        menu.extend([item("meeting:record", "Record Meeting"), Entry::Line]);
     }
-    menu.append(&item("open", "Open OpenDictate")?)?;
-    #[cfg(target_os = "macos")]
-    menu.append(&MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit OpenDictate", true, if cfg!(target_os = "macos") { Some("CmdOrCtrl+Q") } else { None })?;
-    menu.append_items(&[&line()?, &quit])?;
-    Ok(menu)
+    menu.extend([item("open", "Open OpenDictate"), item("settings", "Settings…"), Entry::Line, item("quit", "Quit OpenDictate")]);
+    menu
+}
+
+/// Brings the icon and its menu up to date. Called whenever something may have changed; most of the time nothing has.
+pub fn refresh(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || place::show(&handle, shown(&handle)));
+}
+
+/// OpenDictate begins to listen, or is done with it.
+pub fn set_dictation(app: &AppHandle, listening: bool, busy: bool) {
+    {
+        let mut doing = DOING.lock();
+        (doing.listening, doing.busy) = (listening, busy);
+    }
+    refresh(app);
+}
+
+/// Keeps up with the recording. Called many times a second; hardly ever does anything.
+pub fn set_meeting(app: &AppHandle, now: Option<&Now>) {
+    let new = now.map(|n| Recorded { paused: n.paused, muted: n.muted, minutes: (n.secs / 60.0) as u32 });
+    if std::mem::replace(&mut DOING.lock().meeting, new) != new {
+        refresh(app);
+    }
 }
 
 /// The menu bar of the app while its window is open (macOS).
@@ -206,6 +258,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
     log::info!("menu: {id}");
     match id {
         "dictate" => send(Trigger::ToggleDictate),
+        "stop" => send(Trigger::Stop),
         "command" => send(Trigger::ToggleCommand),
         "cancel" => send(Trigger::Cancel),
         "retry" => send(Trigger::Retry),
@@ -264,8 +317,31 @@ pub fn sync_theme(app: &AppHandle, settings: &Settings) {
 /// is there, and beside it while the window grows. On macOS it changes by itself.
 #[cfg(windows)]
 pub fn lay_ground(window: &tauri::WebviewWindow) {
-    let grey = if matches!(window.theme(), Ok(tauri::Theme::Light)) { 218 } else { 10 };
+    let grey = if matches!(window.theme(), Ok(tauri::Theme::Light)) { 222 } else { 12 };
     let _ = window.set_background_color(Some(tauri::window::Color(grey, grey, grey, 255)));
+}
+
+/// What the desktop hands out to whoever the user has just clicked on. On Wayland, nobody comes to the front without it.
+#[cfg(target_os = "linux")]
+static TOKEN: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+
+#[cfg(target_os = "linux")]
+pub fn clicked(token: Option<String>) {
+    *TOKEN.lock() = token.map(|t| (t, std::time::Instant::now()));
+}
+
+/// Has the window that is shown next come to the front, if the user asked for it. On the main thread.
+#[cfg(target_os = "linux")]
+fn come_forward() -> bool {
+    use gtk::glib::{translate::ToGlibPtr, ObjectType};
+    let Some((token, at)) = TOKEN.lock().take() else { return false };
+    if at.elapsed() > Duration::from_secs(5) || !crate::platform::on_wayland() {
+        return false;
+    }
+    let Some(display) = gtk::gdk::Display::default() else { return false };
+    // SAFETY: on Wayland the display is one of this kind, and the text is copied.
+    unsafe { gdk_wayland_sys::gdk_wayland_display_set_startup_notification_id(display.as_ptr().cast(), token.to_glib_none().0) };
+    true
 }
 
 /// Shows the main window, creating it on first use: when OpenDictate starts hidden in the tray
@@ -275,6 +351,16 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
 
+    #[cfg(target_os = "linux")]
+    if !gtk::is_initialized_main_thread() {
+        let (handle, route) = (app.clone(), route.map(str::to_string));
+        let _ = app.run_on_main_thread(move || show_main(&handle, route.as_deref()));
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    let may_come_forward = come_forward();
+    #[cfg(not(target_os = "linux"))]
+    let may_come_forward = false;
     if let Some(w) = app.get_webview_window(MAIN_WINDOW) {
         let _ = w.unminimize();
         let _ = w.show();
@@ -297,7 +383,7 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
         .center()
         .resizable(true)
         // On Windows it is shown as soon as it has its ground.
-        .visible(!cfg!(windows));
+        .visible(!cfg!(windows) && !may_come_forward);
     #[cfg(any(target_os = "macos", windows))]
     let builder = builder.theme(app.try_state::<std::sync::Arc<crate::engine::Engine>>().and_then(|e| theme(&e.settings.read())));
     #[cfg(target_os = "linux")]
@@ -344,6 +430,9 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
                     }
                 });
             }
+            if may_come_forward {
+                let _ = w.show();
+            }
             let _ = w.set_focus();
         }
         Err(e) => log::error!("could not open the main window: {e}"),
@@ -389,99 +478,4 @@ pub fn main_window_closed(app: &AppHandle) {
             }
         });
     }
-}
-
-/// Shows or hides the tray icon as `general.show_tray_icon` asks. While a meeting is being
-/// recorded it is there in any case: nobody should be recorded without a sign of it.
-///
-/// The icon is built the first time it is wanted, so a hidden one never flashes up at launch.
-/// From then on it is only hidden, and its menu and state stay current for when it returns.
-pub fn sync(app: &AppHandle, settings: &Settings) -> tauri::Result<()> {
-    let show = settings.general.show_tray_icon || MEETING.lock().is_some();
-    if SHOWN.load(Ordering::Relaxed) == show {
-        return Ok(());
-    }
-    match app.tray_by_id(TRAY_ID) {
-        Some(tray) => tray.set_visible(show)?,
-        None if show => create(app, settings)?,
-        None => {}
-    }
-    SHOWN.store(show, Ordering::Relaxed);
-    log::info!("tray icon: {}", if show { "shown" } else { "hidden" });
-    Ok(())
-}
-
-/// Keeps the icon and the menu in step with the recording. Called many times a second; hardly
-/// ever does anything.
-pub fn set_meeting(app: &AppHandle, now: Option<&Now>) {
-    let new = now.map(|n| Recorded { paused: n.paused, muted: n.muted, minutes: (n.secs / 60.0) as u32 });
-    let old = std::mem::replace(&mut *MEETING.lock(), new);
-    if old == new {
-        return;
-    }
-    let menu = old.map(|m| (m.paused, m.muted)) != new.map(|m| (m.paused, m.muted));
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        let Some(engine) = handle.try_state::<std::sync::Arc<crate::engine::Engine>>() else { return };
-        let settings = engine.settings.read().clone();
-        if let Err(e) = sync(&handle, &settings) {
-            log::error!("the tray icon: {e}");
-        }
-        if menu {
-            refresh_menu(&handle, &settings);
-        }
-        refresh_icon(&handle);
-    });
-}
-
-/// Builds the tray icon. Its menu items are handled by [`on_menu`], like those of the app menu.
-fn create(app: &AppHandle, settings: &Settings) -> tauri::Result<()> {
-    let menu = build_menu(app, settings)?;
-    let mut builder = TrayIconBuilder::with_id(TRAY_ID).tooltip(tooltip()).menu(&menu);
-    // macOS convention: clicking a menu bar item opens its menu. Elsewhere a click opens the window.
-    #[cfg(target_os = "macos")]
-    {
-        builder = builder.show_menu_on_left_click(true).icon_as_template(true);
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        builder = builder.show_menu_on_left_click(false).on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                show_main(tray.app_handle(), None);
-            }
-        });
-    }
-    if let Some(i) = icon(active()) {
-        builder = builder.icon(i);
-    } else if let Some(i) = app.default_window_icon() {
-        builder = builder.icon(i.clone());
-    }
-    builder.build(app)?;
-    Ok(())
-}
-
-pub fn refresh_menu(app: &AppHandle, settings: &Settings) {
-    if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ID), build_menu(app, settings)) {
-        let _ = tray.set_menu(Some(menu));
-    }
-}
-
-pub fn set_active(app: &AppHandle, active: bool) {
-    ACTIVE.store(active, Ordering::Relaxed);
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || refresh_icon(&handle));
-}
-
-fn refresh_icon(app: &AppHandle) {
-    let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
-    let _ = tray.set_icon(icon(active()));
-    // Setting the icon resets the template flag.
-    #[cfg(target_os = "macos")]
-    {
-        let _ = tray.set_icon_as_template(true);
-        // How long it has been going on, next to the icon.
-        let title = MEETING.lock().map(|m| if m.paused { "Paused".to_string() } else { format!("{} min", m.minutes) });
-        let _ = tray.set_title(title);
-    }
-    let _ = tray.set_tooltip(Some(tooltip()));
 }
