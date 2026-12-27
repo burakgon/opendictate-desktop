@@ -242,8 +242,11 @@ fn hide_window(app: &AppHandle) {
 #[cfg(target_os = "linux")]
 mod linux {
     use std::{
-        ffi::{c_int, c_void, CString},
-        sync::OnceLock,
+        ffi::{c_int, c_short, c_ulong, c_ushort, c_void, CString},
+        sync::{
+            atomic::{AtomicBool, Ordering::Relaxed},
+            OnceLock,
+        },
     };
 
     use gtk::prelude::*;
@@ -359,27 +362,63 @@ mod linux {
     /// On X11 only a compositor lets the desktop be seen through a window. Without one, all of it but the strip would be
     /// black, so nothing else is left of it.
     pub fn cut(window: &WebviewWindow, at: Option<[i32; 4]>) -> bool {
+        static CUT: AtomicBool = AtomicBool::new(false);
         let Ok(gtk_window) = window.gtk_window() else { return false };
-        let solid = WidgetExt::screen(&gtk_window).is_some_and(|s| !s.is_composited());
-        if !solid {
-            gtk_window.shape_combine_region(None);
-        } else if let Some(at) = at {
-            let rows: Vec<_> = rows(at).into_iter().map(|[x, y, w, h]| gtk::cairo::RectangleInt::new(x, y, w, h)).collect();
-            gtk_window.shape_combine_region(Some(&gtk::cairo::Region::create_rectangles(&rows)));
+        let display = gtk_window.display();
+        let solid = display.backend().is_x11() && !display.default_screen().is_composited();
+        if solid && at.is_some() || !solid && CUT.load(Relaxed) {
+            let k = gtk_window.scale_factor();
+            let rows = at.filter(|_| solid).map(|at| rows(at.map(|n| n * k), 28 * k));
+            if shape(&gtk_window, rows.as_deref()).is_some() {
+                CUT.store(rows.is_some(), Relaxed);
+            }
         }
         solid
     }
 
+    /// What is left of a window, in pixels. The X server is asked for it, not GTK: in a window that GTK has cut out, a web
+    /// view is black.
+    fn shape(window: &gtk::ApplicationWindow, rows: Option<&[Row]>) -> Option<()> {
+        type Shape = unsafe extern "C" fn(*mut c_void, c_ulong, c_int, c_int, c_int, *const Row, c_int, c_int, c_int);
+        type Mask = unsafe extern "C" fn(*mut c_void, c_ulong, c_int, c_int, c_int, c_ulong, c_int);
+        const BOUNDING: c_int = 0;
+        const SET: c_int = 0;
+        const FROM_TOP_TO_BOTTOM: c_int = 3;
+        static LIBS: OnceLock<Option<(Library, Library)>> = OnceLock::new();
+        // SAFETY: GTK has loaded both of them, and these are the types in their headers.
+        unsafe {
+            let (gdk, ext) = LIBS.get_or_init(|| Some((Library::new("libgdk-3.so.0").ok()?, Library::new("libXext.so.6").ok()?))).as_ref()?;
+            let display = gdk.get::<unsafe extern "C" fn(*mut c_void) -> *mut c_void>(b"gdk_x11_display_get_xdisplay\0").ok()?(window.display().as_ptr().cast());
+            let id = gdk.get::<unsafe extern "C" fn(*mut c_void) -> c_ulong>(b"gdk_x11_window_get_xid\0").ok()?(window.window()?.as_ptr().cast());
+            match rows {
+                Some(r) => ext.get::<Shape>(b"XShapeCombineRectangles\0").ok()?(display, id, BOUNDING, 0, 0, r.as_ptr(), r.len() as c_int, SET, FROM_TOP_TO_BOTTOM),
+                None => ext.get::<Mask>(b"XShapeCombineMask\0").ok()?(display, id, BOUNDING, 0, 0, 0, SET),
+            }
+        }
+        window.display().flush();
+        Some(())
+    }
+
+    /// A row of pixels: an XRectangle.
+    #[repr(C)]
+    #[derive(Debug, PartialEq)]
+    struct Row {
+        x: c_short,
+        y: c_short,
+        wide: c_ushort,
+        high: c_ushort,
+    }
+
     /// The strip has round ends: src/strip/strip.ts.
-    fn rows([x, y, w, h]: [i32; 4]) -> Vec<[i32; 4]> {
-        let r = f64::from(w.min(h)).min(56.0) / 2.0;
+    fn rows([x, y, w, h]: [i32; 4], round: i32) -> Vec<Row> {
+        let r = (f64::from(w.min(h)) / 2.0).min(f64::from(round));
         let row = |i: i32| {
             let middle = f64::from(i) + 0.5;
             let off = (r - middle).max(middle - (f64::from(h) - r)).max(0.0);
             let less = (r - (r * r - off * off).max(0.0).sqrt()).round() as i32;
-            [x + less, y + i, w - 2 * less, 1]
+            Row { x: (x + less) as c_short, y: (y + i) as c_short, wide: (w - 2 * less).max(0) as c_ushort, high: 1 }
         };
-        (0..h).map(row).filter(|r| r[2] > 0).collect()
+        (0..h).map(row).filter(|r| r.wide > 0).collect()
     }
 
     /// Lets pointer events fall through the transparent overlay.
@@ -393,14 +432,14 @@ mod linux {
     #[cfg(test)]
     #[test]
     fn cuts_the_strip_out() {
-        let all = rows([100, 20, 200, 44]);
+        let all = rows([100, 20, 200, 44], 28);
         assert_eq!(all.len(), 44);
-        assert_eq!(all[22], [100, 42, 200, 1]);
-        assert_eq!(all[0][2], all[43][2]);
-        assert!(all[0][2] > 150 && all[0][2] < 180, "{:?}", all[0]);
-        assert!(all.iter().all(|r| r[0] - 100 == 300 - (r[0] + r[2])), "the same on both sides");
+        assert_eq!(all[22], Row { x: 100, y: 42, wide: 200, high: 1 });
+        assert_eq!(all[0].wide, all[43].wide);
+        assert!(all[0].wide > 150 && all[0].wide < 180, "{:?}", all[0]);
+        assert!(all.iter().all(|r| (r.x - 100) as i32 == 300 - (r.x as i32 + r.wide as i32)), "the same on both sides");
         // With more to read it is higher, and its sides are straight.
-        assert_eq!(rows([0, 0, 500, 112])[30], [0, 30, 500, 1]);
-        assert!(rows([0; 4]).is_empty());
+        assert_eq!(rows([0, 0, 500, 112], 28)[30], Row { x: 0, y: 30, wide: 500, high: 1 });
+        assert!(rows([0; 4], 28).is_empty());
     }
 }
