@@ -41,6 +41,10 @@ pub fn frontmost_app() -> Option<String> {
     app.localizedName().map(|n| n.to_string()).or_else(|| app.bundleIdentifier().map(|b| b.to_string()))
 }
 
+pub fn frontmost_pid() -> Option<i32> {
+    NSWorkspace::sharedWorkspace().frontmostApplication().map(|app| app.processIdentifier())
+}
+
 /// An owned CoreFoundation reference, released on drop.
 pub struct Cf(pub CFTypeRef);
 
