@@ -1,7 +1,8 @@
 # The work of others
 
 OpenDictate itself is under the [MIT licence](LICENSE). This is about what runs speech models on your computer (a program
-that comes with OpenDictate, and models that it downloads when you choose them), and about what its window is made with.
+that comes with OpenDictate, and models that it downloads when you choose them), about what its window is made with, and
+about what else is in the file for Linux.
 
 ## The models
 
@@ -47,6 +48,27 @@ under the MIT licence:
 > WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 > COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 > OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## The file for Linux
+
+It brings along what isn't on every computer: [GTK](https://www.gtk.org), [WebKitGTK](https://webkitgtk.org) and
+[GStreamer](https://gstreamer.freedesktop.org), `pactl` and `parec` from
+[PulseAudio](https://www.freedesktop.org/wiki/Software/PulseAudio/), `xprop` from [X.Org](https://www.x.org), and the
+libraries they need. They are those of [Ubuntu 22.04](https://packages.ubuntu.com/jammy/), where their sources are too. Only
+the places where they look for each other are different. [gtk-layer-shell](https://github.com/wmww/gtk-layer-shell) 0.10.1 is
+built from its source. Most of this is under the GNU Lesser General Public License. The licence of each part lies in the
+file, in `usr/share/doc`.
+
+You can look inside, and put other versions of these libraries in their place:
+
+    ./OpenDictate-x86_64.AppImage --appimage-extract
+    ls squashfs-root/usr/lib squashfs-root/usr/share/doc
+    squashfs-root/AppRun
+
+Where the GTK and WebKitGTK of your computer are as new as these, OpenDictate works with those.
+
+What makes one file out of it all is the [runtime of AppImage](https://github.com/AppImage/type2-runtime), under the MIT
+licence: Copyright (c) 2004-23 probonopd.
 
 ## The window
 
