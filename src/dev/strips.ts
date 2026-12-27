@@ -44,6 +44,12 @@ const TAKES: Record<string, { tells: [number, Status][]; talks?: number; ends: n
   hint: { tells: [[0, status({ hint: "Tap right Ctrl when you’re done" })]], ends: 4 },
   copied: { tells: [[0, step("transcribing")], [0.5, step("inserting", { words: words("See you on Friday.") })], [0.52, done("Copied to clipboard")]], ends: 5 },
   cancelled: { tells: [[0, status({})], [1.6, status({ phase: "cancelled", message: "Cancelled" })]], talks: 1.6, ends: 3 },
+  // What was said before that is still on its way.
+  before: {
+    tells: [[0, step("transcribing")], [0.6, status({ session: 2 })], [2, status({ phase: "cancelled", message: "Cancelled", session: 2 })], [3.2, step("transcribing")], [3.9, step("inserting", { words: typed })], [3.92, done("Inserted")]],
+    talks: 2,
+    ends: 7,
+  },
   nothing: { tells: [[0, status({ phase: "cancelled", message: "No speech detected" })]], ends: 1.6 },
   error: { tells: [[0, status({ phase: "error", message: "OpenRouter didn’t answer in time.", retryable: true })]], ends: 4 },
   "long-error": { tells: [[0, status({ phase: "error", message: "The model “gpt-9” doesn’t exist, or your key may not use it. Choose another one in the settings, under Speech and AI, and then try again.", retryable: true })]], ends: 4 },
@@ -78,7 +84,7 @@ export function show(on: HTMLElement) {
   let told = 0;
   const go = (dt: number) => {
     const take = TAKES[names[turn % names.length]];
-    for (; told < take.tells.length && take.tells[told][0] <= t; told++) strip.tell({ ...take.tells[told][1], session: turn + 1 });
+    for (; told < take.tells.length && take.tells[told][0] <= t; told++) strip.tell({ ...take.tells[told][1], session: turn + take.tells[told][1].session });
     if (t >= take.ends - 0.6) strip.hide();
     strip.step(dt, t < (take.talks ?? 0) ? murmur(t) : { level: 0, hiss: 0 });
     t += dt;
