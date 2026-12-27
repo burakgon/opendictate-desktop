@@ -104,6 +104,7 @@ extern "C" {
     pub fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
     pub static kAXTrustedCheckOptionPrompt: CFStringRef;
     pub fn AXUIElementCreateSystemWide() -> AXUIElementRef;
+    pub fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
     pub fn AXUIElementCopyAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: *mut CFTypeRef) -> AXError;
     pub fn AXUIElementCopyParameterizedAttributeValue(
         element: AXUIElementRef,

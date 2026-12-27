@@ -46,7 +46,7 @@ use self::{
     text::Look,
     voice::{Doing, Glyphs, Mood, Scene, H, NOTE, R},
 };
-use super::caret::Caret;
+use super::caret;
 use crate::{
     ear::{Ear, Heard, PACE},
     engine::{Act, Status},
@@ -414,13 +414,6 @@ impl Clock {
     }
 }
 
-/// Where the text of a dictation was put.
-struct Landing {
-    session: u64,
-    caret: Caret,
-    long: usize,
-}
-
 /// The threads on their way there, in a window of their own.
 struct Sky {
     panel: Retained<NSPanel>,
@@ -451,7 +444,8 @@ struct Hud {
     told: Option<Told>,
     /// What there was to read before. It fades.
     old: Vec<Told>,
-    landing: Option<Landing>,
+    /// The text that is typed, and of which dictation it is.
+    landing: Option<(u64, String)>,
     sky: Option<Sky>,
 
     position: OverlayPosition,
@@ -518,13 +512,17 @@ pub fn hide() {
 }
 
 pub fn update(status: &Status) {
+    if status.phase == "recording" || status.step == Some("transcribing") {
+        caret::wake();
+    }
     let status = status.clone();
     with_hud(move |h| h.tell(&status));
 }
 
-/// The text of a dictation was put where the cursor was, `long` UTF-16 units of it.
-pub fn lands(session: u64, caret: Caret, long: usize) {
-    with_hud(move |h| h.landing = Some(Landing { session, caret, long }));
+/// The text of a dictation is typed now. The light follows it there.
+pub fn lands(session: u64, text: &str) {
+    let text = text.to_string();
+    with_hud(move |h| h.landing = Some((session, text)));
 }
 
 fn panel(mtm: MainThreadMarker, frame: CGRect) -> Retained<NSPanel> {
@@ -887,20 +885,19 @@ impl Hud {
         });
     }
 
-    /// The text leaves the strip. Where to is asked now: since it was typed, somebody may have
-    /// scrolled or moved the window.
+    /// The text leaves the strip. Where to is asked now that it is there.
     fn flies(&mut self) {
         let session = self.story.session;
         #[cfg(debug_assertions)]
         if let Some(lines) = photos::landing() {
             return self.fly(session, &lines);
         }
-        let Some(l) = self.landing.take().filter(|l| l.session == session && !self.story.voice.calm) else { return };
+        let Some((_, text)) = self.landing.take().filter(|l| l.0 == session && !self.story.voice.calm) else { return };
         if self.light.is_none() {
             return;
         }
         std::thread::spawn(move || {
-            let lines = l.caret.lines(l.long);
+            let lines = caret::lines(&text);
             if !lines.is_empty() {
                 with_hud(move |h| h.fly(session, &lines));
             }
