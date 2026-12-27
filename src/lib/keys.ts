@@ -1,5 +1,7 @@
 // Hotkey helpers: KeyboardEvent.code → canonical tokens understood by the Rust backends.
 
+import { isMac } from "./platform";
+
 const CODE_TO_TOKEN: Record<string, string> = {
   ControlLeft: "LeftCtrl",
   ControlRight: "RightCtrl",
@@ -154,6 +156,24 @@ const MAC: Record<string, string> = {
 export function prettyToken(token: string, os?: string): string {
   if (os === "macos" && MAC[token]) return MAC[token];
   return PRETTY[token] ?? token;
+}
+
+/** What stands on the keys of a shortcut, and the side they are on. */
+export function capsOf(accel: string, os = isMac ? "macos" : undefined): { side: string; sign: string }[] {
+  if (isCopilotKey(accel)) return [{ side: "", sign: "Copilot" }];
+  return splitAccelerator(accel).map((token) => {
+    const name = prettyToken(token, os);
+    const [, side, sign] = /^(Right|Left) (.+)$/.exec(name) ?? [null, "", name];
+    return { side: side.toLowerCase(), sign };
+  });
+}
+
+/** A shortcut in one line: "right ⌘", "Ctrl+Alt+Space". */
+export function sayKey(accel: string): string {
+  const text = capsOf(accel)
+    .map((c) => `${c.side} ${c.sign}`.trim())
+    .join(isMac ? " " : "+");
+  return isCopilotKey(accel) ? `the ${text} key` : text;
 }
 
 /** Whether the shortcut includes the fn (🌐) key, which macOS also uses for its own actions. */

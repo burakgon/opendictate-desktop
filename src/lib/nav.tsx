@@ -1,13 +1,23 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 
-export type Tab = "shortcuts" | "microphone" | "dictation" | "commands" | "meetings" | "models" | "general";
+export type Tab = "general" | "models" | "dictation" | "commands" | "meetings" | "microphone";
+/** The pages of the settings, in the order they are listed. */
+export const TABS: { id: Tab; name: string }[] = [
+  { id: "general", name: "General" },
+  { id: "models", name: "Speech and AI" },
+  { id: "dictation", name: "Dictation" },
+  { id: "commands", name: "Commands" },
+  { id: "meetings", name: "Meetings" },
+  { id: "microphone", name: "Microphone" },
+];
 
 export type Route =
   /** The meeting that was looked at last, or how to record the first one. */
   | { page: "meetings" }
   /** `line`: a line of the transcript to show. */
   | { page: "meeting"; id: string; line?: number }
-  | { page: "dictations" }
+  /** `find`: what to look for in them. */
+  | { page: "dictations"; find?: string }
   /** `find`: a setting to point at. */
   | { page: "settings"; tab: Tab; find?: string };
 
@@ -24,7 +34,7 @@ interface Nav {
 const Ctx = createContext<Nav | null>(null);
 
 /** The page of the settings that was open last. */
-let tab: Tab = "shortcuts";
+let tab: Tab = "general";
 
 /** Pages by the names the tray menu, the command line and older versions use. */
 export function routeOf(name: string): Route | null {
@@ -44,6 +54,7 @@ export function routeOf(name: string): Route | null {
     case "meeting-settings":
       return { page: "settings", tab: "meetings" };
     case "shortcuts":
+      return { page: "settings", tab: "dictation" };
     case "microphone":
     case "dictation":
     case "commands":

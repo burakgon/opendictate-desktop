@@ -1,31 +1,54 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+// A meeting: what came out of it, and every word. While it is being recorded it looks the same, only
+// that it still grows.
+
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Faces } from "../components/Avatar";
+import { Cover } from "../components/Cover";
 import { FIND, Find } from "../components/Find";
 import { Fix } from "../components/Fix";
 import { Issues } from "../components/Issues";
-import { Copy, More } from "../components/icons";
-import { Page } from "../components/Page";
-import { Area, Button, cx, Dialog, Glass, IconButton, MenuItem, MenuLine, Notice, Pick, Popover, Seg, Text, Toggle, useSay } from "../components/ui";
-import { api, errorText, meetings, type Meeting, type Progress, type Template } from "../lib/api";
-import { clock, length, longDay, time } from "../lib/format";
-import { isEnter } from "../lib/keys";
-import { useMeeting } from "../lib/live";
+import { Again, Ask, Copy, More, Out, Pen, Save, Search, Trash, Waves } from "../components/icons";
+import { Copied, Swap, Tells, useMoment } from "../components/parts";
+import { openSearch } from "../components/Search";
+import { titleOf } from "../components/Side";
+import { Button, cx, Editable, MenuItem, MenuLine, Notice, Popover } from "../components/ui";
+import { api, meetings, type Brief, type Meeting, type Progress } from "../lib/api";
+import { day, length, names, time } from "../lib/format";
+import { useBriefs, useMeeting, useNow } from "../lib/live";
+import { fade, lands, quick, rise, soft } from "../lib/move";
 import { useNav, type Route } from "../lib/nav";
-import { isMac } from "../lib/platform";
+import { computer, keys } from "../lib/platform";
+import { hint, open as play, points, shut, toggle } from "../lib/player";
+import { failed, say } from "../lib/say";
+import { castIn } from "../lib/sound";
 import { useStore } from "../lib/store";
-import { Ask } from "./meeting/Ask";
-import { Live } from "./meeting/Live";
-import { fallback, Notes, Title, type Change } from "./meeting/parts";
-import { People } from "./meeting/People";
-import { PlayerBar, PlayerProvider, usePlayer } from "./meeting/player";
-import { Record } from "./meeting/Record";
-import { Transcript } from "./meeting/Transcript";
+import { Correct, Rewrite } from "./meeting/Dialogs";
+import { LiveWords, Recorder } from "./meeting/Live";
+import { Who } from "./meeting/People";
+import { Player } from "./meeting/Player";
+import { Asked, Notes, Summary, type Change } from "./meeting/Summary";
+import { Words } from "./meeting/Words";
 
-type Tab = "summary" | "transcript" | "notes";
-const TABS: { value: Tab; label: string }[] = [
-  { value: "summary", label: "Summary" },
-  { value: "transcript", label: "Transcript" },
-  { value: "notes", label: "Notes" },
+type Tab = "summary" | "words" | "notes";
+const TABS: { id: Tab; name: string }[] = [
+  { id: "summary", name: "Summary" },
+  { id: "words", name: "Transcript" },
 ];
+const LIVE: { id: Tab; name: string }[] = [
+  { id: "words", name: "Transcript" },
+  { id: "notes", name: "Your notes" },
+];
+
+/** Where to choose who sums up meetings. */
+const SUMMARIES: Route = { page: "settings", tab: "models", find: "services" };
+
+/** What is known about it in the list, or as much of that as the meeting itself tells. */
+function useBrief(m: Meeting): Brief {
+  const known = useBriefs()?.find((b) => b.id === m.id);
+  const { id, started, secs, kind, state, title, levels } = m;
+  return known ?? { id, started, secs, kind, state, title, people: m.speakers.map((s) => s.label), overview: "", open: 0, trouble: !!m.trouble, voices: "", levels };
+}
 
 export function MeetingPage({ id, line }: { id: string; line?: number }) {
   const [meeting, change] = useMeeting(id);
@@ -34,209 +57,181 @@ export function MeetingPage({ id, line }: { id: string; line?: number }) {
   useEffect(() => {
     if (gone) go({ page: "meetings" }, true);
   }, [gone]);
-  if (!meeting || gone) return <div className="main" />;
-  return (
-    <PlayerProvider meeting={meeting}>
-      {meeting.state === "recording" ? <Live meeting={meeting} change={change} /> : <Finished meeting={meeting} change={change} line={line} />}
-    </PlayerProvider>
-  );
+  // While it is read from the disk the window stays as it is. That takes no time.
+  if (!meeting || gone) return null;
+  return <Opened m={meeting} change={change} line={line} />;
 }
 
-/** Where to choose who sums up meetings. */
-const SUMMARIES: Route = { page: "settings", tab: "models", find: "m_summary" };
-
-function doing(work: Progress, m: Meeting): string {
-  switch (work.doing) {
-    case "transcribing": {
-      if (!m.secs) return "Reading the file";
-      const of = m.secs > 90 ? `: ${clock(m.written)} of ${clock(m.secs)}` : "";
-      return `Writing down what was said${of}`;
-    }
-    case "reading":
-      return "Reading the transcript, part by part";
-    case "writing":
-      return "Writing the summary";
-    case "checking":
-      return "Checking the summary against what was said";
-  }
-}
-
-/** A meeting that is over. */
-function Finished({ meeting: m, change, line }: { meeting: Meeting; change: Change; line?: number }) {
-  const say = useSay();
-  const player = usePlayer();
-  const { settings } = useStore();
-  const { go } = useNav();
-  // Nobody was to sum it up.
-  const unsummed = m.state === "ready" && !m.summary && !m.work && !m.trouble && m.lines.length > 0;
-  const [tab, setTab] = useState<Tab>(line !== undefined || unsummed ? "transcript" : "summary");
-  const [show, setShow] = useState<number | undefined>(line);
+function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number }) {
+  const is = m.state === "recording";
+  const b = useBrief(m);
+  const [tab, setTab] = useState<Tab>(is || line !== undefined ? "words" : "summary");
+  const [show, setShow] = useState<{ line: number } | undefined>(line === undefined ? undefined : { line });
   // `null` as long as nobody wants to find anything.
   const [query, setQuery] = useState<string | null>(null);
-  const [asking, setAsking] = useState(false);
   const [dialog, setDialog] = useState<"rewrite" | "correct" | null>(null);
   const [picked, setPicked] = useState("");
-  const sheet = useRef<HTMLDivElement>(null);
+  const [away, setAway] = useState(false);
+  const scroll = useRef<HTMLDivElement>(null);
+  const name = useRef<HTMLSpanElement>(null);
 
-  const open = (n: number) => {
+  // After it the summary is what everybody waits for.
+  const was = useRef(is);
+  if (was.current !== is) {
+    was.current = is;
+    setTab(is ? "words" : "summary");
+  }
+  useEffect(() => play(m), [m]);
+  useEffect(() => () => shut(m.id), [m.id]);
+
+  const toLine = (n: number) => {
     setQuery(null);
-    setTab("transcript");
+    hint.set(null);
+    setTab("words");
     // The same line again, too.
-    setShow(undefined);
-    window.setTimeout(() => setShow(n), 0);
+    setShow({ line: n });
   };
-  // A passage found in the sidebar, while this meeting is open already.
+  // A passage found somewhere else, while this meeting is open already.
   const first = useRef(true);
   useEffect(() => {
-    if (!first.current && line !== undefined) open(line);
+    if (!first.current && line !== undefined) toLine(line);
     first.current = false;
   }, [line]);
   const choose = (t: Tab) => {
     setTab(t);
     setQuery(null);
     setShow(undefined);
-    if (sheet.current) sheet.current.scrollTop = 0;
   };
+
+  const shown: Tab = is ? (tab === "summary" ? "words" : tab) : tab === "notes" ? "summary" : tab;
+  const work: Progress | null = m.work ?? (m.state === "transcribing" ? { doing: "transcribing", done: null, hitch: null } : null);
+  const writes = !is && !!work && !work.hitch && shown === "summary" && !m.summary;
+  const view = is ? `live-${shown}` : writes ? "writes" : shown;
+  useLayoutEffect(() => {
+    if (!show || shown !== "words") scroll.current?.scrollTo(0, 0);
+  }, [view]);
+  // Only from tab to tab it moves sideways. A new meeting comes from below, beginning with its title.
+  const before = useRef(view);
+  const side = before.current !== view && (view === "words" ? 18 : before.current === "words" ? -18 : 0);
+  useEffect(() => void (before.current = view), [view]);
 
   const seeking = query !== null;
   useEffect(() => {
     const find = (e: Event) => {
       // The field that is there already takes it.
-      if (!m.lines.length || seeking) return;
-      // It stays here, and doesn't reach the sidebar.
+      if (!m.lines.length || is || seeking) return;
+      // It stays here, and doesn't open the search for everything.
       e.preventDefault();
-      setTab("transcript");
+      e.stopImmediatePropagation();
+      setTab("words");
       setQuery("");
     };
     window.addEventListener(FIND, find, true);
     return () => window.removeEventListener(FIND, find, true);
-  }, [m.lines.length, seeking]);
+  }, [m.lines.length, is, seeking]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== " " || e.metaKey || e.ctrlKey || e.altKey || is || !m.sound) return;
+      if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable], dialog, .sheet, .box") || (e.target as HTMLElement).matches("button:not(.row, .way), [role=button]")) return;
+      e.preventDefault();
+      toggle();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [m.sound, is]);
 
   const [hit, setHit] = useState(-1);
   const [hits, setHits] = useState(0);
-  const places = () => [...(sheet.current?.querySelectorAll("[data-hit]") ?? [])];
+  const places = () => [...(scroll.current?.querySelectorAll("[data-hit]") ?? [])];
   useLayoutEffect(() => {
     const all = places();
     all.forEach((el) => el.removeAttribute("data-now"));
     setHits(all.length);
     setHit(-1);
-  }, [query, tab, m.lines]);
+  }, [query, view, m.lines]);
   const step = (back: boolean) => {
     const all = places();
     if (!all.length) return;
     const next = (Math.max(hit, back ? 0 : -1) + (back ? -1 : 1) + all.length) % all.length;
     setHit(next);
     all.forEach((el, i) => el.toggleAttribute("data-now", i === next));
-    all[next].scrollIntoView({ block: "center" });
+    all[next].scrollIntoView({ block: "center", behavior: "smooth" });
   };
 
-  // While the transcript is read, the print shows which part of it is on the screen.
-  const reading = () => {
-    const box = sheet.current?.getBoundingClientRect();
-    const all = tab === "transcript" && box ? [...(sheet.current?.querySelectorAll<HTMLElement>(".line") ?? [])] : [];
-    if (!box || !all.length) return player.reading(null);
-    const [top, end] = [box.top + (isMac ? 60 : 4), box.bottom - (isMac ? 76 : 4)];
-    // They stand one below the other: there is no need to look at each of them.
-    const after = (y: number, edge: "top" | "bottom") => {
-      let [a, b] = [0, all.length];
-      while (a < b) {
-        const mid = (a + b) >> 1;
-        if (all[mid].getBoundingClientRect()[edge] > y) b = mid;
-        else a = mid + 1;
-      }
-      return a;
-    };
-    const [from, to] = [after(top, "bottom"), after(end, "top") - 1];
-    const [a, b] = [m.lines[Number(all[from]?.dataset.line)], m.lines[Number(all[to]?.dataset.line)]];
-    player.reading(a && b ? [a.start, b.end] : null);
-  };
-  useEffect(reading, [tab, m.lines]);
-
-  // A summary that was written while the user was waiting for it comes in piece by piece.
-  const had = useRef(!!m.summary);
-  const [arriving, setArriving] = useState(false);
-  useEffect(() => {
-    const now = !!m.summary;
-    if (now && !had.current) {
-      setArriving(true);
-      window.setTimeout(() => setArriving(false), 1800);
-    }
-    had.current = now;
-  }, [!m.summary]);
-
-  const copy = () => {
-    const done = () => say("Copied");
-    const failed = (e: unknown) => say(errorText(e), true);
-    if (tab === "notes") api.copy(m.notes).then(done, failed);
-    else meetings.copy(m.id, tab === "summary" ? "record" : "transcript").then(done, failed);
-  };
-  const again = () => meetings.retry(m.id).catch((e) => say(errorText(e), true));
+  const unsummed = m.state === "ready" && !m.summary && !m.work && !m.trouble && m.lines.length > 0;
   const hitch = m.work?.hitch;
-  // A file that has just been opened is on nobody's list of work yet.
-  const work: Progress | null = m.work ?? (m.state === "transcribing" ? { doing: "transcribing", done: null, hitch: null } : null);
-
-  const top = (
-    <>
-      <Seg glass label="What to show" value={tab} options={TABS} onChange={choose} />
-      {query === null ? (
-        <b className="small">{m.title || fallback(m)}</b>
-      ) : (
-        <Find
-          inline
-          autoFocus
-          value={query}
-          onChange={setQuery}
-          placeholder="Find in the transcript"
-          at={query.trim() && (hit < 0 ? hits : `${hit + 1} of ${hits}`)}
-          onEnter={step}
-          onClose={() => setQuery(null)}
-        />
-      )}
-      <div className="group" data-tauri-drag-region="false">
-        <Glass />
-        <IconButton label="Copy" onClick={copy} disabled={tab === "summary" ? !m.summary : tab === "transcript" ? !m.lines.length : !m.notes}>
-          <Copy />
-        </IconButton>
-        <Popover
-          align="end"
-          button={(props) => (
-            <IconButton {...props} label="More" onMouseDown={() => setPicked(window.getSelection()?.toString().trim() ?? "")}>
-              <More />
-            </IconButton>
-          )}
-        >
-          {(close) => <Menu meeting={m} close={close} open={setDialog} />}
-        </Popover>
-      </div>
-    </>
-  );
-  const shelf = (
-    <div className={cx("shelf", asking && "asking")}>
-      <PlayerBar meeting={m} quiet={tab === "transcript"} onShow={open} />
-      {m.state === "ready" && m.lines.length > 0 && <Ask meeting={m} open={asking} setOpen={setAsking} onShow={open} />}
-    </div>
-  );
-
+  const again = () => meetings.retry(m.id).catch(failed);
+  const hears = m.secs > 0 && (m.sound || m.lines.length > 0);
+  const part = m.state === "transcribing" && m.secs > 0 ? m.written / m.secs : null;
   return (
     <>
-      <Page ref={sheet} view="meeting" top={top} shelf={m.secs > 0 && (m.sound || m.lines.length > 0) ? shelf : null} onScroll={reading}>
-        <article className="doc">
-          <header>
-            <p className="when">
-              {longDay(m.started)}, {time(m.started)}
-              {m.secs > 0 && <span>{length(m.secs)}</span>}
-            </p>
-            <Title meeting={m} change={change} />
-            <People meeting={m} />
-          </header>
-          <Issues page="meetings" />
-          {work && !hitch && (
-            <p role="status" className="doing">
-              {doing(work, m)}
-              <i className="caret" />
-            </p>
+      <header className={cx("bar", away && "away")} data-tauri-drag-region="deep">
+        <span className="at">
+          <motion.b initial={false} animate={{ opacity: away ? 1 : 0, y: away ? 0 : 8 }} transition={quick}>
+            {titleOf(m)}
+          </motion.b>
+        </span>
+        <div className="tabs" role="tablist" data-tauri-drag-region="false">
+          {(is ? LIVE : TABS).map((x) => (
+            <button key={x.id} type="button" role="tab" aria-selected={shown === x.id} className={cx(shown === x.id && "on")} onClick={() => choose(x.id)}>
+              {shown === x.id && <motion.span layoutId="tab" className="glide" transition={quick} />}
+              <span>
+                <Swap text={x.name} />
+              </span>
+            </button>
+          ))}
+        </div>
+        <span className="acts" data-tauri-drag-region="false">
+          {query !== null ? (
+            <motion.span {...fade} exit={undefined}>
+              <Find value={query} onChange={setQuery} placeholder="Find in the transcript" at={query.trim() && (hit < 0 ? hits : `${hit + 1} of ${hits}`)} onEnter={step} onClose={() => setQuery(null)} />
+            </motion.span>
+          ) : (
+            <>
+              {shown === "words" && !is && m.lines.length > 0 && (
+                <Tells text="Find in the transcript" keys={keys("F")}>
+                  <button type="button" className="icon" aria-label="Find in the transcript" onClick={() => setQuery("")}>
+                    <Search />
+                  </button>
+                </Tells>
+              )}
+              {!is && m.lines.length > 0 && m.state === "ready" && (
+                <Tells text="Ask about this meeting">
+                  <button type="button" className="icon" aria-label="Ask about this meeting" onClick={() => openSearch(m)}>
+                    <Ask />
+                  </button>
+                </Tells>
+              )}
+              {!is && m.lines.length > 0 && <Share m={m} />}
+              <Menu m={m} is={is} open={setDialog} rename={() => name.current?.focus()} pick={setPicked} />
+            </>
           )}
-          {hitch && (
+        </span>
+      </header>
+      <div className={cx("scroll", !hears && !is && "bare")} ref={scroll} onScroll={(e) => setAway(e.currentTarget.scrollTop > 84)}>
+        <article className="page">
+          <motion.header className="title" {...lands}>
+            <Cover b={b} size={76} opens part={part} />
+            <div>
+              <h1>
+                <Editable
+                  ref={name}
+                  className="named"
+                  value={m.title}
+                  label="Name of the meeting"
+                  hint={is ? "What is it about?" : titleOf({ ...m, state: "ready" })}
+                  onChange={(title) => {
+                    change((x) => ({ ...x, title }));
+                    meetings.rename(m.id, title).catch(failed);
+                  }}
+                />
+              </h1>
+              <About m={m} is={is} />
+            </div>
+          </motion.header>
+          <Issues page="meetings" />
+          <Troubles m={m} is={is} />
+          {hitch && !is && (
             <Notice title={hitch.text} action={<Fix trouble={hitch} />}>
               It goes on by itself as soon as that is possible.
             </Notice>
@@ -252,166 +247,267 @@ function Finished({ meeting: m, change, line }: { meeting: Meeting; change: Chan
               }
             />
           )}
-          {tab === "summary" && (m.summary ? <Record meeting={m} change={change} onShow={open} arriving={arriving} /> : m.work && m.lines.length > 0 && <div className="talk"><Transcript meeting={m} live /></div>)}
-          {tab === "summary" && unsummed && (
-            <Notice
-              className="plain"
-              title="Nobody has summed up this meeting"
-              action={
-                settings.meetings.llm.provider ? (
-                  <Button onClick={() => setDialog("rewrite")}>Write a summary…</Button>
-                ) : (
-                  <Button onClick={() => go(SUMMARIES)}>Choose a model</Button>
-                )
-              }
-            >
-              {settings.meetings.llm.provider ? "It was only written down." : "No model is chosen for summaries, so it was only written down."}
-            </Notice>
-          )}
-          {tab === "transcript" && (m.lines.length ? <div className="talk"><Transcript meeting={m} query={query ?? ""} show={show} live={m.state === "transcribing"} /></div> : !work && <p className="hint">Nothing was written down.</p>)}
-          {tab === "notes" && <Notes meeting={m} change={change} />}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div key={view} initial={{ opacity: 0, x: side || 0 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, transition: { duration: 0.06 } }} transition={{ ...soft, opacity: { duration: 0.16, ease: "easeOut" } }}>
+              {view === "live-words" && <LiveWords m={m} scroll={scroll} />}
+              {view === "live-notes" && <Notes m={m} change={change} live />}
+              {view === "writes" && work && <Writing work={work} part={part} />}
+              {view === "summary" && (
+                <>
+                  {unsummed && <Unwritten onWrite={() => setDialog("rewrite")} />}
+                  <Summary m={m} change={change} onShow={toLine} />
+                  <Asked m={m} onShow={toLine} />
+                  <motion.section {...rise(5)}>
+                    <h2>Your notes</h2>
+                    <Notes m={m} change={change} />
+                  </motion.section>
+                </>
+              )}
+              {view === "words" && (m.lines.length ? <Words m={m} scroll={scroll} query={query ?? ""} show={show} more={m.state === "transcribing"} /> : work && !hitch ? <Writing work={work} part={part} /> : !m.trouble && <p className="hint">Nobody said anything.</p>)}
+            </motion.div>
+          </AnimatePresence>
         </article>
-      </Page>
-      {dialog === "rewrite" && <Rewrite meeting={m} onClose={() => setDialog(null)} />}
-      {dialog === "correct" && <Correct meeting={m} picked={picked} onClose={() => setDialog(null)} />}
+      </div>
+      {(is || hears) && (
+        <div className="player">
+          <AnimatePresence mode="popLayout" initial={false}>
+            <motion.div key={is ? "listens" : "plays"} className="inner" {...fade}>
+              {is ? <Recorder m={m} /> : <Player m={m} onShow={toLine} />}
+            </motion.div>
+          </AnimatePresence>
+        </div>
+      )}
+      {dialog === "rewrite" && <Rewrite m={m} onClose={() => setDialog(null)} />}
+      {dialog === "correct" && <Correct m={m} picked={picked} onClose={() => setDialog(null)} />}
     </>
   );
 }
 
-function Menu({ meeting: m, close, open }: { meeting: Meeting; close: () => void; open: (d: "rewrite" | "correct") => void }) {
-  const say = useSay();
+/** What stands in the way of the recording that is running. */
+function Troubles({ m, is }: { m: Meeting; is: boolean }) {
+  const problem = useNow((n) => (is ? n?.problem : null));
+  const hitch = is ? m.work?.hitch : null;
+  return (
+    <>
+      {problem && <Notice title={problem} />}
+      {hitch && (
+        <Notice title={hitch.text} action={<Fix trouble={hitch} />}>
+          The recording goes on, and is written down as soon as that is possible.
+        </Notice>
+      )}
+    </>
+  );
+}
+
+/** Who, when and how long. */
+function About({ m, is }: { m: Meeting; is: boolean }) {
+  const paused = useNow((n) => !!n?.paused);
+  const cast = useMemo(() => castIn(m), [m.speakers]);
+  // The user comes first.
+  const order = cast.map((c, i) => ({ c, i })).sort((a, b) => Number(b.c.me) - Number(a.c.me));
+  const known = order.filter((x) => x.c.known);
+  // While it is still at work the names may come by themselves.
+  const unknown = is || m.work ? undefined : order.find((x) => !x.c.known);
+  const others = order.length - known.length;
+  const who = () => {
+    if (!order.length) return "";
+    if (!known.length) return others === 1 ? "One voice" : `${others} voices`;
+    const list = known.map((x) => x.c.name);
+    return names(others ? [...list, others > 1 ? `${others} others` : "someone else"] : list, 4);
+  };
+  return (
+    <div className="about">
+      {order.length > 0 && (
+        <>
+          <Faces people={order.map((x) => x.c)} points={is ? undefined : (n) => points({ who: order[n].i })} />
+          <span className={cx("names", order.length > 3 && "many")}>
+            <Swap text={who()} />
+          </span>
+          <i>·</i>
+        </>
+      )}
+      {is ? (
+        <span className={cx(!paused && "is-live")}>
+          <Swap text={paused ? "Paused" : "Recording"} />
+        </span>
+      ) : (
+        <>
+          <span>
+            {day(m.started)}, {time(m.started)}
+          </span>
+          {m.secs > 0 && <i>·</i>}
+          {m.secs > 0 && <span>{length(m.secs)}</span>}
+        </>
+      )}
+      <AnimatePresence initial={false} mode="popLayout">
+        {unknown && (
+          <motion.span key={`${m.id}${unknown.c.name}`} style={{ originX: 0 }} exit={{ opacity: 0, scale: 0.9, filter: "blur(5px)", transition: { duration: 0.17 } }}>
+            <Who m={m} who={unknown.i} className="who-is">
+              Who is {unknown.c.name}?
+            </Who>
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+function doing(work: Progress, part: number | null): string {
+  switch (work.doing) {
+    case "transcribing":
+      return part ? `Writing down what was said… ${Math.floor(part * 100)}%` : "Writing down what was said…";
+    case "reading":
+      return "Reading the transcript…";
+    case "writing":
+      return "Writing the summary…";
+    case "checking":
+      return "Checking the summary against what was said…";
+  }
+}
+
+/** Lines of light where the words are about to be. */
+function Writing({ work, part }: { work: Progress; part: number | null }) {
+  return (
+    <div className="writes" role="status">
+      <p>{doing(work, part)}</p>
+      {[96, 74, 0, 58, 66, 0, 70, 52].map((w, i) => (
+        <motion.i key={i} style={{ width: `${w}%`, "--i": i } as CSSProperties} initial={{ scaleX: 0, opacity: 0 }} animate={{ scaleX: 1, opacity: 1 }} transition={{ delay: 0.1 + i * 0.09, duration: 0.7, ease: [0.2, 0.8, 0.2, 1] }} />
+      ))}
+    </div>
+  );
+}
+
+/** Every word is there, only nobody has summed it up. */
+function Unwritten({ onWrite }: { onWrite: () => void }) {
+  const { settings } = useStore();
+  const { go } = useNav();
+  const can = !!settings.meetings.llm.provider;
+  return (
+    <motion.section className="card unwritten" {...rise(0)}>
+      <div>
+        <b>No summary yet</b>
+        <p>{can ? "It was only written down." : "It was only written down: no model is chosen that sums meetings up."}</p>
+      </div>
+      <span className="does">
+        <Button onClick={can ? onWrite : () => go(SUMMARIES)}>{can ? "Write a summary…" : "Choose a model"}</Button>
+      </span>
+    </motion.section>
+  );
+}
+
+/** Everything that takes it out of here. */
+function Share({ m }: { m: Meeting }) {
+  const [is, set] = useMoment();
+  const copy = (what: "record" | "transcript" | "everything") => meetings.copy(m.id, what).then(set, failed);
+  return (
+    <Popover
+      align="end"
+      button={(props) => (
+        <button type="button" className={cx("share", props["aria-expanded"] && "on")} aria-haspopup="menu" {...props}>
+          <Copied is={is}>
+            <Out />
+          </Copied>
+          <Swap text={is ? "Copied" : "Share"} />
+        </button>
+      )}
+    >
+      {(close) => {
+        const item = (f: () => unknown) => () => {
+          close();
+          f();
+        };
+        return (
+          <>
+            {m.summary && (
+              <MenuItem icon={<Copy />} onClick={item(() => copy("record"))}>
+                Copy summary
+              </MenuItem>
+            )}
+            <MenuItem icon={<Copy />} onClick={item(() => copy("transcript"))}>
+              Copy transcript
+            </MenuItem>
+            {m.summary && (
+              <MenuItem icon={<Copy />} onClick={item(() => copy("everything"))}>
+                Copy everything
+              </MenuItem>
+            )}
+            <MenuLine />
+            <MenuItem icon={<Save />} onClick={item(() => meetings.save(m.id).then((p) => p && say("Saved"), failed))}>
+              Save as Markdown…
+            </MenuItem>
+          </>
+        );
+      }}
+    </Popover>
+  );
+}
+
+function Menu({ m, is, open, rename, pick }: { m: Meeting; is: boolean; open: (d: "rewrite" | "correct") => void; rename: () => void; pick: (text: string) => void }) {
   const { go } = useNav();
   const writer = useStore().settings.meetings.llm.provider;
-  const item = (f: () => unknown) => () => {
-    close();
-    f();
-  };
-  const failed = (e: unknown) => say(errorText(e), true);
   const deleteSound = async () => {
     if (await api.confirm("Delete the sound?", "The transcript and the summary stay. You won’t be able to listen to the meeting any more.", "Delete Sound")) meetings.deleteSound(m.id).catch(failed);
   };
   const deleteAll = async () => {
-    if (!(await api.confirm(`Delete “${m.title || fallback(m)}”?`, `Its summary, transcript, notes and sound are deleted for good.${m.file ? " The Markdown file stays." : ""}`, "Delete"))) return;
+    if (!(await api.confirm(`Delete “${titleOf(m)}”?`, `Its summary, transcript, notes and sound are deleted for good.${m.file ? " The Markdown file stays." : ""}`, "Delete"))) return;
     meetings.delete(m.id).then(() => go({ page: "meetings" }, true), failed);
   };
-  return (
-    <>
-      <MenuItem disabled={!m.lines.length || !!m.work} note={writer ? undefined : "Choose a model for it first"} onClick={item(() => (writer ? open("rewrite") : go(SUMMARIES)))}>
-        {m.summary ? "Write the summary again…" : "Write a summary…"}
-      </MenuItem>
-      <MenuItem disabled={!m.lines.length} onClick={item(() => open("correct"))}>
-        Correct a word everywhere…
-      </MenuItem>
-      <MenuLine />
-      <MenuItem onClick={item(() => meetings.copy(m.id, "everything").then(() => say("Copied"), failed))}>Copy everything</MenuItem>
-      <MenuItem onClick={item(() => meetings.save(m.id).then((p) => p && say("Saved"), failed))}>Save as Markdown…</MenuItem>
-      <MenuLine />
-      {m.sound && <MenuItem onClick={item(deleteSound)}>Delete the sound…</MenuItem>}
-      <MenuItem onClick={item(deleteAll)}>Delete the meeting…</MenuItem>
-    </>
-  );
-}
-
-/** The summary again, in another form. */
-function Rewrite({ meeting, onClose }: { meeting: Meeting; onClose: () => void }) {
-  const { settings } = useStore();
-  const say = useSay();
-  const [templates, setTemplates] = useState<Template[]>([]);
-  const [template, setTemplate] = useState(meeting.template || settings.meetings.template || "auto");
-  const [wishes, setWishes] = useState(meeting.wishes);
-  useEffect(() => void meetings.templates().then(setTemplates), []);
-  const start = () => {
-    onClose();
-    meetings.summarize(meeting.id, template, wishes).catch((e) => say(errorText(e), true));
+  const discard = async () => {
+    if (!(await api.confirm("Discard this recording?", `It is stopped, and nothing of it is kept on this ${computer}.`, "Discard"))) return;
+    meetings.discard().then(() => go({ page: "meetings" }, true), failed);
   };
   return (
-    <Dialog
-      title={meeting.summary ? "Write the summary again" : "Write a summary"}
-      onClose={onClose}
-      actions={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button primary onClick={start}>
-            Write
-          </Button>
-        </>
-      }
+    <Popover
+      align="end"
+      most={560}
+      button={(props) => (
+        <button type="button" className={cx("icon", props["aria-expanded"] && "on")} aria-label="More" aria-haspopup="menu" onMouseDown={() => pick(window.getSelection()?.toString().trim() ?? "")} {...props}>
+          <More />
+        </button>
+      )}
     >
-      <div className="line-up">
-        <span>What kind of meeting was it?</span>
-        <Pick label="What kind of meeting was it?" value={template} onChange={setTemplate} options={templates.map((t) => ({ value: t.id, label: t.name }))} />
-      </div>
-      <label>
-        <span>Anything it should pay attention to?</span>
-        <Area minRows={3} value={wishes} placeholder="Shorter, please. And keep all the prices." onChange={(e) => setWishes(e.target.value)} />
-      </label>
-      {meeting.edited && <p className="rec">You have changed this summary. Your changes will be replaced.</p>}
-    </Dialog>
+      {(close) => {
+        const item = (f: () => unknown) => () => {
+          close();
+          // The menu gives the focus back first.
+          window.setTimeout(f, 0);
+        };
+        const again = m.summary ? "Write the summary again…" : "Write a summary…";
+        return (
+          <>
+            <MenuItem icon={<Pen />} onClick={item(rename)}>
+              Rename
+            </MenuItem>
+            {!is && (
+              <>
+                <MenuItem icon={<Again />} disabled={!m.lines.length || !!m.work} onClick={item(() => (writer ? open("rewrite") : go(SUMMARIES)))}>
+                  {again}
+                </MenuItem>
+                <MenuItem icon={<Copy />} disabled={!m.lines.length} onClick={item(() => open("correct"))}>
+                  Correct a word everywhere…
+                </MenuItem>
+              </>
+            )}
+            <MenuLine />
+            {is ? (
+              <MenuItem bad icon={<Trash />} onClick={item(discard)}>
+                Discard the recording…
+              </MenuItem>
+            ) : (
+              <>
+                {m.sound && (
+                  <MenuItem icon={<Waves />} onClick={item(deleteSound)}>
+                    Delete the sound…
+                  </MenuItem>
+                )}
+                <MenuItem bad icon={<Trash />} onClick={item(deleteAll)}>
+                  Delete the meeting…
+                </MenuItem>
+              </>
+            )}
+          </>
+        );
+      }}
+    </Popover>
   );
 }
-
-/** A word that was misheard: right in the transcript, the summary, and from now on. */
-function Correct({ meeting, picked, onClose }: { meeting: Meeting; picked: string; onClose: () => void }) {
-  const { settings, update } = useStore();
-  const say = useSay();
-  const [from, setFrom] = useState(picked.length <= 60 && !picked.includes("\n") ? picked : "");
-  const [to, setTo] = useState("");
-  const [learn, setLearn] = useState(true);
-  // Only where it stands as a word of its own. The backend knows best where that is.
-  const [places, setPlaces] = useState<number | null>(null);
-  const word = from.trim();
-  useEffect(() => {
-    let live = true;
-    setPlaces(null);
-    if (word) meetings.places(meeting.id, word).then((n) => live && setPlaces(n), console.error);
-    return () => {
-      live = false;
-    };
-  }, [word, meeting.id]);
-  const said = () => {
-    if (!word) return "Upper and lower case matter.";
-    if (places === null) return " ";
-    if (places) return `Found in ${places === 1 ? "one place" : `${places} places`}.`;
-    const inside = meeting.lines.some((l) => l.text.includes(word)) || JSON.stringify(meeting.summary ?? "").includes(word);
-    return inside ? "Only found inside longer words, which stay as they are." : "That isn’t in this meeting.";
-  };
-  const ready = !!places && !!to.trim();
-  const correct = async () => {
-    onClose();
-    try {
-      const count = await meetings.replace(meeting.id, from, to);
-      const terms = settings.dictation.vocabulary;
-      if (learn && !terms.toLowerCase().includes(to.trim().toLowerCase())) update((s) => void (s.dictation.vocabulary = [terms.trim().replace(/[,;]$/, ""), to.trim()].filter(Boolean).join(", ")));
-      say(count === 1 ? "Corrected in one place" : `Corrected in ${count} places`);
-    } catch (e) {
-      say(errorText(e), true);
-    }
-  };
-  return (
-    <Dialog
-      title="Correct a word everywhere"
-      onClose={onClose}
-      actions={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button primary disabled={!ready} onClick={correct}>
-            Correct
-          </Button>
-        </>
-      }
-    >
-      <div className="line-up">
-        <label htmlFor="heard">It says</label>
-        <Text id="heard" data-start={from ? undefined : true} value={from} onChange={(e) => setFrom(e.target.value)} />
-        <label htmlFor="meant">It should say</label>
-        <Text id="meant" data-start={from ? true : undefined} value={to} onChange={(e) => setTo(e.target.value)} onKeyDown={(e) => isEnter(e) && ready && correct()} />
-      </div>
-      <p className="hint">{said()}</p>
-      <div className="line-up">
-        <span>Listen for the right word from now on</span>
-        <Toggle label="Listen for the right word from now on" checked={learn} onChange={setLearn} />
-      </div>
-    </Dialog>
-  );
-}
-

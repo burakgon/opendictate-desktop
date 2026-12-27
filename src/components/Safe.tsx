@@ -22,10 +22,12 @@ export class Safe extends Component<{ children: ReactNode; className?: string; w
     if (!this.state.failed) return children;
     const instead = (
       <div className={className}>
-        {whole && <div className="top" data-tauri-drag-region="deep" />}
-        <Notice className="broken" title="This can’t be shown" action={<Button onClick={() => this.setState({ failed: false })}>Try again</Button>}>
-          Something in OpenDictate went wrong. Nothing you have recorded or written is lost.
-        </Notice>
+        {whole && <i className="grip" data-tauri-drag-region />}
+        <div className="broken">
+          <Notice title="This can’t be shown" action={<Button onClick={() => this.setState({ failed: false })}>Try again</Button>}>
+            Something in OpenDictate went wrong. Nothing you have recorded or written is lost.
+          </Notice>
+        </div>
       </div>
     );
     if (!whole) return instead;

@@ -273,7 +273,7 @@ let chatgpt: ChatGpt = {
 };
 
 const system: SystemStatus = {
-  version: "0.4.0",
+  version: "0.4.1",
   environment: {
     os,
     session_type: "wayland",
@@ -440,6 +440,7 @@ function begin(kind: Meeting["kind"], company: boolean): string {
   all.unshift(m);
   now = { id, kind, company, secs: Number(query.get("from") ?? 0), paused: false, muted: false, mic: 0, system: 0, problem: null };
   let phase = 0;
+  let piece = now.secs ? now.secs - 1 : 12;
   clockwork = window.setInterval(() => {
     if (!now) return;
     if (!now.paused) {
@@ -450,10 +451,13 @@ function begin(kind: Meeting["kind"], company: boolean): string {
       now.mic = mine ? level : level * 0.1;
       now.system = mine ? 0 : level;
     }
-    const heard = lines.filter((l) => l.end < now!.secs);
-    if (heard.length !== m.lines.length) {
-      m.lines = heard;
-      m.speakers = speakers(heard, ["Tom"]);
+    // In the app the first piece is written down after 45 seconds, and the next ones every two and
+    // a half minutes.
+    if (now.secs > piece) {
+      piece += 14;
+      m.lines = lines.filter((l) => l.end < now!.secs - 1);
+      m.written = m.lines.length ? m.lines[m.lines.length - 1].end : 0;
+      m.speakers = speakers(m.lines, ["Tom"]);
       changed(id);
     }
     m.secs = now.secs;
@@ -533,6 +537,46 @@ const alone = (word: string) => new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(/[
 const places = (m: Meeting, word: string) =>
   [...m.lines.map((l) => l.text), JSON.stringify(m.summary ?? "")].reduce((n, t) => n + (t.match(alone(word))?.length ?? 0), 0);
 
+// Dictating: a click on the key in the window does what the key does. What is said is made up.
+const SAID = [
+  ["um hi Kate the the tickets for Lisbon are booked we fly on the third no wait the fourth of February", "Hi Kate, the tickets for Lisbon are booked. We fly on the fourth of February."],
+  ["running ten minutes late uh please start without me", "Running ten minutes late, please start without me."],
+];
+let dictating = 0;
+let session = 0;
+let turn = 0;
+const status = (over: Partial<Status>): Status => ({ phase: "idle", mode: "dictate", message: null, preview: null, session, selection_chars: null, step: null, retryable: false, detail: null, about: "", act: null, ...over });
+let latest: Status | null = null;
+const tell = (over: Partial<Status>) => emit("od://status", (latest = status(over)));
+function quiet(phase: Status["phase"], message: string | null) {
+  window.clearInterval(dictating);
+  dictating = 0;
+  tell({ phase, message });
+}
+async function dictate(mode: Status["mode"]) {
+  if (!dictating) {
+    session++;
+    tell({ phase: "recording", mode });
+    let t = 0;
+    dictating = window.setInterval(() => emit("od://level", Math.max(0, Math.sin((t += 0.2) * 1.3) * 0.05 + Math.sin(t * 3.1) * 0.02 + Math.random() * 0.02)), 33);
+    return;
+  }
+  window.clearInterval(dictating);
+  dictating = 0;
+  const [transcript, text] = SAID[turn++ % SAID.length];
+  tell({ phase: "processing", mode, step: "transcribing" });
+  await wait(700);
+  tell({ phase: "processing", mode, step: "polishing" });
+  await wait(600);
+  tell({ phase: "processing", mode, step: "inserting" });
+  if (document.activeElement?.matches("textarea, input")) document.execCommand("insertText", false, `${text} `);
+  history = [said(100 + turn, 0, text, "OpenDictate", { ts: Date.now(), transcript }), ...history];
+  emit("od://history", null);
+  tell({ phase: "done", mode, preview: text });
+  await wait(1400);
+  if (!dictating) tell({ phase: "idle" });
+}
+
 const wait = (ms: number) => new Promise((done) => window.setTimeout(done, ms));
 let test = 0;
 
@@ -575,11 +619,14 @@ const commands: Record<string, (a: any) => unknown> = {
   },
   input_devices: () => [{ id: "MacBook Microphone", label: "MacBook Microphone" }, { id: "USB Audio", label: "USB Audio" }],
   system_status: () => system,
+  // In the app the user allows it in the system's settings.
+  request_permission: (a) => void window.setTimeout(() => Object.assign(system.environment, a.kind === "accessibility" ? { accessibility: true } : { microphone: "granted" }), 700),
   history_list: () => history,
   history_delete: (a) => void (history = history.filter((h) => h.id !== a.id)),
   history_clear: () => void (history = []),
   stats: () => (history.length ? { words: 48_210, audio_secs: 19_400, dictations: 1204, commands: 188, latency_ms_total: 1204 * 700, first_use: NOW - 90 * 24 * HOUR } : { words: 0, audio_secs: 0, dictations: 0, commands: 0, latency_ms_total: 0, first_use: 0 }),
   last_status: () =>
+    latest ??
     (scene === "trouble"
       ? { phase: "error", mode: "dictate", message: "OpenRouter didn’t answer in time.", preview: null, session: 1, selection_chars: null, step: null, retryable: true, detail: null, about: "", act: null }
       : null) as Status | null,
@@ -587,7 +634,7 @@ const commands: Record<string, (a: any) => unknown> = {
     window.clearInterval(test);
     if (a.start) test = window.setInterval(() => emit("od://mic-level", Math.random() * 0.08 * (Math.sin(real() / 300) + 1)), 60);
   },
-  update_info: () => (query.has("update") ? { version: "0.4.1", url: "https://example.com", notes: null, can_install: true } : null),
+  update_info: () => (query.has("update") ? { version: "0.5.0", url: "https://example.com", notes: null, can_install: true } : null),
   check_for_updates: async () => (await wait(500), null),
   install_update: async () => {
     for (let i = 0; i <= 10; i++) {
@@ -693,6 +740,32 @@ const commands: Record<string, (a: any) => unknown> = {
     changed(a.id);
     return answer;
   },
+  meetings_ask: async (a) => {
+    await wait(1700);
+    if (scene === "trouble") throw { text: "Your ChatGPT plan has reached its limit until 17:40.", fix: "usage" };
+    const all = /lisbon/i.test(a.question);
+    return all
+      ? {
+          text: "Nora and Arjun go to Lisbon. [1][2]\nThe tickets have to be bought before Friday, when the early price ends. [2]",
+          sources: [
+            { id: "demo", line: 44, at: lines[44].start },
+            { id: "demo", line: 47, at: lines[47].start },
+          ],
+        }
+      : {
+          text: "Three things are still open. Hanson Logistics waits for two of them. [1][2]\n- Send Ines the format for the import [2]\n- Name a contact for Rotterdam [2]\n- Tell Lena how it goes on, by Tuesday [3]",
+          sources: [
+            { id: "demo", line: 12, at: lines[12].start },
+            { id: "hanson", line: null, at: 0 },
+            { id: "lena", line: null, at: 0 },
+          ],
+        };
+  },
+  trigger: (a) => {
+    if (a.action === "dictate" || a.action === "command") return dictate(a.action);
+    if (a.action === "stop" && dictating) return dictate("dictate");
+    if (a.action === "cancel") return quiet("cancelled", "Cancelled");
+  },
   meeting_forget_answer: (a) => (find(a.id).asked.splice(a.index, 1), changed(a.id)),
   meeting_save: () => "/Users/tom/Desktop/Meeting.md",
   meeting_delete_sound: (a) => ((find(a.id).sound = false), changed(a.id)),
@@ -705,8 +778,6 @@ const commands: Record<string, (a: any) => unknown> = {
 };
 
 export function pretend() {
-  // What lies behind a window of glass, here only something with colours.
-  if (os === "macos") document.documentElement.style.background = "linear-gradient(160deg, #a9c4dc, #7f98b8 45%, #c8a68c)";
   mockWindows("main");
   mockIPC(
     async (command, args) => {
