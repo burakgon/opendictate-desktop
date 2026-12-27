@@ -66,11 +66,13 @@ export interface Typed {
   /** `anyway`: without trying it out. */
   send: (anyway?: boolean) => void;
 }
-/** Takes the key of a service and tries it out. `done` is told once it works. */
-export function useKey(id: Account, done: (own: ProviderConfig) => unknown): Typed {
+/** Takes the key of a service and tries it out. `done` is told once it works. `anew`: it has one,
+ *  and gets another one. */
+export function useKey(id: Account, done: (own: ProviderConfig) => unknown, anew?: boolean): Typed {
   const { settings } = useStore();
   const saved = () => (id === "chatgpt" ? { api_key: "", base_url: "" } : settings.providers[id]);
-  const [key, setKey] = useState(saved().api_key);
+  const begins = () => (anew && id !== "custom" ? "" : saved().api_key);
+  const [key, setKey] = useState(begins);
   const [address, setAddress] = useState(saved().base_url);
   const [is, setIs] = useState<Typed["is"]>("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -79,7 +81,7 @@ export function useKey(id: Account, done: (own: ProviderConfig) => unknown): Typ
   const first = useRef(true);
   useEffect(() => {
     if (!first.current) {
-      setKey(saved().api_key);
+      setKey(begins());
       setAddress(saved().base_url);
       setIs("");
       setProblem(null);
