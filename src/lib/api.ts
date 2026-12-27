@@ -167,8 +167,12 @@ export interface Status {
   /** The second line of a notice. */
   detail: string | null;
   about: "" | "recording" | "error" | "done";
-  /** What a click on a notice does (only on macOS, where the strip can be clicked). */
-  act: "record_call" | "retry" | { show: string } | null;
+  /** What a click does (only on macOS, where the strip can be clicked). */
+  act: "record_call" | "retry" | "cancel" | { show: string } | null;
+  /** How to end the recording, for whoever has not done it often. */
+  hint: string | null;
+  /** What was said, word by word, and what is typed for it. Empty, if that can't be shown. */
+  words: { said: string; typed: string; tight: boolean }[];
 }
 
 export interface HistoryEntry {
