@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { Safe } from "./components/Safe";
+import type { Theme } from "./lib/api";
 import { watchLeaving } from "./lib/leaving";
 import { follow } from "./lib/live";
 import { isMac, os } from "./lib/platform";
@@ -17,7 +18,8 @@ const box = document.body.appendChild(document.createElement("div"));
 box.style.cssText = "position: absolute; width: 50px; height: 50px; overflow: scroll";
 root.dataset.bars = isMac && box.offsetWidth === box.clientWidth ? "over" : "thin";
 box.remove();
-setTheme("system");
+// Before the settings are there: on Linux the window is told what the user chose, elsewhere it looks like that itself.
+setTheme((window as { odTheme?: Theme }).odTheme ?? "system");
 
 // The web view's own menu only makes sense where there is text to work with.
 window.addEventListener("contextmenu", (e) => {
