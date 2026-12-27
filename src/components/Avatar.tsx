@@ -4,13 +4,15 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, type CSSProperties } from "react";
 import you from "../art/you.png";
 import { quick } from "../lib/move";
-import { colourOf, SOMEONE, type Cast } from "../lib/people";
+import { colourOf, type Cast } from "../lib/people";
 import { every } from "../lib/tick";
 import { Someone } from "./icons";
 import { cx } from "./ui";
 
-/** Their letter, or the number of a voice without a name. */
-const first = (name: string) => /^Speaker (\d+)$/.exec(name)?.[1] ?? [...name.replace(/^(Mr|Dr|Ms|Mrs|Prof)\.? /, "")][0]?.toUpperCase() ?? "";
+/** The number of a voice without a name. */
+const numbered = (name: string) => /^Speaker (\d+)$/.exec(name)?.[1];
+/** That, or their letter. */
+const first = (name: string) => numbered(name) ?? [...name.replace(/^(Mr|Dr|Ms|Mrs|Prof)\.? /, "")][0]?.toUpperCase() ?? "";
 
 /** `voice` tells how loud they are right now: a ring around them moves with it. */
 export function Avatar({
@@ -38,7 +40,7 @@ export function Avatar({
       ring.current?.style.setProperty("transform", `scale(${1.06 + now * 0.3})`);
     });
   }, [!voice]);
-  const nobody = who.name === SOMEONE.name && !who.known;
+  const nobody = !who.known && !numbered(who.name);
   return (
     <span className={cx("face", who.me && "you", nobody && "no-one", voice && "speaks")} style={{ "--s": `${size}px`, "--who": colourOf(who.hue), zIndex: over } as CSSProperties} aria-hidden="true" {...more}>
       <i ref={ring} className="ring-of" />

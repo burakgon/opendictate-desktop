@@ -31,6 +31,7 @@ All notable changes to OpenDictate are documented here.
 ### Fixed
 - On a Mac, *Login Items* in System Settings showed a person's name, as if somebody were at work in the background. Now it says OpenDictate.
 - When a meeting is transcribed again and that fails, you keep the transcript and the summary you have.
+- Something to do can be yours in a meeting where you only listened. You weren't among the people to choose from.
 - With the history switched off, the *Dictation* page showed what you had just said until you left it.
 - On Linux you can answer when OpenDictate asks whether to record a call: the question comes with a button.
 - On some Linux computers the window was black or didn't appear: in virtual machines, and on X11 with an NVIDIA graphics card.
