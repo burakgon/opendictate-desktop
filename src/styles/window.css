@@ -333,6 +333,8 @@ button.on-desk:active .cap, .cap.down { translate: 0 3px; box-shadow: inset 0 1p
 .answer .hit { width: calc(100% + 8px); margin: 0 -4px 6px; background: rgb(var(--ink) / 0.06); transition: background-color 0.15s; }
 .answer .hit:hover { background: rgb(var(--ink) / 0.11); }
 .answer .after { display: flex; align-items: center; gap: 4px; min-height: 34px; margin: 4px -8px 6px; }
+.answer .fixes { gap: 8px; margin: 2px 0 8px; }
+.answer .fixes > span { display: contents; }
 .thinks { display: grid; gap: 15px; min-height: 104px; align-content: center; padding: 10px 12px; }
 .thinks i { height: 3px; width: 82%; border-radius: 2px; background: linear-gradient(90deg, rgb(var(--ink) / 0.18) 35%, rgb(var(--ink) / 0.9) 50%, rgb(var(--ink) / 0.18) 65%) 0 0 / 300% 100%; animation: runs 1.1s linear infinite; }
 .thinks i:nth-child(2) { width: 91%; animation-delay: 0.08s; }

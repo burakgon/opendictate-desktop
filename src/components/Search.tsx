@@ -21,11 +21,11 @@ import { Answer, withoutMarks } from "./Answer";
 import { Cover } from "./Cover";
 import { marked, Marked, wordsOf } from "./Find";
 import { Fix } from "./Fix";
-import { Ask, Close, File, Gear, Mic, Night, Return, Search as Glass, Sun, Waves } from "./icons";
+import { Ask, Close, Down, File, Gear, Mic, Night, Return, Search as Glass, Sun, Waves } from "./icons";
 import { Copied, Fits, useMoment } from "./parts";
 import { useRecording } from "./Recorder";
 import { titleOf } from "./Side";
-import { cx } from "./ui";
+import { Button, cx } from "./ui";
 
 /** Whether it is open. */
 export const finding = new Cell(false);
@@ -71,7 +71,7 @@ function put(q: string, m: Meeting | null) {
 
 /** What works for everybody. */
 const TRY = ["What did I promise to do?", "What was decided in the last meetings?", "What is still open?"];
-const QUESTION = /\?\s*$|^(who|whom|whose|what|when|where|why|how|which|did|does|do|is|are|was|were|can|could|will|would|should|has|have|summari[sz]e|write|list|tell|explain|compare)\s/i;
+const ASKS = /^(who|whom|whose|what|when|where|why|how|which|did|does|do|is|are|was|were|can|could|will|would|should|has|have|summari[sz]e|write|list|tell|explain|compare)\s/i;
 const begins = (text: string, words: string[]) => words.every((w) => text.toLowerCase().split(/[\s-]+/).some((x) => x.startsWith(w.toLowerCase())));
 /** The part of a long text that shows what was found in it. */
 function around(text: string, words: string[]): string {
@@ -106,6 +106,8 @@ function Box() {
   const [q, setQ] = useState(now?.q ?? "");
   const [at, setAt] = useState(0);
   const [hits, setHits] = useState<{ q: string; list: Hit[] } | null>(null);
+  /** How many more meetings than at first. */
+  const [more, setMore] = useState(0);
   const [said, setSaid] = useState<HistoryEntry[]>([]);
   const input = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
@@ -133,7 +135,15 @@ function Box() {
   useEffect(() => {
     if (!query || m) return setHits(null);
     let live = true;
-    const wait = window.setTimeout(() => meetings.search(query).then((list) => live && setHits({ q: query, list }), console.error), 90);
+    const show = (list: Hit[]) => live && setHits({ q: query, list });
+    const wait = window.setTimeout(
+      () =>
+        meetings.search(query).then(show, (e) => {
+          console.error(e);
+          show([]);
+        }),
+      90,
+    );
     return () => {
       live = false;
       window.clearTimeout(wait);
@@ -141,6 +151,11 @@ function Box() {
   }, [query, m, briefs]);
 
   const words = wordsOf(query);
+  // "Will Smith" is a name, and so is whatever a meeting is called.
+  const called = (b: Brief) => words.every((w) => `${titleOf(b)} ${b.people.join(" ")}`.toLowerCase().includes(w.toLowerCase()));
+  const asks = /\?$/.test(query) || (ASKS.test(query) && words.length > 2 && !list.some(called));
+  // Hits of what was typed before are no answer to what is typed now.
+  const fresh = !query || !!m || hits?.q === query;
   const deeds = useMemo(() => {
     const start = (name: string, words: string, icon: ReactNode, go: () => void, keys?: string) => ({ name, words, icon, go, keys });
     return [
@@ -192,15 +207,20 @@ function Box() {
       const tries = list.length > 1 && can ? TRY.map((t, i) => ({ ...own(t), head: i ? undefined : "Try asking" })) : [];
       return [...tries, ...list.slice(0, 4).map((b, i) => ({ ...row(b, `${day(b.started)}, ${time(b.started)}`), head: i ? undefined : "Recent" }))];
     }
-    const asks = QUESTION.test(`${query} `.replace(/\?\s$/, "?"));
-    const found = (hits?.list ?? []).flatMap((h) => {
-      const b = list.find((x) => x.id === h.id);
-      return b ? [row(b, h.passage ? <Marked text={around(h.passage, words)} words={words} /> : `${time(b.started)}`, h.line, day(b.started))] : [];
-    });
+    // What is called that, or whoever was there, comes before what only mentions it.
+    const found = (hits?.list ?? [])
+      .flatMap((h) => {
+        const b = list.find((x) => x.id === h.id);
+        return b ? [{ h, b, first: Number(called(b)) }] : [];
+      })
+      .sort((x, y) => y.first - x.first)
+      .map(({ h, b }) => row(b, h.passage ? <Marked text={around(h.passage, words)} words={words} /> : time(b.started), h.line, day(b.started)));
     const all = words.map((w) => w.toLowerCase());
-    const dictated = said.filter((d) => all.every((w) => `${d.text}\n${d.transcript}`.toLowerCase().includes(w))).slice(0, 2);
-    for (const d of dictated)
-      found.push({
+    // The page of the dictations shows the rest of them.
+    const dictated = said
+      .filter((d) => all.every((w) => `${d.text}\n${d.transcript}`.toLowerCase().includes(w)))
+      .slice(0, 2)
+      .map((d): Item => ({
         id: `d${d.id}`,
         go: () => {
           close();
@@ -220,7 +240,7 @@ function Box() {
             <span className="when">{day(d.ts)}</span>
           </>
         ),
-      });
+      }));
     const does = asks
       ? []
       : deeds
@@ -264,13 +284,34 @@ function Box() {
             ),
           }));
     const answers = list.length ? [own(query, needs ?? "Answer from your meetings")] : [];
-    if (asks) return [...answers, ...found.slice(0, 3)];
-    const few = found.slice(0, does.length + sets.length ? 5 : 8);
+    const first = (asks ? 3 : does.length + sets.length ? 5 : 8) + more;
+    // For a single one more there is a place, too.
+    const left = found.length - first > 1 ? found.length - first : 0;
+    const few = left ? found.slice(0, first) : found;
+    if (left)
+      few.push({
+        id: `more${first}`,
+        go: () => setMore((n) => n + 30),
+        view: (
+          <>
+            <span className="glyph">
+              <Down />
+            </span>
+            <span className="two">
+              <b>Show {left} more meetings</b>
+            </span>
+          </>
+        ),
+      });
+    if (asks) return [...answers, ...few, ...dictated];
     // Somebody who types "rec" wants to record. A name that is only in a meeting comes first otherwise.
-    const rest = does.length && few.length < 3 ? [...does, ...few, ...sets] : [...few, ...does, ...sets];
+    const rest = does.length && few.length + dictated.length < 3 ? [...does, ...few, ...dictated, ...sets] : [...few, ...dictated, ...does, ...sets];
     return words.length > 1 || !rest.length ? [...rest, ...answers] : rest;
-  }, [query, list, hits, said, deeds, m, can, world]);
-  useEffect(() => setAt(0), [query, m]);
+  }, [query, list, hits, said, deeds, m, can, world, asks, more]);
+  useEffect(() => {
+    setAt(0);
+    setMore(0);
+  }, [query, m]);
   useEffect(() => void results.current?.querySelector(".hit.on")?.scrollIntoView({ block: "nearest" }), [at]);
   const chosen = Math.min(at, items.length - 1);
 
@@ -287,10 +328,62 @@ function Box() {
       return b ? [{ b, line }] : [];
     });
   }, [now, list]);
-  // Hits of what was typed before are no answer to what is typed now.
-  const looks = !!query && !m && hits?.q !== query && !items.length;
+  const looks = !fresh && !items.length;
+
+  // Enter was quicker than the search. It opens the first thing that is found.
+  const eager = useRef(false);
+  useEffect(() => {
+    if (!eager.current || !fresh) return;
+    eager.current = false;
+    items[0]?.go();
+  }, [fresh, items]);
+
+  // The keys work wherever in the box the user has clicked, and nowhere behind it.
+  const box = useRef<HTMLDivElement>(null);
+  const keyed = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyed.current = (e) => {
+    const typing = e.target === input.current;
+    if (e.isComposing) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!now) return close();
+      asked.set(null);
+      return input.current?.focus();
+    }
+    if (e.key === "Tab") {
+      e.preventDefault();
+      const all = [...box.current!.querySelectorAll<HTMLElement>('input, button:not([tabindex="-1"])')];
+      const to = all.indexOf(document.activeElement as HTMLElement) + (e.shiftKey ? -1 : 1);
+      return all[(to + all.length) % all.length].focus();
+    }
+    if (isEnter(e)) {
+      // A button does it by itself.
+      if ((e.target as HTMLElement).closest("button")) return;
+      e.preventDefault();
+      if (now?.trouble) return put(now.q, now.m);
+      if (now) return void (sources[0] && toMeeting(sources[0].b.id, sources[0].line));
+      if (fresh || asks) items[chosen]?.go();
+      else eager.current = true;
+      return;
+    }
+    // Once more, so that nobody loses it who only wants to empty the field.
+    if (typing && e.key === "Backspace" && !e.repeat && !q && m) return about.set(null);
+    const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (by && !now && items.length) {
+      e.preventDefault();
+      return setAt((chosen + by + items.length) % items.length);
+    }
+    // Whoever goes on typing goes on in the field.
+    if (!typing && e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey) input.current?.focus();
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => keyed.current(e);
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, []);
   return (
-    <motion.div className="box" role="dialog" aria-label="Search" initial={{ opacity: 0, scale: 0.965, y: -8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.1 } }} transition={{ ...quick, opacity: { duration: 0.12 } }}>
+    <motion.div ref={box} className="box" role="dialog" aria-modal="true" aria-label="Search" initial={{ opacity: 0, scale: 0.965, y: -8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.1 } }} transition={{ ...quick, opacity: { duration: 0.12 } }}>
       <div className="ask">
         {m ? (
           <span className="scope">
@@ -320,26 +413,9 @@ function Box() {
           autoComplete="off"
           spellCheck={false}
           onChange={(e) => {
+            eager.current = false;
             setQ(e.target.value);
             if (now) asked.set(now.waits ? null : { ...now, aside: true });
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              e.stopPropagation();
-              if (now) return asked.set(null);
-              return close();
-            }
-            if (e.key === "Backspace" && !q && m) return about.set(null);
-            if (now) {
-              if (isEnter(e) && sources[0]) toMeeting(sources[0].b.id, sources[0].line);
-              return;
-            }
-            const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-            if (by && items.length) {
-              e.preventDefault();
-              setAt((chosen + by + items.length) % items.length);
-            } else if (isEnter(e)) items[chosen]?.go();
           }}
         />
         <kbd>esc</kbd>
@@ -389,8 +465,11 @@ function Replied({ now, sources, toMeeting, close }: { now: Asked; sources: { b:
         <p>
           <b>That didn’t work.</b> {now.trouble.text}
         </p>
-        <span className="after" onClick={close}>
-          <Fix trouble={now.trouble} />
+        <span className="after fixes">
+          <span onClick={close}>
+            <Fix trouble={now.trouble} />
+          </span>
+          <Button onClick={() => put(now.q, now.m)}>Try again</Button>
         </span>
       </div>
     );

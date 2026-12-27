@@ -145,7 +145,7 @@ function Said({ e, words, onDelete }: { e: HistoryEntry; words: string[]; onDele
 
 export function Dictations({ find }: { find?: string }) {
   const { settings } = useStore();
-  const { go } = useNav();
+  const { go, route } = useNav();
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [query, setQuery] = useState<string | null>(find ?? null);
@@ -157,7 +157,7 @@ export function Dictations({ find }: { find?: string }) {
   useEvent("od://history", load);
   useEffect(() => {
     if (find) setQuery(find);
-  }, [find]);
+  }, [route]);
   const can = !!entries?.length;
   useEffect(() => {
     if (!can || query !== null) return;
