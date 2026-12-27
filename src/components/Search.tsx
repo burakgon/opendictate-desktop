@@ -9,8 +9,9 @@ import { isEnter } from "../lib/keys";
 import { useBriefs, useNow } from "../lib/live";
 import { quick } from "../lib/move";
 import { useNav } from "../lib/nav";
-import { computer, keys } from "../lib/platform";
+import { keys } from "../lib/platform";
 import { failed } from "../lib/say";
+import { serviceOf } from "../lib/services";
 import { useStore } from "../lib/store";
 import { light } from "../lib/theme";
 import { IDEAS, nameOf } from "../pages/meeting/Summary";
@@ -371,6 +372,8 @@ function Box() {
 
 function Replied({ now, sources, toMeeting, close }: { now: Asked; sources: { b: Brief; line: number | null }[]; toMeeting: (id: string, line?: number | null) => void; close: () => void }) {
   const [is, set] = useMoment();
+  const { llm } = useStore().settings.meetings;
+  const writer = llm.provider === "custom" ? "your own server" : (serviceOf(llm.provider)?.name ?? "a model");
   const a = now.answer;
   if (now.waits)
     return (
@@ -419,7 +422,7 @@ function Replied({ now, sources, toMeeting, close }: { now: Asked; sources: { b:
         <button type="button" className="text-button" onClick={() => api.copy(withoutMarks(a!.text)).then(set, failed)}>
           <Copied is={is} /> {is ? "Copied" : "Copy"}
         </button>
-        <small>{now.m ? "Kept with the meeting, below its summary." : `Written by a model from what is on this ${computer}. Check what matters.`}</small>
+        <small>{now.m ? "Kept with the meeting, below its summary." : `Written by ${writer} from parts of your meetings. Check what matters.`}</small>
       </span>
     </motion.div>
   );

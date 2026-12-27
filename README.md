@@ -130,7 +130,7 @@ Under *Settings, Speech and AI*, choose *Add address* beside *Your own server*, 
 - for text, anything with `POST /v1/chat/completions`, such as Ollama (`http://localhost:11434/v1`), LM Studio (`http://localhost:1234/v1`), llama.cpp or vLLM;
 - for speech, if you would rather use a server than what OpenDictate brings along, anything with `POST /v1/audio/transcriptions`, such as [speaches](https://github.com/speaches-ai/speaches) (faster-whisper), LocalAI or a whisper.cpp server.
 
-Long meetings are read in smaller parts then, so that they fit into the memory of such models. Whisper on a server doesn't tell voices apart: in a call you still see what you said and what the others said.
+Long meetings are read in smaller parts then, so that they fit into the memory of such models. For questions about all of your meetings they need more of it than Ollama gives them by default: start it with `OLLAMA_CONTEXT_LENGTH=16000`. Whisper on a server doesn't tell voices apart: in a call you still see what you said and what the others said.
 </details>
 
 ## Installing
