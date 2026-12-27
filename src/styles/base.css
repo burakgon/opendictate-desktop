@@ -187,6 +187,8 @@ kbd { font: inherit; font-size: 12px; color: var(--t3); }
 .dialog .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 22px; }
 .asks-for { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 32px; margin-top: 10px; }
 label.asks-for > span { width: 104px; }
+/* What is said about a field stands under the field. */
+label.asks-for + p.hint { margin: 7px 0 0 120px; }
 .asks-below { display: grid; gap: 8px; margin-top: 14px; }
 .dialog .warns { margin-top: 12px; color: var(--bad-text); }
 
