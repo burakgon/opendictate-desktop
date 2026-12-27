@@ -249,14 +249,14 @@ impl Engine {
                 let open = self.get(model)?;
                 let can = open.model.capabilities()?;
                 let language = match language.as_deref().map(|l| named(l, &can.languages)) {
-                    Some(None) => return Ok(Reply::Failed { why: Why::Language, text: "the model doesn't know this language".into() }),
+                    Some(None) => return Ok(Reply::Failed { why: Why::Language, text: "the model doesn’t know this language".into() }),
                     Some(known) => known,
                     None => None,
                 };
                 // It listens to 30 seconds at a time. When it doesn't have to say when things were
                 // said, it goes on with the next 30 seconds whatever it has understood of these.
                 let whisper = open.model.arch() == "whisper";
-                let Job::Hear(session) = &mut open.job else { return Err(Error::ModelLoad("this model doesn't write".into())) };
+                let Job::Hear(session) = &mut open.job else { return Err(Error::ModelLoad("this model doesn’t write".into())) };
                 let options = RunOptions {
                     timestamps: if *times || whisper { can.max_timestamp_kind } else { TimestampKind::None },
                     language,
@@ -271,7 +271,7 @@ impl Engine {
                 Ok(Reply::Heard(Text { cut_off, ..text(heard, whisper) }))
             }
             Ask::Voices { model, .. } => {
-                let Job::Voices(session) = &mut self.get(model)?.job else { return Err(Error::ModelLoad("this model doesn't tell voices apart".into())) };
+                let Job::Voices(session) = &mut self.get(model)?.job else { return Err(Error::ModelLoad("this model doesn’t tell voices apart".into())) };
                 let turns = session.run(sound, &DiarizeOptions::default())?;
                 let turns = turns.iter().map(|t| Turn { start: secs(t.t0_ms), end: secs(t.t1_ms), voice: t.speaker_id.max(0) as u32 });
                 Ok(Reply::Voices(turns.collect()))

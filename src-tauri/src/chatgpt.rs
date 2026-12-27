@@ -139,12 +139,12 @@ pub enum Problem {
 impl std::fmt::Display for Problem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Problem::SignedOut => "You're signed out of ChatGPT. Sign in again under Speech and AI.",
-            Problem::PlanOff => "OpenDictate isn't allowed to use your ChatGPT plan yet. Turn it on under Speech and AI.",
+            Problem::SignedOut => "You’re signed out of ChatGPT. Sign in again under Speech and AI.",
+            Problem::PlanOff => "OpenDictate isn’t allowed to use your ChatGPT plan yet. Turn it on under Speech and AI.",
             Problem::UsageLimit => {
-                "ChatGPT usage limit reached. Check your plan and OpenDictate's own limit at chatgpt.com/settings/usage, or choose another model."
+                "ChatGPT usage limit reached. Check your plan and OpenDictate’s own limit at chatgpt.com/settings/usage, or choose another model."
             }
-            Problem::NotEligible => "This ChatGPT account or workspace can't be used by other apps. Choose another model under Speech and AI.",
+            Problem::NotEligible => "This ChatGPT account or workspace can’t be used by other apps. Choose another model under Speech and AI.",
         })
     }
 }
@@ -181,7 +181,7 @@ pub struct ChatGpt {
 
 fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0u8; N];
-    SystemRandom::new().fill(&mut bytes).expect("the system's random generator");
+    SystemRandom::new().fill(&mut bytes).expect("the system’s random generator");
     bytes
 }
 
@@ -416,7 +416,7 @@ impl ChatGpt {
             (Some(a), Some(id)) if id != a.client_id => bail!("ChatGPT answered for a different registration. Try again."),
             (Some(a), _) => a.client_id.clone(),
             (None, Some(id)) if !id.is_empty() && id != NEW_CLIENT => id,
-            (None, _) => bail!("ChatGPT didn't finish registering OpenDictate. Try again."),
+            (None, _) => bail!("ChatGPT didn’t finish registering OpenDictate. Try again."),
         };
         // This goes on when it is cancelled: tokens that arrive after that have to be given back.
         let (this, agreed) = (self.clone(), Agreed { attempt, known, client_id, code: callback.code, verifier, nonce, redirect });
@@ -438,7 +438,7 @@ impl ChatGpt {
                 ("resource", API),
             ])
             .await?
-            .map_err(|code| anyhow!("ChatGPT didn't accept the sign-in ({code}). Try again."))?;
+            .map_err(|code| anyhow!("ChatGPT didn’t accept the sign-in ({code}). Try again."))?;
         let unused = Account { client_id: agreed.client_id.clone(), refresh_token: tokens.refresh_token.clone().unwrap_or_default(), ..Default::default() };
         let adopted = self.adopt(agreed, tokens).await;
         // A session of the same registration might end along with the tokens nobody needs.
@@ -551,14 +551,14 @@ impl ChatGpt {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
         if status.is_success() {
-            return Ok(Ok(serde_json::from_str(&body).map_err(|_| anyhow!("ChatGPT's answer to the sign-in could not be read."))?));
+            return Ok(Ok(serde_json::from_str(&body).map_err(|_| anyhow!("ChatGPT’s answer to the sign-in could not be read."))?));
         }
         let code = serde_json::from_str::<Value>(&body)
             .ok()
             .and_then(|v| v["error"].as_str().or_else(|| v.pointer("/error/code").and_then(Value::as_str)).map(str::to_string));
         match code {
             Some(code) => Ok(Err(code)),
-            None => bail!("ChatGPT didn't answer the sign-in (HTTP {}). Try again later.", status.as_u16()),
+            None => bail!("ChatGPT didn’t answer the sign-in (HTTP {}). Try again later.", status.as_u16()),
         }
     }
 
@@ -629,7 +629,7 @@ impl ChatGpt {
                 if DEAD.contains(&code.as_str()) {
                     return if self.forget(&account.refresh_token) { Err(Problem::SignedOut.into()) } else { self.current_token() };
                 }
-                bail!("ChatGPT didn't renew the sign-in ({code}). Try again later.");
+                bail!("ChatGPT didn’t renew the sign-in ({code}). Try again later.");
             }
         };
         let mut store = self.store.lock();
@@ -890,7 +890,7 @@ fn next_event(pending: &mut Vec<u8>) -> Option<String> {
 
 /// Checks signature, issuer, audience, expiry and nonce of an ID token; returns its claims.
 fn check_id_token(id_token: &str, jwks: &Value, issuer: &str, client_id: &str, nonce: &str, now: u64) -> Result<Value> {
-    let bad = |what: &str| anyhow!("ChatGPT's identity could not be verified ({what}). Try again.");
+    let bad = |what: &str| anyhow!("ChatGPT’s identity could not be verified ({what}). Try again.");
     let mut parts = id_token.split('.');
     let (Some(header), Some(payload), Some(signature), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
         return Err(bad("format"));
@@ -968,7 +968,7 @@ async fn answer(mut stream: TcpStream, state: &str, issuer: &str) -> Option<Resu
     let result = parse_callback(&line, state, issuer);
     let (status, title, text) = match &result {
         Some(Ok(_)) => ("200 OK", "Back to OpenDictate", "ChatGPT said yes. You can close this tab."),
-        Some(Err(_)) => ("200 OK", "Nothing was changed", "OpenDictate wasn't given access. You can close this tab."),
+        Some(Err(_)) => ("200 OK", "Nothing was changed", "OpenDictate wasn’t given access. You can close this tab."),
         None => ("404 Not Found", "Nothing here", "This page only finishes a sign-in to OpenDictate."),
     };
     let page = format!(
@@ -999,8 +999,8 @@ fn parse_callback(request_line: &str, state: &str, issuer: &str) -> Option<Resul
     }
     if let Some(error) = get("error") {
         return Some(Err(match error.as_str() {
-            "access_denied" => anyhow!("OpenDictate wasn't given access to ChatGPT."),
-            _ => anyhow!("ChatGPT couldn't sign you in ({error})."),
+            "access_denied" => anyhow!("OpenDictate wasn’t given access to ChatGPT."),
+            _ => anyhow!("ChatGPT couldn’t sign you in ({error})."),
         }));
     }
     let code = get("code").filter(|c| !c.is_empty())?;

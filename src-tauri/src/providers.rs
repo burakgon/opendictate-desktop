@@ -197,10 +197,10 @@ impl Unreachable {
             Lost::BrokeOff
         };
         let text = match why {
-            Lost::Offline => format!("Couldn't reach {who}. {hint}"),
+            Lost::Offline => format!("Couldn’t reach {who}. {hint}"),
             Lost::BrokeOff => format!("The connection to {who} broke off."),
             Lost::TooSlow => format!("{who} took too long to answer."),
-            Lost::Unreadable => format!("{who}'s answer could not be read."),
+            Lost::Unreadable => format!("{who}’s answer could not be read."),
         };
         Self { text, why }
     }
@@ -367,13 +367,13 @@ pub fn refused(who: &str, status: u16, body: &str) -> Refused {
         _ => status,
     };
     let text = match status {
-        401 => format!("{who} didn't accept the key."),
+        401 => format!("{who} didn’t accept the key."),
         402 => format!("There is no credit left at {who}."),
         413 => format!("That was too large for {who}."),
         429 => format!("{who} is getting too many requests at the moment. Try again in a little while."),
         500..=599 => format!("{who} has a problem at the moment. Try again in a little while."),
         _ if detail.is_empty() => format!("{who} refused ({status})."),
-        404 => format!("{who} doesn't know this model or address: {detail}"),
+        404 => format!("{who} doesn’t know this model or address: {detail}"),
         _ => format!("{who} refused: {detail}"),
     };
     Refused { status, text }
@@ -842,11 +842,11 @@ mod tests {
     #[test]
     fn says_plainly_what_a_refusal_means() {
         let say = |status, body: &str| refused("OpenAI", status, body);
-        assert_eq!(say(401, r#"{"error":{"message":"User not found.","code":401}}"#).to_string(), "OpenAI didn't accept the key.");
+        assert_eq!(say(401, r#"{"error":{"message":"User not found.","code":401}}"#).to_string(), "OpenAI didn’t accept the key.");
         let broke = say(429, r#"{"error":{"message":"You exceeded your current quota","code":"insufficient_quota"}}"#);
         assert!(broke.needs_settings() && broke.to_string().contains("no credit"));
         assert!(!say(429, r#"{"error":{"message":"Rate limit reached"}}"#).needs_settings());
-        assert_eq!(say(404, r#"{"error":{"message":"No such model"}}"#).to_string(), "OpenAI doesn't know this model or address: No such model");
+        assert_eq!(say(404, r#"{"error":{"message":"No such model"}}"#).to_string(), "OpenAI doesn’t know this model or address: No such model");
         assert_eq!(say(400, r#"{"detail":["too short"]}"#).to_string(), r#"OpenAI refused: ["too short"]"#);
         assert_eq!(say(403, "").to_string(), "OpenAI refused (403).");
     }

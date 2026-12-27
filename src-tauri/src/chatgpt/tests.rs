@@ -227,7 +227,7 @@ async fn refusing_leaves_things_as_they_were() {
     let (base, world) = serve().await;
     let (chatgpt, path) = account(&base);
     let error = chatgpt.sign_in(Which::Last, browser(&world, "error=access_denied")).await.unwrap_err();
-    assert!(error.to_string().contains("wasn't given access"));
+    assert!(error.to_string().contains("wasn’t given access"));
     assert_eq!(chatgpt.status().access, Access::SignedOut);
     // Signed in, but without leave to use the plan.
     world.lock().scope = "openid email".into();

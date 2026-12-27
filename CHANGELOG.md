@@ -33,6 +33,7 @@ All notable changes to OpenDictate are documented here.
 - When a meeting is transcribed again and that fails, you keep the transcript and the summary you have.
 - With the history switched off, the *Dictation* page showed what you had just said until you left it.
 - On Linux you can answer when OpenDictate asks whether to record a call: the question comes with a button.
+- On some Linux computers the window was black or didn't appear: in virtual machines, and on X11 with an NVIDIA graphics card.
 - On Windows a meeting around a table was taken for a call when another app was using the microphone, and then everybody's words were put down as yours.
 - On Windows the icon was missing after some logins.
 

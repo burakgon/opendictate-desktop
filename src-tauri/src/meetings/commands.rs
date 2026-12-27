@@ -162,7 +162,7 @@ pub fn toggle(app: &AppHandle, kind: Kind) {
         }
         if let Err(t) = start(&app, kind).await {
             log::error!("the meeting is not being recorded: {}", t.text);
-            app.state::<Arc<Engine>>().notify(Notice { text: "The meeting isn't being recorded".into(), detail: Some(t.text), error: true, ..Default::default() });
+            app.state::<Arc<Engine>>().notify(Notice { text: "The meeting isn’t being recorded".into(), detail: Some(t.text), error: true, ..Default::default() });
         }
     });
 }

@@ -288,9 +288,14 @@ pub fn run() {
         #[cfg(not(target_os = "windows"))]
         meetings::ask::watch(&handle, back.as_ref().is_some_and(|b| b.call));
 
-        // Never hide the first-run setup. After an update everything is as it was before, and what
-        // OpenDictate was once started for has been done.
-        let hidden = current.onboarded && back.as_ref().map_or_else(|| login::opened(&args) || current.general.start_hidden, |b| b.hidden);
+        // Never hide the first-run setup, nor what was opened while an older one ran: whoever did that knows that a
+        // second time shows the window. After an update everything is as it was before, and what OpenDictate was
+        // once started for has been done.
+        #[cfg(target_os = "linux")]
+        let again = appimage::took_over();
+        #[cfg(not(target_os = "linux"))]
+        let again = false;
+        let hidden = current.onboarded && !again && back.as_ref().map_or_else(|| login::opened(&args) || current.general.start_hidden, |b| b.hidden);
         {
             let handle = handle.clone();
             std::thread::spawn(move || login::renew(&handle));

@@ -521,7 +521,7 @@ impl<'a> Writer<'a> {
         };
         log::warn!("the record could not be read ({problem}); asking again");
         let again = format!("{user}\n\nYour last answer could not be read as JSON ({problem}). Return one complete, valid JSON object and nothing else.");
-        read_json(&self.ask(system, again, Some(schema()), reasoning).await?).map_err(|_| anyhow!("The model didn't return a record that can be read. Try another model."))
+        read_json(&self.ask(system, again, Some(schema()), reasoning).await?).map_err(|_| anyhow!("The model didn’t return a record that can be read. Try another model."))
     }
 
     /// Asks for a record, unless it is in the notebook.
