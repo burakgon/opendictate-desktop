@@ -5,7 +5,14 @@
     },
     "windows": {
       "nsis": {
-        "installerHooks": "./windows/hooks.nsh"
+        "installerHooks": "./windows/hooks.nsh",
+        "installerIcon": "./icons/icon.ico",
+        "uninstallerIcon": "./icons/icon.ico",
+        "sidebarImage": "./windows/sidebar.bmp"
+      },
+      "wix": {
+        "bannerPath": "./windows/banner.bmp",
+        "dialogImagePath": "./windows/dialog.bmp"
       }
     }
   }
