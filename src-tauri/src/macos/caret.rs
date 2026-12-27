@@ -92,12 +92,14 @@ pub fn lines(text: &str) -> Vec<CGRect> {
     if !super::permissions::accessibility_trusted() {
         return vec![];
     }
-    let until = Instant::now() + WAITS;
+    let began = Instant::now();
     loop {
         if let Some(found) = autoreleasepool(|_| find(&focused()?, text)) {
+            log::debug!("the text is in {} lines, found after {} ms", found.len(), began.elapsed().as_millis());
             return found;
         }
-        if Instant::now() > until {
+        if began.elapsed() > WAITS {
+            log::debug!("the app doesn't say where the text is");
             return vec![];
         }
         thread::sleep(Duration::from_millis(20));
