@@ -134,7 +134,7 @@ fn place(before: &str, text: &str) -> Option<(isize, isize)> {
     let (there, typed) = (letters(before), letters(text));
     let part = &there[there.len().checked_sub(typed.len())?..];
     let same = part.iter().zip(&typed).all(|(a, b)| a.0 == b.0);
-    Some((part.first()?.1, part.last()?.1)).filter(|_| same)
+    same.then_some((part.first()?.1, part.last()?.1))
 }
 
 /// Asks an app about some of the text in a field.
