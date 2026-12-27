@@ -6,7 +6,7 @@ import { listens, Moon, none, writes } from "../../components/Moon";
 import { Keys, Text } from "../../components/ui";
 import { useDefaultPrompts, type HotkeyMode, type SelectionMethod } from "../../lib/api";
 import { isCopilotKey } from "../../lib/keys";
-import { quick } from "../../lib/move";
+import { hazy, quick } from "../../lib/move";
 import { useNav } from "../../lib/nav";
 import { blue } from "../../lib/people";
 import { isLinux, isMac, trayName } from "../../lib/platform";
@@ -50,7 +50,7 @@ function Shows() {
       <span className="label">Your text</span>
       <p className="as-typed">
         <AnimatePresence mode="wait" initial={false}>
-          <motion.span key={`${turn}${step === "done"}`} initial={{ opacity: 0, filter: "blur(6px)" }} animate={{ opacity: 1, filter: "blur(0px)" }} exit={{ opacity: 0, filter: "blur(6px)", transition: { duration: 0.14 } }} transition={{ duration: 0.3 }}>
+          <motion.span key={`${turn}${step === "done"}`} initial={{ opacity: 0, ...hazy(6) }} animate={{ opacity: 1, ...hazy(0) }} exit={{ opacity: 0, ...hazy(6), transition: { duration: 0.14 } }} transition={{ duration: 0.3 }}>
             <span className={`marked${step === "done" ? "" : " on"}`}>{step === "done" ? a.now : a.was}</span>
           </motion.span>
         </AnimatePresence>
