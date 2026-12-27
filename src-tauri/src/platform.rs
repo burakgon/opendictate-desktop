@@ -394,6 +394,61 @@ pub fn open_shortcut_settings() -> anyhow::Result<()> {
     }
 }
 
+/// How this computer writes the time of day: `12` with AM and PM, `24` up to 23:59, or the country whose clock it is
+/// (`en-US`), where that is all it says.
+pub fn clock() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        // GNOME's clock doesn't go by the country, but has a switch.
+        if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("GNOME")) {
+            let said = crate::outside::command("gsettings").args(["get", "org.gnome.desktop.interface", "clock-format"]).output();
+            match said.map(|s| String::from_utf8_lossy(&s.stdout).trim().to_string()).as_deref() {
+                Ok("'12h'") => return "12".into(),
+                Ok("'24h'") => return "24".into(),
+                _ => {}
+            }
+        }
+        let name = ["LC_ALL", "LC_TIME", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|name| !name.is_empty()));
+        name.and_then(|n| country(&n)).unwrap_or_else(|| "24".into())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let hours = if to_twelve(&time_format()) { "12" } else { "24" };
+        hours.into()
+    }
+}
+
+/// The hour alone, the way people write it here, or as the user has it in the settings.
+#[cfg(target_os = "macos")]
+fn time_format() -> String {
+    use objc2_foundation::{ns_string, NSDateFormatter, NSLocale};
+    NSDateFormatter::dateFormatFromTemplate_options_locale(ns_string!("j"), 0, Some(&NSLocale::currentLocale())).map(|f| f.to_string()).unwrap_or_default()
+}
+
+/// The way the clock beside the taskbar writes it.
+#[cfg(target_os = "windows")]
+fn time_format() -> String {
+    use windows_sys::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SSHORTTIME};
+    let mut format = [0u16; 80];
+    // SAFETY: the buffer is as long as it says. Without a name it is about the user's own settings.
+    let length = unsafe { GetLocaleInfoEx(std::ptr::null(), LOCALE_SSHORTTIME, format.as_mut_ptr(), format.len() as i32) };
+    String::from_utf16_lossy(&format[..length.max(0) as usize])
+}
+
+/// Whether the hours in `h:mm tt` go up to twelve. What is in quotation marks is only text: `HH 'h' mm`.
+#[cfg(any(not(target_os = "linux"), test))]
+fn to_twelve(format: &str) -> bool {
+    format.split('\'').step_by(2).any(|part| part.contains(['h', 'K']))
+}
+
+/// `en_US.UTF-8` the way the web has it: `en-US`.
+#[cfg(any(target_os = "linux", test))]
+fn country(name: &str) -> Option<String> {
+    let name = name.split(['.', '@']).next()?.replace('_', "-");
+    let fine = name.split('-').all(|part| (2..=3).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric()));
+    fine.then_some(name)
+}
+
 /// The first name of the person this computer account belongs to, when the system knows it.
 pub fn first_name() -> String {
     let full = full_name().unwrap_or_default();
@@ -506,6 +561,25 @@ mod tests {
         assert!(entry("/opt/od", "io.example.App", true).contains("\nNoDisplay=true\n"));
         // As the specification has it.
         assert!(entry(r#"/home/ada/$5 100% "a"\b"#, "x", false).contains(r#"Exec="/home/ada/\\$5 100%% \\"a\\"\\\\b" %U"#));
+    }
+
+    #[test]
+    fn knows_how_the_clock_is_written() {
+        for twelve in ["h:mm tt", "hh:mm tt", "tt h:mm", "h a", "h\u{202f}a", "aK時"] {
+            assert!(to_twelve(twelve), "{twelve}");
+        }
+        for up_to_23 in ["HH:mm", "H:mm", "HH 'h' mm", "HH 'h'", "HH 'Uhr'", ""] {
+            assert!(!to_twelve(up_to_23), "{up_to_23}");
+        }
+        assert_eq!(country("en_US.UTF-8").as_deref(), Some("en-US"));
+        assert_eq!(country("de_DE@euro").as_deref(), Some("de-DE"));
+        assert_eq!(country("tr").as_deref(), Some("tr"));
+        for nowhere in ["C", "C.UTF-8", "POSIX", "", "en_\"; alert(1)", "en_US_x"] {
+            assert_eq!(country(nowhere), None, "{nowhere}");
+        }
+        // Whatever this computer has, it can say.
+        let clock = clock();
+        assert!(clock == "12" || clock == "24" || cfg!(target_os = "linux") && country(&clock).is_some(), "{clock}");
     }
 
     #[test]

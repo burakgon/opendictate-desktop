@@ -5,12 +5,13 @@ import { Safe } from "./components/Safe";
 import type { Theme } from "./lib/api";
 import { watchLeaving } from "./lib/leaving";
 import { follow } from "./lib/live";
-import { isMac, os } from "./lib/platform";
+import { isMac, os, twelve } from "./lib/platform";
 import { setTheme } from "./lib/theme";
 import "./styles/index.css";
 
 const root = document.documentElement;
 root.dataset.os = os;
+root.dataset.clock = twelve ? "12" : "24";
 // Not in a browser: there nothing rounds the corners of the page.
 if ("__TAURI_INTERNALS__" in window) root.dataset.window = "";
 // On a Mac scrollbars lie over the page and come when they are needed, unless a mouse is connected.

@@ -405,6 +405,7 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
         .prevent_overflow_with_margin(tauri::LogicalSize::new(24.0, 24.0))
         .center()
         .resizable(true)
+        .initialization_script(format!("window.odClock = \"{}\";", crate::platform::clock()))
         // On Windows it is shown as soon as it has its ground.
         .visible(!cfg!(windows) && !may_come_forward);
     #[cfg(any(target_os = "macos", windows))]
