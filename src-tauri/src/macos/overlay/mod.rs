@@ -929,15 +929,19 @@ impl Hud {
         let session = self.story.session;
         #[cfg(debug_assertions)]
         if let Some(lines) = photos::landing() {
-            return self.fly(session, &caret::Found { lines, day: None });
+            return self.fly(session, &lines);
         }
         let Some((_, text)) = self.landing.take().filter(|l| l.0 == session && !self.story.voice.calm) else { return };
         if self.light.is_none() {
             return;
         }
         std::thread::spawn(move || {
-            if let Some(found) = caret::find(&text).filter(|f| !f.lines.is_empty()) {
-                with_hud(move |h| h.fly(session, &found));
+            let Some(found) = caret::find(&text).filter(|f| !f.lines.is_empty()) else { return };
+            let lines = found.lines.clone();
+            with_hud(move |h| h.fly(session, &lines));
+            // It doesn't wait for that. Mostly it is known before anything is seen.
+            if let Some(day) = found.is_by_day() {
+                with_hud(move |h| h.flies_over(session, day));
             }
         });
     }
@@ -950,7 +954,14 @@ impl Hud {
         CGPoint::new(x, first_screen(mtm) - at.y - f.origin.y - f.size.height / 2.0)
     }
 
-    fn fly(&mut self, session: u64, caret::Found { lines, day }: &caret::Found) {
+    /// The light suits what it flies over, whatever the Mac looks like.
+    fn flies_over(&mut self, session: u64, day: bool) {
+        if let Some(sky) = self.sky.as_mut().filter(|_| self.story.session == session) {
+            sky.flight.turn(if day { DAY } else { NIGHT });
+        }
+    }
+
+    fn fly(&mut self, session: u64, lines: &[CGRect]) {
         let v = &self.story.voice;
         // It took too long to find out, or something else happens already.
         if self.story.session != session || !matches!(v.doing, Doing::Goes | Doing::Done) || v.own() > 0.3 {
@@ -977,7 +988,7 @@ impl Hud {
         let y1 = (low.max(a.y) + PAD).min(end(&s).1).ceil();
         let size = CGSize::new((x1 - x0).max(8.0), (y1 - y0).max(8.0));
         let lines = lines.iter().map(|r| Rect { x: (r.origin.x - x0) as f32, y: (r.origin.y - y0) as f32, w: r.size.width as f32, h: r.size.height as f32 }).collect();
-        let flight = Flight::new(lines, (end(&s).0 - x0) as f32, if day.unwrap_or(self.day) { DAY } else { NIGHT }, FAR);
+        let flight = Flight::new(lines, (end(&s).0 - x0) as f32, if self.day { DAY } else { NIGHT }, FAR);
         let mut canvas = light.canvas();
         // A whole screen of it is a lot to paint, and it is only thin lines.
         let most = (6_000_000.0 / (size.width * size.height)).sqrt();
