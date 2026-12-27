@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useState, type ReactNode } from "react";
 import { ContinueWithChatGpt, InBrowser, USAGE_URL, UsingPlan, useSignIn } from "../../components/ChatGpt";
-import { Close, Down, More, Tick, Trash } from "../../components/icons";
+import { Down, More, Tick, Trash } from "../../components/icons";
 import { Logo } from "../../components/logos";
 import { ModelPicker, percent, Thinking, thinks, useChoose, useModelName } from "../../components/ModelPicker";
 import { full, Moon, upTo, writes } from "../../components/Moon";
@@ -153,10 +153,21 @@ function Here() {
 // Online
 // ---------------------------------------------------------------------------------------------
 
-/** The key goes in here, right below whom it is for. */
-function Entry({ s, kind, close }: { s: Service; kind: Kind; close: () => void }) {
+/** The key goes in here, right below whom it is for. `anew`: it has one, and gets another one. */
+function Entry({ s, kind, anew, close }: { s: Service; kind: Kind; anew: boolean; close: () => void }) {
+  const { update } = useStore();
   const give = useGive();
-  const k = useKey(s.id, (own) => give(s.id, kind, own));
+  const k = useKey(
+    s.id,
+    (own) => {
+      if (!anew) return give(s.id, kind, own);
+      // What it does, and with which models, stays as it was.
+      update((all) => void (all.providers[s.id] = own));
+      close();
+      say(s.id === "custom" ? "Your server is saved" : `The new key for ${s.name} is saved`);
+    },
+    anew,
+  );
   return (
     <div
       className="entry"
@@ -169,7 +180,7 @@ function Entry({ s, kind, close }: { s: Service; kind: Kind; close: () => void }
       <div>
         <KeyField k={k} />
         <button type="button" className={k.is === "asks" ? "press waits" : "press"} disabled={!k.can} onClick={() => k.send()}>
-          <Swap text={k.is === "asks" ? "Checking…" : k.is ? "It works" : "Connect"} />
+          <Swap text={k.is === "asks" ? "Checking…" : k.is ? "It works" : anew ? "Save" : "Connect"} />
         </button>
       </div>
       <AboutKey k={k} />
@@ -203,11 +214,12 @@ function ServiceRow({ s, kind }: { s: Service; kind: Kind }) {
   const usable = useUsable();
   const local = useLocal();
   const give = useGive();
-  const [asks, setAsks] = useState(false);
+  /** The field for its key is open: for the first one, or for another one. */
+  const [asks, setAsks] = useState<"first" | "anew" | null>(null);
   const here = usable({ provider: s.id });
   const is = here && jobsOf(kind).some((j) => doing(settings, j).provider === s.id);
-  const opens = asks && !here;
-  if (asks && here) setAsks(false);
+  const own = s.id === "custom";
+  if (asks && here !== (asks === "anew")) setAsks(null);
 
   const leave = async () => {
     const jobs = [...SPEECH, ...TEXT].filter((j) => doing(settings, j).provider === s.id);
@@ -221,45 +233,56 @@ function ServiceRow({ s, kind }: { s: Service; kind: Kind }) {
     const lost = jobs.filter((j) => !without(doing(then, j)));
     const who = [...new Set(jobs.filter((j) => !lost.includes(j)).map((j) => nameOf(doing(then, j).provider)))];
     const text = lost.length ? `${listed(lost)} will need another model.` : `${listed(jobs)} will be done by ${who.join(" and ")}.`;
-    if (jobs.length && !(await api.confirm(s.id === "custom" ? "Disconnect your own server?" : `Remove the key for ${s.name}?`, text, s.id === "custom" ? "Disconnect" : "Remove"))) return;
+    if (jobs.length && !(await api.confirm(own ? "Disconnect your own server?" : `Remove the key for ${s.name}?`, text, own ? "Disconnect" : "Remove"))) return;
     update(fit);
   };
+  const more = (
+    <Popover
+      align="end"
+      button={(props) => (
+        <IconButton aria-haspopup="menu" label={`More about ${s.name}`} {...props}>
+          <More />
+        </IconButton>
+      )}
+    >
+      {(close) => (
+        <>
+          <MenuItem onClick={() => (close(), setAsks("anew"))}>{own ? "Change the address…" : "Change the key…"}</MenuItem>
+          <MenuItem onClick={() => (close(), leave())}>{own ? "Disconnect" : "Remove the key"}</MenuItem>
+        </>
+      )}
+    </Popover>
+  );
   return (
     <div className="set service">
       <div className="line-of">
-        <Logo of={s.id} lit={here || opens} />
+        <Logo of={s.id} lit={here || !!asks} />
         <div className="says">
           <b>{s.name}</b>
           <span className="p">{s[kind]!.about}</span>
         </div>
-        <Does is={is ? "is" : here ? "here" : opens ? "opens" : "no"}>
-          {here && (
-            <Tells text={s.id === "custom" ? "Disconnect" : "Remove the key"}>
-              <IconButton label={`Disconnect ${s.name}`} onClick={leave}>
-                <Close size={14} />
-              </IconButton>
-            </Tells>
-          )}
-          {is ? (
+        <Does is={asks ? "opens" : is ? "is" : here ? "here" : "no"}>
+          {here && !asks && more}
+          {asks ? (
+            <Button quiet onClick={() => setAsks(null)}>
+              Cancel
+            </Button>
+          ) : is ? (
             <InUse />
           ) : here ? (
             <Button onClick={() => give(s.id, kind)}>Use this</Button>
-          ) : opens ? (
-            <Button quiet onClick={() => setAsks(false)}>
-              Cancel
-            </Button>
           ) : (
-            <Button aria-label={`Connect ${s.name}`} onClick={() => setAsks(true)}>
-              {s.id === "custom" ? "Add address" : "Add key"}
+            <Button aria-label={`Connect ${s.name}`} onClick={() => setAsks("first")}>
+              {own ? "Add address" : "Add key"}
             </Button>
           )}
         </Does>
       </div>
       <Fits>
         <AnimatePresence initial={false}>
-          {opens ? (
+          {asks ? (
             <Under key="entry">
-              <Entry s={s} kind={kind} close={() => setAsks(false)} />
+              <Entry s={s} kind={kind} anew={asks === "anew"} close={() => setAsks(null)} />
             </Under>
           ) : is ? (
             <Under key="uses">
@@ -392,7 +415,7 @@ function Speech() {
   const way = asked ?? is;
   const go = (to: Way) => {
     setAsked(to);
-    if (now.every((r) => isLocal(r) === (is === "here") && usable(r))) before[is] = now;
+    if (now.every(usable)) before[is] = now;
     const last = before[to];
     if (last?.every(usable)) return SPEECH.forEach((j, i) => choose(j, last[i]));
     if (to === "online") {
