@@ -247,8 +247,7 @@ export function Slide({ label, value, set, shown, min = 0, max = 100, step = 5, 
 
 // Lists ------------------------------------------------------------------------------------------
 
-/** Words, one after the other. Enter adds one, and going back in an empty field takes the last one
- *  away. */
+/** Words, one after the other. Enter adds one. */
 export function Words({ label, list, set, placeholder }: { label: string; list: string[]; set: (v: string[]) => void; placeholder: string }) {
   const [text, setText] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -289,7 +288,6 @@ export function Words({ label, list, set, placeholder }: { label: string; list: 
               e.preventDefault();
               add();
             }
-            if (e.key === "Backspace" && !text && list.length) set(list.slice(0, -1));
           }}
         />
       </AnimatePresence>
