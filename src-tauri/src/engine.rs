@@ -489,12 +489,12 @@ impl Engine {
         match ev {
             HotkeyEvent::Pressed(Slot::Meeting) => {
                 if self.held.lock().insert(Slot::Meeting) && !alone(Slot::Meeting) {
-                    meetings::commands::toggle(&self.app, None);
+                    meetings::commands::toggle(&self.app, meetings::store::Kind::default());
                 }
             }
             HotkeyEvent::Released(Slot::Meeting) => {
                 if self.held.lock().remove(&Slot::Meeting) && alone(Slot::Meeting) {
-                    meetings::commands::toggle(&self.app, None);
+                    meetings::commands::toggle(&self.app, meetings::store::Kind::default());
                 }
             }
             HotkeyEvent::Pressed(slot) => {

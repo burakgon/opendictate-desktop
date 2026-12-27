@@ -72,8 +72,9 @@ pub struct Summary {
     pub actions: Vec<Action>,
     pub questions: Vec<Point>,
     pub language: String,
-    /// Which template and model wrote it, and when (Unix milliseconds).
+    /// The kind of meeting it was written for: chosen, or recognized.
     pub template: String,
+    /// Which model wrote it, and when (Unix milliseconds).
     pub model: String,
     pub written: u64,
 }
@@ -265,6 +266,8 @@ pub struct Input<'a> {
     pub notes: &'a str,
     pub template_id: &'a str,
     pub template: &'a str,
+    /// What to choose from when the user hasn't.
+    pub kinds: &'a [Template],
     pub instructions: &'a str,
     /// Empty: the language of the meeting.
     pub language: &'a str,
@@ -323,6 +326,8 @@ pub struct Writer<'a> {
 pub struct Written {
     pub title: String,
     pub summary: Summary,
+    /// What kind of meeting the model took it for.
+    pub kind: String,
     /// Names found for people who had none: speaker id and name.
     pub names: Vec<(u32, String)>,
 }
@@ -350,6 +355,7 @@ What makes a good record:
 
 const FORMAT: &str = "Return one JSON object with these fields, in this order:
 - \"language\": the language the record is written in, as a two-letter code
+- \"kind\": the id of the kind of meeting this was, if there are some to choose from and one of them fits, otherwise \"\"
 - \"speakers\": one entry {\"label\", \"name\", \"refs\"} for every speaker called \"Speaker N\" or \"Me\". \"name\" only if the transcript shows who it is: they introduce themselves, or they answer when somebody addresses them by name. Otherwise null. Mind that in \"Thanks, Ada\" it is not Ada who is speaking. In the rest of the record use the names you found; for the others use the label exactly as it is, e.g. \"Speaker 2\".
 - \"topics\": a list of {\"title\", \"points\"} in a sensible order, each point {\"text\", \"refs\"}
 - \"decisions\": a list of {\"text\", \"refs\"}
@@ -401,6 +407,7 @@ fn schema() -> Schema {
         name: "record",
         schema: object(&[
             ("language", &text),
+            ("kind", &text),
             ("speakers", &speakers),
             ("topics", &topics),
             ("decisions", &points),
@@ -451,6 +458,16 @@ pub fn date(ms: u64) -> String {
     format!("{}, {} {}", when.format("%A"), when.day(), when.format("%B %Y, %H:%M"))
 }
 
+/// What the model is told about the kind of meeting, or how it finds out by itself.
+fn kind(input: &Input) -> String {
+    let mut out = input.template.trim().to_string();
+    let kinds: Vec<String> = input.kinds.iter().filter(|k| !k.prompt.trim().is_empty()).map(|k| format!("- {} ({}): {}", k.id, k.name.trim(), k.prompt.trim())).collect();
+    if !kinds.is_empty() {
+        out += &format!(" These are the kinds to choose from, each with its id. If one of them fits, do what it says:\n{}", kinds.join("\n"));
+    }
+    out
+}
+
 fn about(input: &Input, everything: bool) -> String {
     let mut out = format!("Date of the meeting: {}\nWhere: {}\n", date(input.started), if input.computer { "a call on the computer" } else { "in a room" });
     if input.language.is_empty() {
@@ -459,8 +476,9 @@ fn about(input: &Input, everything: bool) -> String {
         out += &format!("Language of the record: {}\n", input.language);
     }
     if everything {
+        let kind = kind(input);
         let sections = [
-            ("The kind of meeting", input.template),
+            ("The kind of meeting", kind.as_str()),
             ("The user's wishes for this record. They come before the general rules on length and structure", input.instructions),
             ("How names and terms are spelled", input.terms),
             ("Notes the user took during the meeting. They show what matters to them: cover each of them", input.notes),
@@ -611,7 +629,8 @@ impl<'a> Writer<'a> {
     fn sign(&self, mut written: Written, input: &Input) -> Written {
         let s = &mut written.summary;
         s.model.clone_from(&self.model.model);
-        s.template = input.template_id.into();
+        let known = input.kinds.iter().find(|k| k.id == written.kind);
+        s.template = known.map_or(input.template_id, |k| &k.id).into();
         s.written = crate::history::now_ms();
         written
     }
@@ -744,7 +763,7 @@ fn read(v: &Value, t: &Transcript, labels: &HashMap<u32, String>, noted: bool) -
             }
         }
     }
-    Written { title, summary, names }
+    Written { title, kind: text(&v["kind"]), summary, names }
 }
 
 /// A task is followed by its date, so it doesn't end in a full stop.

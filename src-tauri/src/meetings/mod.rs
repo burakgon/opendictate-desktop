@@ -89,7 +89,8 @@ pub enum Why {
 #[derive(Debug, Clone, Serialize)]
 pub struct Now {
     pub id: String,
-    pub kind: Kind,
+    /// Others take part through the computer.
+    pub call: bool,
     pub company: bool,
     pub secs: f32,
     pub paused: bool,
@@ -97,7 +98,7 @@ pub struct Now {
     /// How loud the microphone and the computer are, 0 to 1.
     pub mic: f32,
     pub system: f32,
-    pub problem: Option<String>,
+    pub problem: Option<Trouble>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -170,8 +171,9 @@ pub struct View {
 
 struct Session {
     id: String,
-    kind: Kind,
     company: bool,
+    /// Why only the microphone is recorded.
+    deaf: Option<Trouble>,
     recording: Recording,
     /// The length, once it is over.
     end: watch::Sender<Option<u64>>,
@@ -262,32 +264,33 @@ impl Meetings {
         let session = self.session.lock();
         let s = session.as_ref()?;
         let live = &s.recording.live;
+        let call = live.call.load(Ordering::Relaxed);
         Some(Now {
             id: s.id.clone(),
-            kind: s.kind,
+            call,
             company: s.company,
             secs: live.written.load(Ordering::Relaxed) as f32 / speech::RATE as f32,
             paused: live.paused.load(Ordering::Relaxed),
             muted: live.muted.load(Ordering::Relaxed),
             mic: loudness(live.level(Track::Mic)),
             system: loudness(live.level(Track::System)),
-            problem: live.problem(),
+            // In a room nobody misses the computer.
+            problem: live.problem().map(|text| Trouble { text, fix: None }).or_else(|| s.deaf.clone().filter(|_| call)),
         })
     }
 
     /// Starts recording and returns the new meeting's id.
-    pub async fn start(self: &Arc<Self>, kind: Kind, company: bool) -> Result<String> {
+    /// Records the microphone and what the computer plays. `deaf`: why the computer can't be heard
+    /// here; then it is only the microphone.
+    pub async fn start(self: &Arc<Self>, kind: Kind, deaf: Option<Trouble>) -> Result<String> {
         let _turn = self.turn.lock().await;
         if self.recording() {
             bail!("A meeting is being recorded already.");
         }
         let settings = self.settings();
-        let meeting = self.store.add(Meeting { started: now_ms(), kind, company, state: State::Recording, ..Default::default() })?;
+        let meeting = self.store.add(Meeting { started: now_ms(), kind, state: State::Recording, ..Default::default() })?;
         let id = meeting.id;
-        if kind == Kind::Computer {
-            let me = Speaker { id: ME, me: true, named: true, name: settings.meetings.my_name.trim().into(), ..Default::default() };
-            self.store.rewrite(&id, |t| t.speakers.push(me))?;
-        }
+        self.store.rewrite(&id, |t| *t = blank(kind, &settings))?;
         let begun = {
             let (dir, microphone) = (self.store.dir(&id), settings.audio.input_device.clone());
             let this = Arc::downgrade(self);
@@ -313,12 +316,38 @@ impl Meetings {
         log::info!("recording meeting {id} ({kind:?})");
         let (end, over) = watch::channel(None);
         let live = recording.live.clone();
-        *self.session.lock() = Some(Session { id: id.clone(), kind, company, recording, end });
+        *self.session.lock() = Some(Session { id: id.clone(), company: false, deaf, recording, end });
         let (this, key) = (self.clone(), id.clone());
         self.employ(&id, Doing::Transcribing, async move { this.accompany(&key, Some(live), over).await });
         self.tick(id.clone());
+        self.look_around(id.clone());
         self.tell(News::Started(id.clone()));
         Ok(id)
+    }
+
+    /// Looks whether an app is in a call while the recording runs, until one was seen.
+    fn look_around(self: &Arc<Self>, id: String) {
+        let this = Arc::downgrade(self);
+        tauri::async_runtime::spawn(async move {
+            // One look alone may be a mistake.
+            let mut before = false;
+            loop {
+                let look = || capture::replaying(Track::System) || calls::in_call() == Some(true);
+                let now = tokio::task::spawn_blocking(look).await.unwrap_or(false);
+                let Some(this) = this.upgrade() else { return };
+                let Some(live) = this.session.lock().as_ref().filter(|s| s.id == id).map(|s| s.recording.live.clone()) else { return };
+                if now && before {
+                    log::info!("meeting {id} is a call");
+                    live.call.store(true, Ordering::Relaxed);
+                    let _ = this.store.change(&id, |m| m.call = true);
+                    this.tell(News::Changed(id));
+                    return;
+                }
+                before = now;
+                drop(this);
+                tokio::time::sleep(if cfg!(test) { Duration::from_millis(20) } else { calls::EVERY }).await;
+            }
+        });
     }
 
     /// Tells the length and the loudness while the recording runs.
@@ -490,6 +519,7 @@ impl Meetings {
             terms: Arc::new(terms),
             dir: self.store.dir(id),
             computer: meeting.kind == Kind::Computer,
+            call: meeting.call,
             company: meeting.company,
             memory: Arc::default(),
         })
@@ -528,6 +558,9 @@ impl Meetings {
             let pause = match step {
                 Ok(Some(done)) => {
                     (rounds, failures) = (0, 0);
+                    if let Some(live) = &live {
+                        live.call.fetch_or(self.is_call(id), Ordering::Relaxed);
+                    }
                     self.progress(id, |p| {
                         p.hitch = None;
                         p.done = end.map(|e| done as f32 / e.max(1) as f32);
@@ -586,7 +619,14 @@ impl Meetings {
 
     /// Everything is written down: what remains is to put it in order and sum it up.
     async fn finish(self: &Arc<Self>, id: &str) -> Result<()> {
-        self.insist(id, || self.store.rewrite(id, Transcript::drop_strays)).await?;
+        let settles = self.is_call(id) && !self.store.get(id)?.company;
+        let tidy = |t: &mut Transcript| {
+            if settles {
+                t.settle();
+            }
+            t.drop_strays();
+        };
+        self.insist(id, || self.store.rewrite(id, tidy)).await?;
         let (meeting, book) = (self.store.get(id)?, self.store.transcript(id));
         if book.lines.is_empty() && book.voices > 0.0 {
             // The sound stays as it is, for another try.
@@ -687,7 +727,8 @@ impl Meetings {
         let meeting = self.store.get(id)?;
         let m = &settings.meetings;
         let templates = self.templates();
-        let wanted = [&meeting.template, &m.template].into_iter().find_map(|id| templates.iter().find(|t| t.id == *id)).unwrap_or(&templates[0]);
+        let (auto, kinds) = (&templates[0], &templates[1..]);
+        let wanted = [&meeting.template, &m.template].into_iter().find_map(|id| templates.iter().find(|t| t.id == *id)).unwrap_or(auto);
         let wishes = [m.instructions.trim(), meeting.wishes.trim()].join("\n");
         let mut terms = settings.terms();
         terms.extend(transcript.corrected.iter().map(|(_, right)| right.clone()));
@@ -695,10 +736,11 @@ impl Meetings {
         let input = Input {
             transcript: &transcript,
             started: meeting.started,
-            computer: meeting.kind == Kind::Computer,
+            computer: self.is_call(id),
             notes: &meeting.notes,
             template_id: &wanted.id,
             template: &wanted.prompt,
+            kinds: if wanted.id == auto.id { kinds } else { &[] },
             instructions: wishes.trim(),
             language: &m.record_language,
             terms: &terms.join(", "),
@@ -722,7 +764,7 @@ impl Meetings {
     /// Takes over what a model wrote about the transcript as it was in `basis`. Whatever the user
     /// has changed since then counts.
     fn accept(&self, id: &str, written: Written, basis: &Transcript, earlier: &Mutex<Earlier>, draft: bool) -> Result<()> {
-        let Written { mut title, mut summary, names } = written;
+        let Written { mut title, mut summary, names, .. } = written;
         let mut earlier = earlier.lock();
         if draft && earlier.draft.is_some() {
             // The user has one already, and may have ticked something off in it.
@@ -867,7 +909,8 @@ impl Meetings {
     }
 
     pub fn view(&self, id: &str) -> Result<View> {
-        let (meeting, t) = (self.store.get(id)?, self.store.transcript(id));
+        let (mut meeting, t) = (self.store.get(id)?, self.store.transcript(id));
+        meeting.call = meeting.kind == Kind::Computer && t.is_call(meeting.call);
         let mut spoken: HashMap<u32, f32> = HashMap::new();
         let mut lines = t.lines.clone();
         for l in &mut lines {
@@ -984,13 +1027,60 @@ impl Meetings {
         })
     }
 
+    /// Others took part through the computer.
+    fn is_call(&self, id: &str) -> bool {
+        self.store.get(id).is_ok_and(|m| m.kind == Kind::Computer && self.store.transcript(id).is_call(m.call))
+    }
+
+    /// Not only the user sits at the microphone, although it is a call. What is written down so far
+    /// passes for the user's words, so it is listened to again, and the voices are told apart.
+    pub fn tell_apart(self: &Arc<Self>, id: &str) -> Result<()> {
+        let running = {
+            let mut session = self.session.lock();
+            session.as_mut().filter(|s| s.id == id).map(|s| {
+                s.company = true;
+                (s.recording.live.clone(), s.end.subscribe())
+            })
+        };
+        let Some((live, over)) = running else { return self.listen_again(id) };
+        self.store.change(id, |m| m.company = true)?;
+        let settings = self.settings();
+        let (this, key) = (self.clone(), id.to_string());
+        self.employ(id, Doing::Transcribing, async move {
+            // Only now is nobody else writing in it any more.
+            let begun = this.store.rewrite(&key, |t| *t = Transcript { corrected: std::mem::take(&mut t.corrected), ..blank(Kind::Computer, &settings) });
+            match begun {
+                Ok(()) => this.accompany(&key, Some(live), over).await,
+                Err(e) => this.leave(&key, State::Failed, trouble(&e)),
+            }
+        });
+        self.tell(News::Changed(id.into()));
+        Ok(())
+    }
+
+    /// Writes a meeting down again from the sound that was kept, in which everybody is on one track.
+    pub fn listen_again(self: &Arc<Self>, id: &str) -> Result<()> {
+        let Some(sound) = self.store.sound(id) else { bail!("The sound of this meeting was deleted.") };
+        if self.work.lock().contains_key(id) {
+            bail!("This meeting is being worked on. Try again in a moment.");
+        }
+        self.store.rewrite(id, |t| *t = Transcript { corrected: std::mem::take(&mut t.corrected), ..Default::default() })?;
+        // As if it were a file: should OpenDictate end while it is read, it begins again.
+        self.store.change(id, |m| {
+            (m.kind, m.source, m.secs) = (Kind::File, Some(sound), 0.0);
+            (m.summary, m.edited, m.people, m.voices) = (None, false, vec![], String::new());
+        })?;
+        self.read_again(self.store.get(id)?);
+        Ok(())
+    }
+
     /// One of the voices is the user.
     pub fn this_is_me(&self, id: &str, speaker: u32) -> Result<()> {
         let mut name = self.settings.read().meetings.my_name.trim().to_string();
-        let meeting = self.store.get(id)?;
+        let (meeting, call) = (self.store.get(id)?, self.is_call(id));
         self.identify(id, |t| {
             let Some(who) = t.person(speaker).map(|p| p.id) else { return };
-            if meeting.kind == Kind::Computer && !meeting.company {
+            if call && !meeting.company {
                 // The microphone is the user as well.
                 return t.merge(who, ME);
             }
@@ -1144,10 +1234,11 @@ impl Meetings {
         let input = Input {
             transcript: &transcript,
             started: meeting.started,
-            computer: meeting.kind == Kind::Computer,
+            computer: self.is_call(id),
             notes: &meeting.notes,
             template_id: "",
             template: "",
+            kinds: &[],
             instructions: "",
             language: &m.record_language,
             terms: "",
@@ -1362,6 +1453,12 @@ fn forgotten(book: &Transcript, available: u64, quiet_minutes: u32) -> Option<(W
     } else {
         (secs(available as usize) > LONGEST).then_some((Why::TooLong, None))
     }
+}
+
+/// A transcript with nothing in it yet. When the computer is heard too, the user is somebody from the start.
+fn blank(kind: Kind, settings: &Settings) -> Transcript {
+    let me = Speaker { id: ME, me: true, named: true, name: settings.meetings.my_name.trim().into(), ..Default::default() };
+    Transcript { heard: Some((0.0, 0.0)), speakers: if kind == Kind::Computer { vec![me] } else { vec![] }, ..Default::default() }
 }
 
 /// A path in `folder` that isn't somebody else's file.

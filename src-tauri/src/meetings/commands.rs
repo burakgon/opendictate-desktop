@@ -92,14 +92,16 @@ pub fn on_news(app: &AppHandle, news: &News) {
 // Starting and stopping, from wherever
 // ---------------------------------------------------------------------------------------------
 
-/// macOS asks the user once for each of these, and wants to be waited for.
+/// macOS asks the user once for each of these, and wants to be waited for. Returns why only the
+/// microphone can be recorded, if that is so.
 #[cfg(target_os = "macos")]
-async fn ask_permission(kind: Kind) -> R<()> {
+async fn ask_permission(kind: Kind) -> R<Option<Trouble>> {
     use crate::macos::{permissions, system_audio};
     use std::time::Duration;
 
     const MIC: &str = "OpenDictate may not use the microphone. Allow it in System Settings → Privacy & Security → Microphone.";
-    const SYSTEM: &str = "OpenDictate may not record what this Mac plays. Allow it in System Settings → Privacy & Security → Screen & System Audio Recording.";
+    const SYSTEM: &str = "Only your microphone is recorded, not the others in the call. Allow it in System Settings → Privacy & Security → Screen & System Audio Recording.";
+    let deaf = |text: &str, fix: Option<&str>| Ok(Some(Trouble { text: text.into(), fix: fix.map(Into::into) }));
     if crate::audio::test_audio().is_none() {
         if permissions::microphone_status() == "undetermined" {
             permissions::request_microphone();
@@ -116,7 +118,7 @@ async fn ask_permission(kind: Kind) -> R<()> {
     }
     if kind == Kind::Computer && !super::capture::replaying(super::capture::Track::System) {
         match system_audio::permission() {
-            "unsupported" => return Err(problem("Recording what this Mac plays needs macOS 14.4 or later. Meetings in the room can be recorded.", None)),
+            "unsupported" => return deaf("Only your microphone is recorded, not the others in the call. That needs macOS 14.4 or later.", None),
             "undetermined" => {
                 let (answered, answer) = tokio::sync::oneshot::channel();
                 let answered = parking_lot::Mutex::new(Some(answered));
@@ -126,25 +128,31 @@ async fn ask_permission(kind: Kind) -> R<()> {
                     }
                 });
                 if !answer.await.unwrap_or(false) {
-                    return Err(problem(SYSTEM, Some("system_audio")));
+                    return deaf(SYSTEM, Some("system_audio"));
                 }
             }
-            "denied" => return Err(problem(SYSTEM, Some("system_audio"))),
+            "denied" => return deaf(SYSTEM, Some("system_audio")),
             _ => {}
         }
     }
-    Ok(())
+    Ok(None)
 }
 
-pub async fn start(app: &AppHandle, kind: Kind, company: bool) -> R<String> {
+/// Records whatever can be heard: whether it is a call or a meeting around a table shows by itself.
+pub async fn start(app: &AppHandle, kind: Kind) -> R<String> {
     #[cfg(target_os = "macos")]
-    ask_permission(kind).await?;
+    let deaf = ask_permission(kind).await?;
+    #[cfg(target_os = "linux")]
+    let deaf = (kind == Kind::Computer && !super::capture::can_monitor() && !super::capture::replaying(super::capture::Track::System))
+        .then(|| Trouble { text: "Only your microphone is recorded, not the others in the call. That needs parec, from the package pulseaudio-utils or libpulse.".into(), fix: None });
+    #[cfg(target_os = "windows")]
+    let deaf = None;
     let meetings = app.state::<Arc<Meetings>>().inner().clone();
-    meetings.start(kind, company).await.map_err(say)
+    meetings.start(if deaf.is_some() { Kind::Room } else { kind }, deaf).await.map_err(say)
 }
 
 /// For the shortcut, the menu and the command line: there is no window to show an error in.
-pub fn toggle(app: &AppHandle, kind: Option<Kind>) {
+pub fn toggle(app: &AppHandle, kind: Kind) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let meetings = app.state::<Arc<Meetings>>().inner().clone();
@@ -152,11 +160,7 @@ pub fn toggle(app: &AppHandle, kind: Option<Kind>) {
             meetings.stop().await;
             return;
         }
-        // Whatever it was the last time.
-        let last = meetings.store.all().into_iter().find(|m| m.kind != Kind::File);
-        let company = last.as_ref().is_some_and(|m| m.company);
-        let kind = kind.or(last.map(|m| m.kind)).unwrap_or_default();
-        if let Err(t) = start(&app, kind, company && kind == Kind::Computer).await {
+        if let Err(t) = start(&app, kind).await {
             log::error!("the meeting is not being recorded: {}", t.text);
             app.state::<Arc<Engine>>().notify(Notice { text: "The meeting isn't being recorded".into(), detail: Some(t.text), error: true, ..Default::default() });
         }
@@ -167,16 +171,13 @@ pub fn toggle(app: &AppHandle, kind: Option<Kind>) {
 pub fn from_args<'a>(app: &AppHandle, mut args: impl Iterator<Item = &'a str>) -> bool {
     let meetings = app.state::<Arc<Meetings>>().inner().clone();
     let action = args.next().unwrap_or("toggle");
-    let kind = |word: Option<&str>| match word {
-        Some("room") => Some(Kind::Room),
-        Some("computer" | "call") => Some(Kind::Computer),
-        _ => None,
-    };
+    // Only the microphone, for whoever wants it like that.
+    let kind = |word: Option<&str>| if word == Some("room") { Kind::Room } else { Kind::Computer };
     match action {
         "toggle" => toggle(app, kind(args.next())),
         "computer" | "call" | "room" if !meetings.recording() => toggle(app, kind(Some(action))),
         "start" if !meetings.recording() => toggle(app, kind(args.next())),
-        "stop" if meetings.recording() => toggle(app, None),
+        "stop" if meetings.recording() => toggle(app, Kind::default()),
         "pause" => meetings.pause(true),
         "resume" => meetings.pause(false),
         "mute" => meetings.mute(true),
@@ -242,8 +243,19 @@ pub fn meeting_now(meetings: Shared) -> Option<Now> {
 }
 
 #[tauri::command]
-pub async fn meeting_start(app: AppHandle, kind: Kind, company: bool) -> R<String> {
-    start(&app, kind, company).await
+pub async fn meeting_start(app: AppHandle) -> R<String> {
+    start(&app, Kind::default()).await
+}
+
+/// Others sit with the user in this call.
+#[tauri::command]
+pub fn meeting_tell_apart(meetings: Shared, id: String) -> R<()> {
+    meetings.tell_apart(&id).map_err(say)
+}
+
+#[tauri::command]
+pub fn meeting_listen_again(meetings: Shared, id: String) -> R<()> {
+    meetings.listen_again(&id).map_err(say)
 }
 
 #[tauri::command]

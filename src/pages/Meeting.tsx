@@ -8,7 +8,7 @@ import { Cover } from "../components/Cover";
 import { FIND, Find } from "../components/Find";
 import { Fix } from "../components/Fix";
 import { Issues } from "../components/Issues";
-import { Again, Ask, Copy, More, Out, Pen, Save, Search, Trash, Waves } from "../components/icons";
+import { Again, Ask, Copy, More, Out, Pen, People, Save, Search, Trash, Waves } from "../components/icons";
 import { Copied, Swap, Tells, useMoment } from "../components/parts";
 import { finding, openSearch } from "../components/Search";
 import { titleOf } from "../components/Side";
@@ -25,7 +25,8 @@ import { castIn } from "../lib/sound";
 import { useStore } from "../lib/store";
 import { Correct, Rewrite } from "./meeting/Dialogs";
 import { LiveWords, Recorder } from "./meeting/Live";
-import { Who } from "./meeting/People";
+import { Kind } from "./meeting/Kind";
+import { listenAgain, Who } from "./meeting/People";
 import { Player } from "./meeting/Player";
 import { Asked, Notes, Summary, type Change } from "./meeting/Summary";
 import { Words } from "./meeting/Words";
@@ -281,7 +282,7 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
         <div className="player">
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.div key={is ? "listens" : "plays"} className="inner" {...fade}>
-              {is ? <Recorder m={m} /> : <Player m={m} onShow={toLine} />}
+              {is ? <Recorder /> : <Player m={m} onShow={toLine} />}
             </motion.div>
           </AnimatePresence>
         </div>
@@ -294,11 +295,12 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
 
 /** What stands in the way of the recording that is running. */
 function Troubles({ m, is }: { m: Meeting; is: boolean }) {
-  const problem = useNow((n) => (is ? n?.problem : null));
+  const problem = useNow((n) => (is ? n?.problem?.text : null));
+  const fix = useNow((n) => (is ? n?.problem?.fix : null));
   const hitch = is ? m.work?.hitch : null;
   return (
     <>
-      {problem && <Notice title={problem} />}
+      {problem && <Notice title={problem} action={fix && <Fix trouble={{ text: problem, fix }} />} />}
       {hitch && (
         <Notice title={hitch.text} action={<Fix trouble={hitch} />}>
           The recording goes on, and is written down as soon as that is possible.
@@ -325,39 +327,41 @@ function About({ m, is }: { m: Meeting; is: boolean }) {
     return names(others ? [...list, others > 1 ? `${others} others` : "someone else"] : list, 4);
   };
   return (
-    <div className="about">
+    <>
       {order.length > 0 && (
-        <>
+        <div className="about">
           <Faces people={order.map((x) => x.c)} points={is ? undefined : (n) => points({ who: order[n].i })} />
-          <span className={cx("names", order.length > 3 && "many")}>
+          <span className="names">
             <Swap text={who()} />
           </span>
-          <i>·</i>
-        </>
+          <AnimatePresence initial={false} mode="popLayout">
+            {unknown && (
+              <motion.span key={`${m.id}${unknown.c.name}`} style={{ originX: 0 }} exit={{ opacity: 0, scale: 0.9, ...hazy(5), transition: { duration: 0.17 } }}>
+                <Who m={m} who={unknown.i} className="who-is">
+                  Who is {unknown.c.name}?
+                </Who>
+              </motion.span>
+            )}
+          </AnimatePresence>
+        </div>
       )}
-      {is ? (
-        <span className={cx(!paused && "is-live")}>
-          <Swap text={paused ? "Paused" : "Recording"} />
-        </span>
-      ) : (
-        <>
-          <span>
-            {day(m.started)}, {time(m.started)}
+      <div className="about">
+        {is ? (
+          <span className={cx(!paused && "is-live")}>
+            <Swap text={paused ? "Paused" : "Recording"} />
           </span>
-          {m.secs > 0 && <i>·</i>}
-          {m.secs > 0 && <span>{length(m.secs)}</span>}
-        </>
-      )}
-      <AnimatePresence initial={false} mode="popLayout">
-        {unknown && (
-          <motion.span key={`${m.id}${unknown.c.name}`} style={{ originX: 0 }} exit={{ opacity: 0, scale: 0.9, ...hazy(5), transition: { duration: 0.17 } }}>
-            <Who m={m} who={unknown.i} className="who-is">
-              Who is {unknown.c.name}?
-            </Who>
-          </motion.span>
+        ) : (
+          <>
+            <span>
+              {day(m.started)}, {time(m.started)}
+            </span>
+            {m.secs > 0 && <i>·</i>}
+            {m.secs > 0 && <span>{length(m.secs)}</span>}
+            {!m.work && <Kind m={m} />}
+          </>
         )}
-      </AnimatePresence>
-    </div>
+      </div>
+    </>
   );
 }
 
@@ -455,6 +459,7 @@ function Share({ m }: { m: Meeting }) {
 
 function Menu({ m, is, open, rename, pick }: { m: Meeting; is: boolean; open: (d: "rewrite" | "correct") => void; rename: () => void; pick: (text: string) => void }) {
   const { go } = useNav();
+  const call = useNow((n) => !!n?.call && !n.company);
   const writer = useStore().settings.meetings.llm.provider;
   const deleteSound = async () => {
     if (await api.confirm("Delete the sound?", "The transcript and the summary stay. You won’t be able to listen to the meeting any more.", "Delete Sound")) meetings.deleteSound(m.id).catch(failed);
@@ -494,12 +499,22 @@ function Menu({ m, is, open, rename, pick }: { m: Meeting; is: boolean; open: (d
                 <MenuItem icon={<Again />} disabled={!m.lines.length || !!m.work} onClick={item(() => (writer ? open("rewrite") : go(SUMMARIES)))}>
                   {again}
                 </MenuItem>
+                {m.sound && (
+                  <MenuItem icon={<Waves />} disabled={!!m.work} onClick={item(() => listenAgain(m))}>
+                    Transcribe it again…
+                  </MenuItem>
+                )}
                 <MenuItem icon={<Copy />} disabled={!m.lines.length} onClick={item(() => open("correct"))}>
                   Correct a word everywhere…
                 </MenuItem>
               </>
             )}
             <MenuLine />
+            {is && call && (
+              <MenuItem icon={<People />} note="Tells the voices at your microphone apart" onClick={item(() => meetings.tellApart(m.id).catch(failed))}>
+                Others are here with me
+              </MenuItem>
+            )}
             {is ? (
               <MenuItem bad icon={<Trash />} onClick={item(discard)}>
                 Discard the recording…
@@ -507,7 +522,7 @@ function Menu({ m, is, open, rename, pick }: { m: Meeting; is: boolean; open: (d
             ) : (
               <>
                 {m.sound && (
-                  <MenuItem icon={<Waves />} onClick={item(deleteSound)}>
+                  <MenuItem icon={<Trash />} onClick={item(deleteSound)}>
                     Delete the sound…
                   </MenuItem>
                 )}

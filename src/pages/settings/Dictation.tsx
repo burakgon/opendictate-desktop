@@ -50,6 +50,22 @@ export function howTo(s: Settings, where = ""): string {
   return `${tap} ${key}${where} and speak. ${tap} again when you’re done.`;
 }
 
+/** The same for a page, with the keys as they are drawn, and what else can be done with them. */
+export function HowTo() {
+  const { settings: s, system } = useStore();
+  const h = s.hotkeys;
+  const keysOf = (accel: string) => <Keys accel={accel} os={system?.environment.os} />;
+  const tap = (accel: string) => (splitAccelerator(accel).length > 1 && !isCopilotKey(accel) ? "Press" : "Tap");
+  const both = shares(s);
+  const change = both ? <>{isCopilotKey(h.dictate) ? "double-tap" : "hold"} the key</> : <>press {keysOf(h.command)}</>;
+  return (
+    <span>
+      {!both && h.dictate_mode === "hold" ? "Hold" : tap(h.dictate)} {keysOf(h.dictate)} in any app {!both && h.dictate_mode === "hold" ? "while you speak" : "and speak"}.
+      {s.command.enabled && <> To change a text, select it, {change} and say how.</>}
+    </span>
+  );
+}
+
 function Picture() {
   const { settings: s, os } = useWorld();
   const open = useTaking() === "dictate";

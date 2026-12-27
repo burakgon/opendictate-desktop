@@ -45,7 +45,7 @@ pub fn create(app: &AppHandle, position: OverlayPosition) -> tauri::Result<()> {
     let ear = tauri::Manager::state::<std::sync::Arc<Engine>>(app).recorder().ear.clone();
     let app = app.clone();
     crate::macos::overlay::create(position, ear, move |act| match act {
-        Act::RecordCall => meetings::commands::toggle(&app, Some(meetings::store::Kind::Computer)),
+        Act::RecordCall => meetings::commands::toggle(&app, meetings::store::Kind::default()),
         Act::Show(page) => tray::show_main(&app, Some(&page)),
         Act::Retry => tauri::Manager::state::<std::sync::Arc<Engine>>(&app).send(Input::Trigger(Trigger::Retry)),
         Act::Cancel => tauri::Manager::state::<std::sync::Arc<Engine>>(&app).send(Input::Trigger(Trigger::Cancel)),

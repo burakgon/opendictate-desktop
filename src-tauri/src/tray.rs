@@ -100,7 +100,7 @@ fn build_menu(app: &AppHandle, settings: &Settings) -> tauri::Result<Menu<Wry>> 
     }
     menu.append_items(&[&actions, &line()?])?;
     if meeting.is_none() {
-        menu.append_items(&[&item("meeting:call", "Record a Call")?, &item("meeting:room", "Record the Room")?, &line()?])?;
+        menu.append_items(&[&item("meeting:record", "Record Meeting")?, &line()?])?;
     }
     menu.append(&item("open", "Open OpenDictate")?)?;
     #[cfg(target_os = "macos")]
@@ -163,8 +163,7 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         true,
         &[
             // Through the window, which then shows the meeting, or what is in the way of it.
-            &MenuItem::with_id(app, "nav:record-call", "Record a Call", true, Some("CmdOrCtrl+R"))?,
-            &MenuItem::with_id(app, "nav:record-room", "Record the Room", true, Some("CmdOrCtrl+Shift+R"))?,
+            &MenuItem::with_id(app, "nav:record", "Record Meeting", true, Some("CmdOrCtrl+R"))?,
             &MenuItem::with_id(app, "nav:record-stop", "Stop Recording", true, Some("CmdOrCtrl+."))?,
             &sep()?,
             &MenuItem::with_id(app, "nav:import", "Open a Recording…", true, Some("CmdOrCtrl+O"))?,
@@ -224,9 +223,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
         id if id.starts_with("meeting:") => {
             let Some(m) = app.try_state::<std::sync::Arc<Meetings>>() else { return };
             match (&id["meeting:".len()..], m.recording()) {
-                ("call", false) => meetings::commands::toggle(app, Some(Kind::Computer)),
-                ("room", false) => meetings::commands::toggle(app, Some(Kind::Room)),
-                ("stop", true) => meetings::commands::toggle(app, None),
+                ("record", false) | ("stop", true) => meetings::commands::toggle(app, Kind::default()),
                 ("pause", _) => m.pause(true),
                 ("resume", _) => m.pause(false),
                 ("mute", _) => m.mute(true),

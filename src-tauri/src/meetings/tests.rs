@@ -41,6 +41,7 @@ fn hear(clip: usize, telling: bool) -> Value {
 fn record() -> Value {
     json!({
         "language": "en",
+        "kind": "team",
         "speakers": [{ "label": "Speaker 1", "name": "Ada", "refs": [1] }],
         "topics": [{ "title": "Budget", "points": [{ "text": "Speaker 1 needs the budgit.", "refs": [2] }] }],
         "decisions": [],
@@ -155,8 +156,8 @@ async fn a_call_from_start_to_record() {
 
     s.world.lock().telling = true;
     let m = &s.meetings;
-    let id = m.start(Kind::Computer, false).await.unwrap();
-    assert!(m.start(Kind::Room, false).await.is_err(), "one at a time");
+    let id = m.start(Kind::Computer, None).await.unwrap();
+    assert!(m.start(Kind::Room, None).await.is_err(), "one at a time");
     // The user may only listen, and still be given something to do.
     let v = m.view(&id).unwrap();
     assert!(v.speakers.is_empty() && v.me.as_deref() == Some("Grace"));
@@ -171,6 +172,7 @@ async fn a_call_from_start_to_record() {
     assert_eq!(m.now().unwrap().secs, paused);
     m.pause(false);
     s.until("more sound", &id, |_| m.now().is_some_and(|n| n.secs > 3.8)).await;
+    assert!(m.now().unwrap().call && m.view(&id).unwrap().meeting.call);
     assert_eq!(m.stop().await.as_deref(), Some(id.as_str()));
     assert!(m.now().is_none() && m.stop().await.is_none());
 
@@ -196,7 +198,7 @@ async fn a_call_from_start_to_record() {
 
     // Started by mistake: nothing said, nothing left.
     std::env::set_var("OPENDICTATE_TEST_AUDIO", wav("silence.wav", 30.0..31.0, 0.4));
-    let id = m.start(Kind::Room, false).await.unwrap();
+    let id = m.start(Kind::Room, None).await.unwrap();
     tokio::time::sleep(Duration::from_millis(900)).await;
     m.stop().await;
     let begun = Instant::now();
@@ -218,6 +220,10 @@ async fn the_user_works_with_the_record() {
     let v = s.written(&id).await;
     // Whisper servers don't tell voices apart.
     assert!(v.speakers.is_empty());
+    // Nobody chose what kind of meeting it is.
+    let asked = s.world.lock().asked.last().unwrap().clone();
+    assert!(asked.contains("- standup (Stand-up): A stand-up.") && asked.contains("- team (Team meeting): "), "{asked}");
+    assert_eq!((v.meeting.template.as_str(), v.meeting.summary.unwrap().template.as_str()), ("", "team"));
     m.reassign(&id, 0..1, None).unwrap();
     m.reassign(&id, 1..2, None).unwrap();
     let labels = |v: &View| v.speakers.iter().map(|p| p.label.clone()).collect::<Vec<_>>();
@@ -231,7 +237,7 @@ async fn the_user_works_with_the_record() {
     assert_eq!((r.template.as_str(), r.topics[0].points[0].text.as_str()), ("standup", "Ada needs the budgit."));
     assert!(r.actions[0].done, "what was done stays done");
     let asked = s.world.lock().asked.last().unwrap().clone();
-    assert!(asked.contains("Keep it short") && asked.contains("A stand-up."));
+    assert!(asked.contains("Keep it short") && asked.contains("A stand-up.") && !asked.contains("A team meeting."));
 
     m.name_speaker(&id, 2, " Lin ").unwrap();
     m.replace(&id, "budgit", "budget").unwrap();
@@ -343,7 +349,7 @@ async fn goes_on_after_a_crash() {
 /// A meeting that is written down: line `i` was said by speaker `i + 1`.
 fn finished(m: &Meetings, lines: &[&str], summary: Summary) -> String {
     let id = m.store.add(Meeting { started: now_ms(), kind: Kind::Room, secs: 600.0, ..Default::default() }).unwrap().id;
-    let line = |(i, text): (usize, &&str)| Line { start: i as f32 * 5.0, end: i as f32 * 5.0 + 4.0, speaker: Some(i as u32 + 1), text: text.to_string() };
+    let line = |(i, text): (usize, &&str)| Line { start: i as f32 * 5.0, end: i as f32 * 5.0 + 4.0, speaker: Some(i as u32 + 1), text: text.to_string(), ..Default::default() };
     m.store
         .revise(&id, |t, m| {
             t.lines = lines.iter().enumerate().map(line).collect();
@@ -410,7 +416,7 @@ async fn people_keep_their_tasks_when_names_change() {
     let id = finished(m, &said, Summary::default());
     let basis = m.store.transcript(&id);
     m.name_speaker(&id, 2, "Ada").unwrap();
-    let written = |names| Written { title: "Ada books".into(), names, summary: two_tasks("Ada", "Speaker 2") };
+    let written = |names| Written { title: "Ada books".into(), names, summary: two_tasks("Ada", "Speaker 2"), ..Default::default() };
     m.accept(&id, written(vec![(1, "Ada".into())]), &basis, &Mutex::default(), false).unwrap();
     is(&id, "Speaker 1", "Ada");
     assert_eq!(m.view(&id).unwrap().meeting.title, "Speaker 1 books");
@@ -649,6 +655,43 @@ async fn one_side_of_a_call_is_heard_once() {
     assert!(v.lines.iter().any(|l| l.speaker == Some(ME)) && v.lines.iter().any(|l| l.speaker != Some(ME)));
     // The user's side was heard the first time, and paid for once.
     assert_eq!(s.world.lock().clips, before + 1);
+}
+
+/// Nobody says beforehand whether it is a call or a meeting around a table.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_shows_by_itself_who_is_there() {
+    let s = Stage::new("where").await;
+    let m = &s.meetings;
+    let record = |near: std::ops::Range<f32>, far: std::ops::Range<f32>| {
+        let id = m.store.add(Meeting { started: now_ms(), kind: Kind::Computer, state: State::Transcribing, ..Default::default() }).unwrap().id;
+        m.store.rewrite(&id, |t| *t = blank(Kind::Computer, &s.settings.read())).unwrap();
+        for (track, on, pitch) in [(Track::Mic, near, 0.4), (Track::System, far, 0.17)] {
+            let pcm = (0..samples(20.0)).flat_map(|i| (if on.contains(&secs(i)) { (i as f32 * pitch).sin() * 6000.0 } else { 0.0 } as i16).to_le_bytes());
+            std::fs::write(track.path(&m.store.dir(&id)), pcm.collect::<Vec<u8>>()).unwrap();
+        }
+        m.resume(&id, samples(20.0) as u64);
+        id
+    };
+    // Nothing comes from the computer, or only a short sound: anybody may have spoken.
+    for far in [0.0..0.0, 17.0..18.5] {
+        let v = s.written(&record(1.0..16.0, far)).await;
+        assert!(!v.meeting.call && !v.lines.is_empty() && v.lines.iter().all(|l| l.speaker.is_none()), "{:?}", v.lines);
+        assert!(v.lines[0].near);
+    }
+    // Somebody is in the computer: at the microphone is the user.
+    let v = s.written(&record(1.0..6.0, 7.0..18.0)).await;
+    assert!(v.meeting.call && v.lines[0].speaker == Some(ME) && v.lines.iter().any(|l| l.speaker.is_none() && !l.near), "{:?}", v.lines);
+
+    // Others sat there as well: from the sound that was kept, everything is written down again.
+    let (id, clips) = (v.meeting.id, s.world.lock().clips);
+    m.replace(&id, "budgit", "budget").unwrap();
+    m.tell_apart(&id).unwrap();
+    assert!(m.view(&id).unwrap().meeting.summary.is_none() && m.listen_again(&id).is_err());
+    let v = s.written(&id).await;
+    assert!(!v.meeting.call && v.sound && v.meeting.secs == 20.0 && s.world.lock().clips > clips, "{:?}", v.meeting);
+    assert!(v.meeting.summary.is_some() && v.lines.iter().all(|l| l.speaker != Some(ME) && !l.text.contains("budgit")), "{:?}", v.lines);
+    m.delete_sound(&id).unwrap();
+    assert!(m.listen_again(&id).is_err() && !m.view(&id).unwrap().lines.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

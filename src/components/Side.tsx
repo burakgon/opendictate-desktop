@@ -14,10 +14,10 @@ import { isMac, keys } from "../lib/platform";
 import { player } from "../lib/player";
 import { useStore } from "../lib/store";
 import { Cover } from "./Cover";
-import { Back, Chip, Gear, Logo, Mic, People, Search, Wand, Waves } from "./icons";
+import { Back, Chip, Gear, Logo, Mic, People, Plus, Search, Wand, Waves } from "./icons";
 import { UpdateNews } from "./Issues";
 import { Swap, Tells } from "./parts";
-import { RecordButton } from "./Recorder";
+import { RecordButton, useRecording } from "./Recorder";
 import { openSearch } from "./Search";
 import { cx } from "./ui";
 
@@ -25,7 +25,7 @@ import { cx } from "./ui";
 export function titleOf(b: Pick<Brief, "title" | "state" | "kind">): string {
   if (b.title) return b.title;
   if (b.state === "recording") return "New meeting";
-  return b.kind === "room" ? "Meeting in the room" : b.kind === "file" ? "Recording" : "Call";
+  return b.kind === "file" ? "Recording" : "Meeting";
 }
 
 /** What stands below the title: when it was and how long, or what is still being done. */
@@ -90,6 +90,7 @@ function Row({ b, here }: { b: Brief; here: boolean }) {
 
 function Meetings({ current }: { current: string | null }) {
   const { route, go } = useNav();
+  const { open, busy } = useRecording();
   const { settings } = useStore();
   const briefs = useBriefs();
   const words = route.page === "dictations";
@@ -106,7 +107,14 @@ function Meetings({ current }: { current: string | null }) {
         <span>Dictation</span>
         <kbd>{sayKey(settings.hotkeys.dictate)}</kbd>
       </button>
-      <h2 className="over-list">Meetings</h2>
+      <h2 className="over-list">
+        Meetings
+        <Tells text="Open a recording…" keys={keys("O")} at="end">
+          <button type="button" className="icon" aria-label="Open a recording…" disabled={busy} onClick={open}>
+            <Plus />
+          </button>
+        </Tells>
+      </h2>
       <div className="list">
         {briefs && (
           <AnimatePresence initial={false}>
@@ -117,7 +125,7 @@ function Meetings({ current }: { current: string | null }) {
             ))}
             {!briefs.length && (
               <motion.p key="none" className="quiet" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }}>
-                Your meetings appear here.
+                Record a call, or people around a table. Its summary appears here.
               </motion.p>
             )}
           </AnimatePresence>
@@ -141,12 +149,11 @@ function Pages({ tab }: { tab: Tab }) {
   const { go, leave } = useNav();
   return (
     <>
-      <button type="button" className="find" onClick={leave}>
+      <button type="button" className="way to-back" aria-label="Back" onClick={leave}>
         <Back />
-        <span>Back</span>
+        <span>Settings</span>
         <kbd>esc</kbd>
       </button>
-      <h2 className="over-list">Settings</h2>
       <div className="list pages">
         {TABS.map((x) => (
           <button key={x.id} type="button" className={cx("way", tab === x.id && "on")} aria-current={tab === x.id || undefined} onClick={() => go({ page: "settings", tab: x.id })}>

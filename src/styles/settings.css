@@ -1,13 +1,14 @@
 /* Settings: rows in quiet cards. Whatever is on is lit. */
 
 .settings { max-width: 688px; }
-.settings > h1 { margin-bottom: 22px; font-size: 24px; line-height: 30px; font-weight: var(--bold); letter-spacing: -0.015em; }
-.settings .intro { max-width: 520px; margin: -14px 0 22px; font-size: 15px; line-height: 22px; color: var(--t2); text-wrap: pretty; }
+.settings > h1 { margin-bottom: 20px; font-size: 22px; line-height: 28px; font-weight: var(--semi); letter-spacing: -0.014em; }
+.settings .intro { max-width: 520px; margin: -13px 0 22px; font-size: 14px; line-height: 20px; color: var(--t2); text-wrap: pretty; }
 .settings > .notice { margin-bottom: 18px; }
-.page .group { margin-top: 22px; }
+.page .group { margin-top: 24px; }
 .settings > h1 + .group, .settings > .intro + .group, .settings > .notice + .group { margin-top: 0; }
-.group h2 { margin: 0 2px 8px; font-size: 13.5px; font-weight: var(--semi); }
-.group .note { margin: 8px 2px 0; font-size: 13px; line-height: 18px; color: var(--t3); text-wrap: pretty; }
+.group h2 { margin: 0 16px 8px; font-size: 13.5px; font-weight: var(--medium); }
+.group:has(> .bare) h2 { margin-inline: 2px; }
+.group .note { margin: 8px 16px 0; font-size: 13px; line-height: 18px; color: var(--t3); text-wrap: pretty; }
 .set { position: relative; border-radius: 12px; }
 .set + .set::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; height: 1px; background: var(--hair); }
 .bare > .set + .set::before { content: none; }
@@ -22,8 +23,8 @@
 .says p, .says .p { display: block; margin-top: 1px; font-size: 13px; line-height: 18px; color: var(--t2); text-wrap: pretty; font-variant-numeric: tabular-nums; }
 .says .caps { margin: 0 2px; }
 .says .caps kbd { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 5px; font-size: 11.5px; }
-.flash::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--lit); opacity: 0; pointer-events: none; animation: found 1.6s ease-out; }
-@keyframes found { 12%, 45% { opacity: 0.2; } }
+.flash::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: rgb(var(--ink)); opacity: 0; pointer-events: none; animation: found 1.6s ease-out; }
+@keyframes found { 12%, 45% { opacity: 0.11; } }
 /* What takes something away is there when somebody is there. */
 @media (hover: hover) {
   .set .does > .tells { opacity: 0; transition: opacity 0.15s; }
@@ -34,7 +35,7 @@
 .takes .icon { width: 28px; height: 28px; }
 .pick.key { min-width: 0; padding: 0 5px; overflow: hidden; }
 .pick.key > span { display: block; padding: 0 5px; white-space: nowrap; }
-.pick.key.asks { max-width: 420px; box-shadow: inset 0 0 0 1.5px var(--lit); background: rgb(var(--ink) / 0.05); color: var(--t2); }
+.pick.key.asks { max-width: 420px; box-shadow: inset 0 0 0 1.5px rgb(var(--ink) / 0.5); background: rgb(var(--ink) / 0.05); color: var(--t2); }
 .pick.key .caps { vertical-align: baseline; }
 .pick.key .caps kbd { min-width: 0; padding: 0; font-size: 13.5px; background: none; box-shadow: none; }
 .segments { flex: none; background: rgb(var(--ink) / 0.075); }
@@ -79,7 +80,7 @@
 .looks button:hover, .looks .on { color: var(--t1); }
 .shows { position: relative; display: block; width: 100%; height: 92px; border-radius: 10px; box-shadow: 0 0 0 1px var(--edge); transition: scale 0.25s var(--out); }
 .looks button:active .shows { scale: 0.98; }
-.picked { position: absolute; inset: -3px; border-radius: 13px; box-shadow: inset 0 0 0 2px var(--lit); }
+.picked { position: absolute; inset: -4px; border-radius: 14px; box-shadow: inset 0 0 0 1.5px rgb(var(--ink) / 0.62); }
 .mini { position: absolute; inset: 0; display: grid; grid-template-columns: 34% 1fr; border-radius: 10px; overflow: hidden; }
 .mini.dark { background: #0a0a0a; }
 .mini.light { background: #d6d6d6; }
@@ -95,7 +96,7 @@
 .mini-pane i:nth-child(1) { width: 52%; background: #cfcfcf; }
 .light .mini-pane i:nth-child(1) { background: #4d4d4d; }
 .mini-pane i:nth-child(3) { width: 66%; }
-.screen { background: linear-gradient(rgb(var(--ink) / 0.1), rgb(var(--ink) / 0.045)); overflow: visible; }
+.screen { background: rgb(var(--ink) / 0.06); overflow: visible; }
 .screen::before { content: ""; position: absolute; inset: 0 0 auto; height: 8px; border-radius: 10px 10px 0 0; background: rgb(var(--ink) / 0.1); }
 .screen > i { position: absolute; left: 50%; width: 44px; height: 12px; margin-left: -22px; border-radius: 6px; background: #141414; box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.24); }
 .screen > i::before { content: ""; position: absolute; left: 3px; top: 3px; width: 6px; height: 6px; border-radius: 50%; background: #fff; }
@@ -123,7 +124,7 @@
 
 .vs { --under: #1b1b1b; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 [data-theme="light"] .vs { --under: #f5f5f5; }
-.vs > button { position: relative; display: grid; align-content: start; padding: 15px 16px; border-radius: 12px; background: var(--card); box-shadow: inset 0 0 0 1px var(--hair), inset 0 1px 0 var(--shine); transition: background-color 0.2s; }
+.vs > button { position: relative; display: grid; align-content: start; padding: 15px 16px; border-radius: 12px; background: var(--card); transition: background-color 0.2s; }
 .vs > button:hover { background: rgb(var(--ink) / 0.055); }
 [data-theme="light"] .vs > button:hover { background: rgb(255 255 255 / 0.56); }
 .vs b { margin-top: 12px; font-size: 14.5px; line-height: 20px; font-weight: var(--semi); }

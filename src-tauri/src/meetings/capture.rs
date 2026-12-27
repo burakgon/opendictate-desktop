@@ -1,5 +1,5 @@
-//! Recording a meeting: the microphone and, for calls, what the computer plays, as two files that
-//! cover the same time.
+//! Recording a meeting: the microphone and what the computer plays, as two files that cover the
+//! same time.
 //!
 //! Devices come and go during an hour-long meeting: headphones get connected, a Bluetooth headset
 //! runs out of battery, the clocks of two sound cards drift apart. So the wall clock is in charge.
@@ -414,6 +414,8 @@ pub struct Live {
     pub muted: AtomicBool,
     /// The user is dictating into another app.
     pub dictating: AtomicBool,
+    /// Others take part through the computer. Without them it doesn't matter that it is silent.
+    pub call: AtomicBool,
     levels: [AtomicU32; 2],
     /// What is wrong with a source, if something is.
     problem: Mutex<Option<String>>,
@@ -560,15 +562,16 @@ fn record(mut channels: Vec<Channel>, microphone: &str, live: &Live, orders: &mp
             checked = Instant::now();
             let mut problem = None;
             for c in &mut channels {
-                supervise(c, microphone, elapsed.as_secs_f64(), &mut problem);
+                supervise(c, microphone, elapsed.as_secs_f64(), live.call.load(Ordering::Relaxed), &mut problem);
             }
             *live.problem.lock() = problem;
         }
     }
 }
 
-/// Opens a source again when it stopped working or its device was replaced.
-fn supervise(c: &mut Channel, microphone: &str, elapsed: f64, problem: &mut Option<String>) {
+/// Opens a source again when it stopped working or its device was replaced. What is wrong with the
+/// computer's sound only matters during a call.
+fn supervise(c: &mut Channel, microphone: &str, elapsed: f64, call: bool, problem: &mut Option<String>) {
     let (limit, wrong) = stall_limit(c.track);
     let stalled = c.heard.elapsed() > limit;
     let broken = c.source.is_none() || c.inbox.failed.load(Ordering::Relaxed) || stalled;
@@ -586,10 +589,10 @@ fn supervise(c: &mut Channel, microphone: &str, elapsed: f64, problem: &mut Opti
         Track::Mic if c.zeros.is_some_and(|z| z.elapsed() > Duration::from_secs(8)) => {
             *problem = Some("No sound from the microphone. Is it muted?".into());
         }
-        Track::System if lost => {
+        Track::System if lost && call => {
             problem.get_or_insert("The computer's sound can't be recorded right now.".into());
         }
-        Track::System if !c.sounded && elapsed > SILENT => {
+        Track::System if !c.sounded && elapsed > SILENT && call => {
             problem.get_or_insert(NOTHING_HEARD.into());
         }
         _ => {}
@@ -678,15 +681,18 @@ mod tests {
         // As if it were running.
         c.source = Some(Source::Replay(Replay(Arc::default())));
         c.device = device_now(Track::System, "");
-        let problem = |c: &mut Channel, elapsed: f64| {
+        let problem_in = |c: &mut Channel, elapsed: f64, call: bool| {
             let mut problem = None;
-            supervise(c, "", elapsed, &mut problem);
+            supervise(c, "", elapsed, call, &mut problem);
             problem
         };
+        let problem = |c: &mut Channel, elapsed: f64| problem_in(c, elapsed, true);
         arrive(&c, 0.5, 0.0);
         c.collect(0, samples(0.5) as u64, false);
         assert_eq!(problem(&mut c, 60.0), None);
         assert_eq!(problem(&mut c, 200.0).as_deref(), Some(NOTHING_HEARD));
+        // Around a table nobody expects it to be heard.
+        assert_eq!(problem_in(&mut c, 200.0, false), None);
         arrive(&c, 0.5, 0.1);
         c.collect(0, samples(1.0) as u64, false);
         assert_eq!(problem(&mut c, 200.0), None);

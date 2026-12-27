@@ -318,7 +318,7 @@ mod tests {
     const DAY: u64 = 86_400_000;
 
     fn meeting(day: u64, title: &str, said: &[&str]) -> Told {
-        let lines = said.iter().enumerate().map(|(i, t)| Line { speaker: Some(1 + i as u32 % 2), text: (*t).into(), start: i as f32 * 5.0, end: i as f32 * 5.0 + 4.0 }).collect();
+        let lines = said.iter().enumerate().map(|(i, t)| Line { speaker: Some(1 + i as u32 % 2), text: (*t).into(), start: i as f32 * 5.0, end: i as f32 * 5.0 + 4.0, ..Default::default() }).collect();
         let speakers = vec![Speaker { id: 1, name: "Ada".into(), ..Default::default() }, Speaker { id: 2, ..Default::default() }];
         let summary = Summary {
             overview: format!("{title} was talked about."),

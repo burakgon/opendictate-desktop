@@ -18,11 +18,10 @@
 [data-os="windows"] .wb button:last-child:hover { color: #fff; background: #c42b1c; }
 
 /* Linux: the page also draws the corners of its window. */
-[data-os="linux"] .wb { gap: 11px; padding: 8px 11px; }
-[data-os="linux"] .wb button { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 12px; color: var(--t1); background: rgb(var(--ink) / 0.09); transition: background-color 0.15s; }
-[data-os="linux"] .wb button:hover { background: rgb(var(--ink) / 0.15); }
-[data-os="linux"] .win:has(> .setup) .wb button { color: #ededed; background: rgb(255 255 255 / 0.12); }
-[data-os="linux"] .win:has(> .setup) .wb button:hover { background: rgb(255 255 255 / 0.2); }
+[data-os="linux"] .wb { gap: 4px; padding: 6px 8px; }
+[data-os="linux"] .wb button { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 14px; transition: color 0.15s, background-color 0.15s; }
+[data-os="linux"] .wb button:hover { color: var(--t1); background: rgb(var(--ink) / 0.1); }
+[data-os="linux"] .win:has(> .setup) .wb button:hover { color: #fff; background: rgb(255 255 255 / 0.14); }
 [data-os="linux"][data-window]:not(.maximized) .win { border-radius: 15px; }
 [data-os="linux"][data-window]:not(.maximized) .win::after { content: ""; position: absolute; z-index: 70; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12); pointer-events: none; }
 [data-os="linux"][data-window][data-theme="light"]:not(.maximized) .win::after { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.14); }
@@ -30,11 +29,11 @@
 /* Scrollbars: src/main.tsx tells whether those of the system lie over the page, and come and go. */
 .list, .roll, .pop, .results, .says-so, .step { scrollbar-width: none; }
 :is(.list, .roll, .pop, .results, .says-so, .step)::-webkit-scrollbar { display: none; }
-[data-bars="thin"] :is(.scroll, .list, .results) { scrollbar-width: auto; overflow-y: scroll; }
+[data-bars="thin"] :is(.scroll, .list:not(.pages), .results) { scrollbar-width: auto; overflow-y: scroll; }
 [data-bars="thin"] :is(.scroll, .list, .results)::-webkit-scrollbar { display: block; width: 12px; }
 [data-bars="thin"] :is(.scroll, .list, .results)::-webkit-scrollbar-thumb { border: 4px solid transparent; border-radius: 6px; background: rgb(var(--ink) / 0.22) padding-box; }
 [data-bars="thin"] :is(.scroll, .list, .results)::-webkit-scrollbar-thumb:hover { background: rgb(var(--ink) / 0.4) padding-box; }
 /* What is in the middle stays in the middle. */
 [data-bars="thin"] .scroll { padding-left: 12px; }
-[data-bars="thin"] :is(.list, .results) { padding-right: 0; }
+[data-bars="thin"] :is(.list:not(.pages), .results) { padding-right: 0; }
 [data-bars="thin"] .pane::after { right: 12px; }

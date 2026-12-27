@@ -1,4 +1,4 @@
-import type { Local, LocalModel, ModelRef, ProviderId, Settings } from "./api";
+import type { Local, LocalModel, ModelRef, ProviderId, Reasoning, Settings } from "./api";
 import { computer } from "./platform";
 
 export interface Suggestion {
@@ -104,6 +104,14 @@ export function assign(s: Settings, job: Job, model: ModelRef) {
   else if (job === "polish") s.dictation.polish_model = model;
   else if (job === "command") s.command.llm = model;
   else s.meetings.llm = model;
+}
+
+/** How much it thinks before it answers. Only those that write do. */
+export const levelOf = (s: Settings, job: Job): Reasoning | null => (job === "polish" ? s.dictation.polish_reasoning : job === "command" ? s.command.reasoning : job === "meeting_text" ? s.meetings.reasoning : null);
+export function setLevel(s: Settings, job: Job, level: Reasoning) {
+  if (job === "polish") s.dictation.polish_reasoning = level;
+  else if (job === "command") s.command.reasoning = level;
+  else if (job === "meeting_text") s.meetings.reasoning = level;
 }
 
 export function suggestions(job: Job, provider: ProviderId | ""): Suggestion[] {

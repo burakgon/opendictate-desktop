@@ -80,8 +80,8 @@ function remember(n: Now | null) {
   if (n.paused) return;
   const mic = n.muted ? 0 : n.mic;
   const v = Math.max(mic, n.system);
-  // In a room everybody speaks into the same microphone.
-  const mine = n.kind === "computer" && !n.company && mic >= n.system;
+  // Around a table everybody speaks into the same microphone.
+  const mine = n.call && !n.company && mic >= n.system;
   taking.level.push(v);
   taking.mine.push(mine);
   if (taking.level.length > 900) {

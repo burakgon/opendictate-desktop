@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { api, errorText, useEvent, type LocalTask, type ModelRef, type ProviderInfo, type Settings, type SystemStatus } from "./api";
+import { api, errorText, meetings, useEvent, type LocalTask, type ModelRef, type ProviderInfo, type Settings, type SystemStatus, type Template } from "./api";
 import { useLeaving } from "./leaving";
 import { useChatGpt, useLocal } from "./live";
 import { setTheme } from "./theme";
@@ -122,4 +122,22 @@ export function useUsable(): (model: Partial<ModelRef>) => boolean {
     // As long as it isn't known whether it needs a key, it does.
     return providers.find((p) => p.id === id)?.needs_key === false || own.api_key.trim().length > 0;
   };
+}
+
+let kinds: Template[] = [];
+/** The kinds of meeting there are: those that come with OpenDictate, and the user's own. */
+export function useTemplates(): Template[] {
+  const own = JSON.stringify(useStore().settings.meetings.templates);
+  const [all, set] = useState(kinds);
+  useEffect(() => {
+    let live = true;
+    const ask = () => meetings.templates().then((t) => ((kinds = t), live && set(t)), console.error);
+    // They are saved a moment after they were changed.
+    const wait = window.setTimeout(ask, kinds.length ? 600 : 0);
+    return () => {
+      live = false;
+      window.clearTimeout(wait);
+    };
+  }, [own]);
+  return all;
 }

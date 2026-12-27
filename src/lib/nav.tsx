@@ -12,6 +12,8 @@ export const TABS: { id: Tab; name: string }[] = [
 ];
 
 export type Route =
+  /** Where the window opens: the dictations or the meetings, whichever was looked at last. */
+  | { page: "home" }
   /** The meeting that was looked at last, or how to record the first one. */
   | { page: "meetings" }
   /** `line`: a line of the transcript to show. */
@@ -40,6 +42,7 @@ let tab: Tab = "general";
 export function routeOf(name: string): Route | null {
   switch (name) {
     case "home":
+      return { page: "home" };
     case "library":
     case "meetings":
       return { page: "meetings" };
@@ -66,7 +69,7 @@ export function routeOf(name: string): Route | null {
 }
 
 export function NavProvider({ children }: { children: ReactNode }) {
-  const [route, setRoute] = useState<Route>(() => routeOf(window.location.hash.slice(1)) ?? { page: "meetings" });
+  const [route, setRoute] = useState<Route>(() => routeOf(window.location.hash.slice(1)) ?? { page: "home" });
   const before = useRef<Route[]>([]);
   const current = useRef(route);
   current.current = route;
@@ -78,7 +81,7 @@ export function NavProvider({ children }: { children: ReactNode }) {
     setRoute(to);
   }, []);
   const back = useCallback(() => {
-    setRoute(before.current.pop() ?? { page: "meetings" });
+    setRoute(before.current.pop() ?? { page: "home" });
   }, []);
   const leave = useCallback(() => {
     while (before.current[before.current.length - 1]?.page === "settings") before.current.pop();

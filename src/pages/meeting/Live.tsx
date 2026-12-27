@@ -96,7 +96,7 @@ function useWaiting(written: number): Stretch[] {
 
 export function LiveWords({ m, scroll }: { m: Meeting; scroll: RefObject<HTMLDivElement | null> }) {
   const paused = useNow((n) => !!n?.paused);
-  const call = m.kind === "computer";
+  const call = useNow((n) => !!n?.call && !n.company);
   const cast = useMemo(() => castIn(m), [m.speakers]);
   const waiting = useWaiting(m.written);
   const shown = waiting.slice(-ROWS);
@@ -173,7 +173,7 @@ export function LiveWords({ m, scroll }: { m: Meeting; scroll: RefObject<HTMLDiv
         ),
       )}
       {shown.map((s, i) => {
-        const c = s.mine ? YOU : { ...SOMEONE, name: call && !m.company ? "Someone else" : "Someone" };
+        const c = s.mine ? YOU : { ...SOMEONE, name: call ? "Someone else" : "Someone" };
         return rowOf(`s${s.from}`, c, s.from, <Waits s={s} last={i === shown.length - 1} faint={i === 0 && waiting.length > ROWS} />, i === shown.length - 1);
       })}
     </div>
@@ -181,10 +181,12 @@ export function LiveWords({ m, scroll }: { m: Meeting; scroll: RefObject<HTMLDiv
 }
 
 /** The bar at the foot: where it plays afterwards, it listens now. */
-export function Recorder({ m }: { m: Meeting }) {
+export function Recorder() {
   const { stop, busy } = useRecording();
   const paused = useNow((n) => !!n?.paused);
   const muted = useNow((n) => !!n?.muted);
+  // Around a table nobody can only listen.
+  const mutes = useNow((n) => !!n && (n.call || n.muted));
   const secs = useNow((n) => Math.floor(n?.secs ?? 0));
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -217,7 +219,7 @@ export function Recorder({ m }: { m: Meeting }) {
         <canvas ref={canvas} />
       </div>
       <span className="time now">{clock(secs)}</span>
-      {m.kind === "computer" && (
+      {mutes && (
         <Tells text={muted ? "Your microphone is off" : "Turn your microphone off"} at="above">
           <button type="button" className={cx("icon mutes", muted && "off")} aria-label={muted ? "Turn your microphone on" : "Turn your microphone off"} aria-pressed={muted} onClick={() => meetings.mute(!muted).catch(failed)}>
             {muted ? <MicOff /> : <Mic />}
