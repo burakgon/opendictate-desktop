@@ -39,7 +39,7 @@ function Waits({ s, last, faint }: { s: Stretch; last: boolean; faint: boolean }
     const draw = () => {
       const el = box.current;
       if (!el) return;
-      const long = ((s.to - s.from) * PACE) / Math.max(20, el.clientWidth / WIDE);
+      const long = ((s.to - s.from) * PACE) / Math.max(20, el.parentElement!.clientWidth / WIDE);
       // Two or three letters don't begin a new line.
       setN(Math.max(1, Math.ceil(long - 0.12)));
       const speaks = last && takes() - s.to < 0.6;
@@ -54,7 +54,7 @@ function Waits({ s, last, faint }: { s: Stretch; last: boolean; faint: boolean }
     return last ? every(draw) : undefined;
   }, [s, last, skips, n]);
   return (
-    <p ref={box} className={cx("waits", (skips > 0 || faint) && "more")} aria-hidden="true">
+    <p ref={box} className={cx("waits", (skips > 0 || faint) && "fades")} aria-hidden="true">
       {Array.from({ length: n - skips }, (_, i) => (
         <i key={i + skips} style={{ "--i": i } as CSSProperties} />
       ))}

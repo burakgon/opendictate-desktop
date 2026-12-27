@@ -1,53 +1,37 @@
-//! What the main window is made of. The page draws nothing behind its sidebar: the system's own
-//! material lies there, under the web view, and lets the desktop shine through. Controls on the
-//! page are of real glass where macOS has it (`-apple-visual-effect` in src/styles/window.css).
+//! What is under the page of the main window. The page covers all of it, so this is only seen until the page is there,
+//! and beside it while the window grows.
 
-use std::ffi::c_void;
+use std::{ffi::c_void, ptr::NonNull};
 
-use objc2::{rc::Retained, sel, MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSColor, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
-    NSWindowOrderingMode,
-};
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSNumber, NSObjectNSKeyValueCoding, NSObjectProtocol, NSString};
+use block2::RcBlock;
+use objc2::{rc::Retained, MainThreadMarker};
+use objc2_app_kit::{NSAppearance, NSColor, NSView};
+use objc2_foundation::{NSNumber, NSObjectNSKeyValueCoding, NSString};
 use objc2_web_kit::WKWebViewConfiguration;
 
-/// As wide as `.side` in src/styles/window.css.
-const SIDEBAR: f64 = 268.0;
-
-/// A web view that shows what is under it, and may draw with the system's glass.
+/// A web view that shows what is under it as long as it has no page, instead of a white sheet.
 pub fn see_through(mtm: MainThreadMarker) -> Retained<WKWebViewConfiguration> {
-    // SAFETY: these take a boolean. Neither is documented: the first is what Tauri itself sets for
-    // a transparent window, the second is only set where there is such a thing. Without it the page
-    // draws its glass on its own.
+    // SAFETY: it takes a boolean. It isn't documented, but it is what Tauri itself sets for a transparent window.
     unsafe {
         let config = WKWebViewConfiguration::new(mtm);
         config.setValue_forKey(Some(&NSNumber::new_bool(false)), &NSString::from_str("drawsBackground"));
-        let preferences = config.preferences();
-        if preferences.respondsToSelector(sel!(_setUseSystemAppearance:)) {
-            preferences.setValue_forKey(Some(&NSNumber::new_bool(true)), &NSString::from_str("useSystemAppearance"));
-        }
         config
     }
 }
 
-/// Puts the material of sidebars under the web view. `web` is a WKWebView in its window.
-pub fn lay_sidebar(web: *mut c_void) {
-    let Some(mtm) = MainThreadMarker::new() else { return };
+/// Gives the window the ground of its page: `--night` in src/styles/colours.css. `web` is a WKWebView in its window.
+pub fn lay_ground(web: *mut c_void) {
     // SAFETY: the caller has just been given it by Tauri, on the main thread.
     let web: &NSView = unsafe { &*web.cast() };
-    let (Some(under), Some(window)) = (unsafe { web.superview() }, web.window()) else { return };
-    let height = under.bounds().size.height;
-    let side = NSVisualEffectView::initWithFrame(
-        NSVisualEffectView::alloc(mtm),
-        CGRect::new(CGPoint::ZERO, CGSize::new(SIDEBAR, height)),
-    );
-    side.setMaterial(NSVisualEffectMaterial::Sidebar);
-    side.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-    side.setState(NSVisualEffectState::FollowsWindowActiveState);
-    side.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable | NSAutoresizingMaskOptions::ViewMaxXMargin);
-    under.addSubview_positioned_relativeTo(&side, NSWindowOrderingMode::Below, Some(web));
-    // Next to it, until the page is there: about the colour of its paper.
-    window.setBackgroundColor(Some(&NSColor::textBackgroundColor()));
+    let Some(window) = web.window() else { return };
+    let night = RcBlock::new(|look: NonNull<NSAppearance>| {
+        // SAFETY: AppKit hands over the appearance it is about to draw with.
+        let dark = unsafe { look.as_ref() }.name().to_string().contains("Dark");
+        let grey = if dark { 10.0 } else { 218.0 } / 255.0;
+        let colour = Retained::autorelease_ptr(NSColor::colorWithSRGBRed_green_blue_alpha(grey, grey, grey, 1.0));
+        NonNull::new(colour).expect("a colour")
+    });
+    // SAFETY: it always returns a colour.
+    let ground = unsafe { NSColor::colorWithName_dynamicProvider(None, &night) };
+    window.setBackgroundColor(Some(&ground));
 }

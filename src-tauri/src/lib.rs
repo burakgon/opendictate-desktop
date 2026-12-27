@@ -277,6 +277,10 @@ pub fn run() {
         .on_menu_event(|app, event| tray::on_menu(app, event.id.as_ref()))
         .on_window_event(|window, event| {
             if window.label() == tray::MAIN_WINDOW {
+                #[cfg(windows)]
+                if let (WindowEvent::ThemeChanged(_), Some(w)) = (event, tauri::Manager::get_webview_window(window, tray::MAIN_WINDOW)) {
+                    tray::lay_ground(&w);
+                }
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     // Hide instead of destroying: WebKitGTK keeps a destroyed view's web process
                     // alive, so re-creating the window each time would leak memory. (On macOS it
