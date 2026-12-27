@@ -57,7 +57,13 @@ pub fn on_news(app: &AppHandle, news: &News) {
         (m.quiet_minutes, m.llm.is_nobody())
     };
     let notice = match news {
-        News::Started(_) => Notice { text: "Recording the meeting".into(), recording: true, ..Default::default() },
+        News::Started(id) => Notice {
+            text: "Recording".into(),
+            detail: Some("Let everyone know.".into()),
+            recording: true,
+            act: Some(Act::Show(format!("meeting/{id}"))),
+            ..Default::default()
+        },
         News::Stopped(_, Why::Asked) => Notice { text: "Meeting recorded".into(), detail: Some(if nobody { "It is written down in a moment." } else { "The summary follows in a moment." }.into()), ..Default::default() },
         News::Heard(id) => Notice { text: "The meeting is written down".into(), act: Some(Act::Show(format!("meeting/{id}"))), ..Default::default() },
         News::Stopped(_, Why::Quiet) => {

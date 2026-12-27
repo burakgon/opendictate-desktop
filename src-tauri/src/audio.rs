@@ -7,7 +7,7 @@ use std::{
         mpsc, Arc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{anyhow, Context, Result};
@@ -16,6 +16,8 @@ use cpal::{
     SampleFormat, SizedSample,
 };
 use parking_lot::Mutex;
+
+use crate::ear::{Ear, Hearing};
 
 pub const TARGET_RATE: u32 = 16_000;
 
@@ -45,11 +47,31 @@ pub struct Recorder {
     active: Mutex<Option<Active>>,
     /// Latest RMS level (f32 bits), polled by the UI.
     pub level: Arc<AtomicU32>,
+    /// The same in more detail, for the strip.
+    pub ear: Arc<Ear>,
+}
+
+/// Where a recording tells how loud it is.
+#[derive(Clone)]
+struct Meter {
+    level: Arc<AtomicU32>,
+    ear: Arc<Ear>,
+}
+
+impl Meter {
+    fn rest(&self) {
+        self.level.store(0f32.to_bits(), Ordering::Relaxed);
+        self.ear.rest();
+    }
 }
 
 impl Recorder {
     pub fn new() -> Self {
-        Self { active: Mutex::new(None), level: Arc::new(AtomicU32::new(0)) }
+        Self { active: Mutex::new(None), level: Arc::default(), ear: Arc::default() }
+    }
+
+    fn meter(&self) -> Meter {
+        Meter { level: self.level.clone(), ear: self.ear.clone() }
     }
 
     pub fn is_recording(&self) -> bool {
@@ -68,15 +90,15 @@ impl Recorder {
         }
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
-        let level = self.level.clone();
-        level.store(0f32.to_bits(), Ordering::Relaxed);
+        let meter = self.meter();
+        meter.rest();
         let device_name = device_name.to_string();
 
         // Testing aid: replay a WAV file instead of opening the microphone at all.
         if let Some(path) = test_audio() {
             let thread = thread::Builder::new()
                 .name("od-capture".into())
-                .spawn(move || replay_thread(&path, level, stop_rx, ready_tx))
+                .spawn(move || replay_thread(&path, meter, stop_rx, ready_tx))
                 .context("could not spawn the capture thread")?;
             let _ = ready_rx.recv();
             *guard = Some(Active { stop_tx, thread });
@@ -85,7 +107,7 @@ impl Recorder {
 
         let thread = thread::Builder::new()
             .name("od-capture".into())
-            .spawn(move || capture_thread(&device_name, level, stop_rx, ready_tx))
+            .spawn(move || capture_thread(&device_name, meter, stop_rx, ready_tx))
             .context("could not spawn the capture thread")?;
 
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
@@ -109,7 +131,7 @@ impl Recorder {
         let active = self.active.lock().take().ok_or_else(|| anyhow!("not recording"))?;
         let _ = active.stop_tx.send(());
         let captured = active.thread.join().map_err(|_| anyhow!("capture thread panicked"))??;
-        self.level.store(0f32.to_bits(), Ordering::Relaxed);
+        self.meter().rest();
         Ok(captured)
     }
 
@@ -119,7 +141,7 @@ impl Recorder {
             let _ = active.stop_tx.send(());
             let _ = active.thread.join();
         }
-        self.level.store(0f32.to_bits(), Ordering::Relaxed);
+        self.meter().rest();
     }
 }
 
@@ -129,15 +151,23 @@ pub fn test_audio() -> Option<String> {
 }
 
 /// Plays back a WAV file's levels in real time, as if it were being recorded.
-fn replay_thread(path: &str, level: Arc<AtomicU32>, stop_rx: mpsc::Receiver<()>, ready_tx: mpsc::Sender<Result<()>>) -> Result<Captured> {
+fn replay_thread(path: &str, meter: Meter, stop_rx: mpsc::Receiver<()>, ready_tx: mpsc::Sender<Result<()>>) -> Result<Captured> {
     let captured = std::fs::read(path).map_err(anyhow::Error::from).and_then(|b| decode_wav(&b));
     let _ = ready_tx.send(Ok(()));
     let captured = captured?;
-    let window = (captured.sample_rate / 30).max(1) as usize;
-    let mut chunks = captured.samples.chunks(window);
-    while let Err(mpsc::RecvTimeoutError::Timeout) = stop_rx.recv_timeout(Duration::from_millis(33)) {
-        let rms = chunks.next().map(|c| (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt()).unwrap_or(0.0);
-        level.store(rms.to_bits(), Ordering::Relaxed);
+    let (all, rate) = (&captured.samples, captured.sample_rate);
+    let mut hearing = Hearing::new(meter.ear.clone(), rate);
+    let began = Instant::now();
+    let mut done = 0;
+    while let Err(mpsc::RecvTimeoutError::Timeout) = stop_rx.recv_timeout(Duration::from_millis(10)) {
+        let due = (began.elapsed().as_secs_f64() * f64::from(rate)) as usize;
+        // After the end there is nothing but silence.
+        let mut part = all[done.min(all.len())..due.min(all.len())].to_vec();
+        part.resize(due - done, 0.0);
+        done = due;
+        hearing.push(&part);
+        let rms = (part.iter().map(|v| v * v).sum::<f32>() / part.len().max(1) as f32).sqrt();
+        meter.level.store(rms.to_bits(), Ordering::Relaxed);
     }
     Ok(captured)
 }
@@ -241,7 +271,7 @@ where
 
 fn capture_thread(
     device_name: &str,
-    level: Arc<AtomicU32>,
+    meter: Meter,
     stop_rx: mpsc::Receiver<()>,
     ready_tx: mpsc::Sender<Result<()>>,
 ) -> Result<Captured> {
@@ -254,13 +284,15 @@ fn capture_thread(
         let window = (sample_rate / 30).max(1) as usize;
         let (mut sum, mut count) = (0f32, 0usize);
         let into = buffer.clone();
+        let mut hearing = Hearing::new(meter.ear.clone(), sample_rate);
         let deliver = move |mono: &[f32]| {
             into.lock().extend_from_slice(mono);
+            hearing.push(mono);
             for v in mono {
                 sum += v * v;
                 count += 1;
                 if count >= window {
-                    level.store((sum / count as f32).sqrt().to_bits(), Ordering::Relaxed);
+                    meter.level.store((sum / count as f32).sqrt().to_bits(), Ordering::Relaxed);
                     (sum, count) = (0.0, 0);
                 }
             }

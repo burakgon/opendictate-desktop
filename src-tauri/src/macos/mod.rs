@@ -6,6 +6,7 @@
 //! layout for ⌘V, a clipboard that is restored with all of its formats - and it keeps the
 //! background footprint small.
 
+pub mod caret;
 pub mod ffi;
 pub mod keys;
 pub mod overlay;

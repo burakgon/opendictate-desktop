@@ -27,6 +27,10 @@ pub type CGEventTapCallBack =
 pub type AXUIElementRef = *const c_void;
 pub type AXError = i32;
 pub const kAXErrorSuccess: AXError = 0;
+pub const kAXValueTypeCGPoint: u32 = 1;
+pub const kAXValueTypeCGSize: u32 = 2;
+pub const kAXValueTypeCGRect: u32 = 3;
+pub const kAXValueTypeCFRange: u32 = 4;
 
 // Event taps and posting.
 pub const kCGHIDEventTap: u32 = 0;
@@ -101,13 +105,23 @@ extern "C" {
     pub static kAXTrustedCheckOptionPrompt: CFStringRef;
     pub fn AXUIElementCreateSystemWide() -> AXUIElementRef;
     pub fn AXUIElementCopyAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: *mut CFTypeRef) -> AXError;
+    pub fn AXUIElementCopyParameterizedAttributeValue(
+        element: AXUIElementRef,
+        attribute: CFStringRef,
+        parameter: CFTypeRef,
+        value: *mut CFTypeRef,
+    ) -> AXError;
     pub fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, timeout_seconds: f32) -> AXError;
+    pub fn AXValueCreate(kind: u32, value: *const c_void) -> CFTypeRef;
+    pub fn AXValueGetValue(value: CFTypeRef, kind: u32, into: *mut c_void) -> bool;
+    pub fn AXValueGetTypeID() -> CFTypeID;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     pub fn CFRelease(cf: CFTypeRef);
     pub fn CFGetTypeID(cf: CFTypeRef) -> CFTypeID;
+    pub fn CFEqual(a: CFTypeRef, b: CFTypeRef) -> bool;
     pub fn CFStringGetTypeID() -> CFTypeID;
     pub fn CFDataGetBytePtr(data: CFDataRef) -> *const u8;
     pub fn CFMachPortCreateRunLoopSource(allocator: CFTypeRef, port: CFMachPortRef, order: isize) -> CFRunLoopSourceRef;
