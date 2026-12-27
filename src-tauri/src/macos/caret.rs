@@ -97,10 +97,20 @@ pub fn wake() {
 
 /// A text on the screen.
 pub struct Found {
+    field: Cf,
+    first: isize,
     /// Counted as macOS counts for this, from the top left of the first screen.
     pub lines: Vec<CGRect>,
-    /// Whether what is behind it is light. Not every app tells.
-    pub day: Option<bool>,
+}
+
+impl Found {
+    /// Whether what is behind it is light. Not every app tells, and it can take a while: a quarter of a
+    /// second for the first one that is asked after a Mac was started.
+    pub fn is_by_day(&self) -> Option<bool> {
+        let day = autoreleasepool(|_| colour(&self.field, self.first)).as_deref().and_then(is_dark);
+        log::debug!("the text is on something light: {day:?}");
+        day
+    }
 }
 
 /// Looks for `text`, which was just typed. `None`, if the app doesn't tell, or if it isn't there.
@@ -110,8 +120,8 @@ pub fn find(text: &str) -> Option<Found> {
     }
     let began = Instant::now();
     loop {
-        if let Some(found) = autoreleasepool(|_| look(&focused()?, text)) {
-            log::debug!("the text is in {} lines, by day: {:?}, found after {} ms", found.lines.len(), found.day, began.elapsed().as_millis());
+        if let Some(found) = autoreleasepool(|_| look(focused()?, text)) {
+            log::debug!("the text is in {} lines, found after {} ms", found.lines.len(), began.elapsed().as_millis());
             return Some(found);
         }
         if began.elapsed() > WAITS {
@@ -122,15 +132,15 @@ pub fn find(text: &str) -> Option<Found> {
     }
 }
 
-fn look(field: &Cf, text: &str) -> Option<Found> {
-    let end = cursor(field)?.start;
+fn look(field: Cf, text: &str) -> Option<Found> {
+    let end = cursor(&field)?.start;
     let from = (end - text.encode_utf16().count() as isize - ROOM).max(0);
-    let (first, last) = place(&string(field, from, end - from)?, text)?;
+    let (first, last) = place(&string(&field, from, end - from)?, text)?;
     let (first, long) = (from + first, last - first + 1);
-    let (a, z) = (bounds(field, first, 1)?, bounds(field, first + long - 1, 1)?);
-    let frame = frame(field);
-    let lines = between(a, z, bounds(field, first, long), frame).into_iter().filter(|r| seen(frame.as_ref(), r)).collect();
-    Some(Found { lines, day: colour(field, first).as_deref().and_then(is_dark) })
+    let (a, z) = (bounds(&field, first, 1)?, bounds(&field, first + long - 1, 1)?);
+    let frame = frame(&field);
+    let lines = between(a, z, bounds(&field, first, long), frame).into_iter().filter(|r| seen(frame.as_ref(), r)).collect();
+    Some(Found { field, first, lines })
 }
 
 /// Where the first letter of `text` is in what is before the cursor, and its last one, in UTF-16

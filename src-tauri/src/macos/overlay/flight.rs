@@ -9,6 +9,8 @@ const COMES: f32 = 0.38;
 const LATER: f32 = 0.34;
 /// How quick they are when they reach the text, points in a second.
 const PACE: f32 = 1700.0;
+/// Seconds they need to take on most of another colour.
+const TURNS: f32 = 0.05;
 const STEPS: usize = 72;
 
 /// Counted from the top left of the picture.
@@ -40,8 +42,9 @@ pub struct Flight {
     lines: Vec<Rect>,
     /// How far the screen goes to the right.
     wide: f32,
-    /// The threads in front, and those behind.
+    /// The threads in front, what they turn into, and those behind.
     near: [f32; 3],
+    turns: [f32; 3],
     far: [f32; 3],
     pub knots: Vec<Knot>,
     pub strips: Vec<(usize, usize)>,
@@ -53,12 +56,25 @@ fn sines(i: usize, each: f32, from: f32) -> f32 {
 
 impl Flight {
     pub fn new(lines: Vec<Rect>, wide: f32, near: [f32; 3], far: [f32; 3]) -> Self {
-        Self { t: 0.0, lines, wide, near, far, knots: vec![], strips: vec![] }
+        Self { t: 0.0, lines, wide, near, turns: near, far, knots: vec![], strips: vec![] }
+    }
+
+    /// The threads in front get another colour: at once when they haven't been seen yet, otherwise on
+    /// their way.
+    pub fn turn(&mut self, near: [f32; 3]) {
+        self.turns = near;
+        if self.t == 0.0 {
+            self.near = near;
+        }
     }
 
     /// Whether there is still something to be seen. `a` is where the moon is.
     pub fn step(&mut self, dt: f32, (ax, ay): (f32, f32)) -> bool {
         self.t += dt;
+        let k = 1.0 - (-dt / TURNS).exp();
+        for (is, to) in self.near.iter_mut().zip(self.turns) {
+            *is += (to - *is) * k;
+        }
         self.knots.clear();
         self.strips.clear();
         let Some(first) = self.lines.first().copied() else { return false };
@@ -217,5 +233,21 @@ mod tests {
         }
         assert!(steps > 40 && nearest < 12.0, "{steps} {nearest}");
         assert!(!Flight::new(vec![], 1440.0, [1.0; 3], [1.0; 3]).step(0.01, (0.0, 0.0)));
+    }
+
+    #[test]
+    fn it_turns_on_its_way() {
+        let (white, blue) = ([1.0; 3], [0.1, 0.4, 0.8]);
+        let mut f = Flight::new(vec![Rect { x: 300.0, y: 200.0, w: 400.0, h: 18.0 }], 1440.0, white, white);
+        f.turn(blue);
+        assert_eq!(f.near, blue, "nobody has seen it yet");
+        f.step(1.0 / 60.0, (720.0, 820.0));
+        f.turn(white);
+        f.step(1.0 / 60.0, (720.0, 820.0));
+        assert!(f.near[0] > 0.2 && f.near[0] < 0.6, "it jumps: {:?}", f.near);
+        for _ in 0..15 {
+            f.step(1.0 / 60.0, (720.0, 820.0));
+        }
+        assert!(f.near.iter().all(|c| *c > 0.98), "{:?}", f.near);
     }
 }
