@@ -70,7 +70,12 @@ pub struct Update {
     pub trouble: Option<String>,
     /// This version is new here, and nobody has looked at what is new in it.
     pub news: bool,
+    /// The version that was here before the news. It is told for as long as this one runs.
+    pub since: Option<String>,
 }
+
+/// The last version that took no note of having run.
+const SILENT: &str = "0.5.3";
 
 /// The version that brought the icon there is now.
 #[cfg(any(target_os = "windows", test))]
@@ -85,6 +90,8 @@ struct Kept {
     checked: Option<u64>,
     /// The version whose news nobody has looked at.
     news: Option<String>,
+    /// The version that ran before there was any.
+    since: Option<String>,
     back: Option<Back>,
 }
 
@@ -113,15 +120,23 @@ impl Kept {
         let back = self.back.take().filter(|b| now.abs_diff(b.at) < SOON);
         let newer = match &self.ran {
             Some(ran) => is_newer(version, ran),
-            // Before 0.6 nobody took note of it.
             None => known,
         };
         if newer {
+            // What nobody has looked at is still new when another version follows.
+            if self.news.is_none() {
+                self.since = self.ran.take();
+            }
             self.news = Some(version.into());
         }
         self.news = self.news.filter(|v| v == version);
         self.ran = Some(version.into());
         (self, back)
+    }
+
+    /// Whatever came after this version is new here.
+    fn new_since(&self) -> Option<String> {
+        self.news.as_ref().map(|_| self.since.clone().unwrap_or_else(|| SILENT.into()))
     }
 }
 
@@ -161,6 +176,7 @@ impl Updates {
             checked: kept.checked,
             trouble: None,
             news: kept.news.is_some(),
+            since: kept.new_since(),
         };
         let this = Self {
             app: app.clone(),
@@ -664,6 +680,25 @@ mod tests {
         assert_eq!(from_before.begin("0.6.1", true, 0).0.news.as_deref(), Some("0.6.1"));
         // Going back isn't.
         assert_eq!(seen.begin("0.5.0", true, 0).0.news, None);
+    }
+
+    #[test]
+    fn nothing_that_was_skipped_is_missed() {
+        let next = |kept: &Kept, version: &str| kept.clone().begin(version, true, 0).0;
+        let look = |kept: Kept| Kept { news: None, ..kept };
+        // Right from a version that took no note of itself, over the one that brought the most.
+        let skipped = next(&Kept::default(), "0.6.1");
+        assert_eq!(skipped.new_since().as_deref(), Some("0.5.3"));
+        // It says so until somebody has looked, and then only what comes next is new.
+        assert_eq!(next(&skipped, "0.6.1").new_since().as_deref(), Some("0.5.3"));
+        assert_eq!(look(skipped.clone()).new_since(), None);
+        assert_eq!(next(&look(skipped), "0.7.0").new_since().as_deref(), Some("0.6.1"));
+        // 0.6.0 didn't write down what came before it. Whoever hasn't looked at its news misses nothing either.
+        let written = |text| serde_json::from_str::<Kept>(text).unwrap();
+        assert_eq!(next(&written(r#"{"ran":"0.6.0","news":"0.6.0"}"#), "0.6.1").new_since().as_deref(), Some("0.5.3"));
+        assert_eq!(next(&written(r#"{"ran":"0.6.0","news":null}"#), "0.6.1").new_since().as_deref(), Some("0.6.0"));
+        // Nothing is new to somebody who starts for the first time.
+        assert_eq!(Kept::default().begin("0.6.1", false, 0).0.new_since(), None);
     }
 
     #[test]

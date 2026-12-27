@@ -218,6 +218,8 @@ export interface Update {
   trouble: string | null;
   /** This version is new here, and nobody has looked at what is new in it. */
   news: boolean;
+  /** The version that was here before the news, for as long as this one runs. */
+  since: string | null;
 }
 
 // Meetings (src-tauri/src/meetings) ----------------------------------------------------------
