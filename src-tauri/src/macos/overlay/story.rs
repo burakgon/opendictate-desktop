@@ -49,7 +49,7 @@ impl Note {
     }
 
     /// What a status has to say, if it does.
-    fn of(s: &Status) -> Option<Self> {
+    pub fn of(s: &Status) -> Option<Self> {
         let line = |t: &Option<String>| t.as_deref().unwrap_or_default().replace('\n', " ").trim().to_string();
         let title = line(&s.message);
         Some(match s.phase {
@@ -220,6 +220,11 @@ impl Story {
                             self.next.push_back(Next::Right(s.words.clone()));
                         }
                     }
+                    if self.next.is_empty() {
+                        // Nothing was put right. The words stay for as long as that would have taken.
+                        self.until = self.until.max(self.now + f64::from(TURNS));
+                    }
+                    self.note = None;
                     self.typed = true;
                     self.next.push_back(Next::Go);
                 }
@@ -237,6 +242,10 @@ impl Story {
                     return;
                 }
                 self.fresh(s.session);
+                if s.phase == "cancelled" {
+                    // What was said before that may still be on its way.
+                    self.session = 0;
+                }
                 self.says(note);
             }
         }
@@ -253,15 +262,18 @@ impl Story {
     /// It should go. If the text has just been typed, it goes when all is told.
     pub fn hide(&mut self) {
         if self.telling() && !self.next.is_empty() {
+            if !matches!(self.next.back(), Some(Next::Leave)) {
+                self.next.push_back(Next::Leave);
+            }
             return;
         }
-        self.next.clear();
-        self.voice.leave();
+        self.away();
     }
 
     /// It goes, whatever is being told.
     pub fn away(&mut self) {
         self.next.clear();
+        self.measure = false;
         self.voice.leave();
     }
 
@@ -277,7 +289,7 @@ impl Story {
     pub fn step(&mut self, dt: f32, heard: Heard, sheet: &mut dyn FnMut(&str) -> Glyphs) -> Option<Cue> {
         self.now += f64::from(dt);
         self.voice.step(dt, heard);
-        if self.measure {
+        if self.measure && self.note.is_some() {
             return Some(Cue::Measure);
         }
         if !self.voice.there() {
@@ -494,6 +506,70 @@ mod tests {
         assert_eq!((note.mood, note.does.map(|d| d.0)), (Mood::Fails, Some("Open")));
         p.story.hide();
         p.run(1.0);
+        assert!(!p.story.voice.there());
+    }
+
+    #[test]
+    fn a_shortcut_with_its_key_does_no_harm() {
+        let cancelled = |n| status("cancelled", n, |s| s.message = Some("Cancelled".into()));
+        let all = [Doing::Listen, Doing::Write, Doing::Words, Doing::Goes, Doing::Done];
+        let mut p = Played::new();
+        // Nothing is seen of the strip, so nothing moves in it.
+        p.story.tell(&cancelled(1));
+        p.story.hide();
+        p.story.tell(&status("recording", 2, |_| {}));
+        p.run(1.0);
+        // It was held for longer: the strip is there, and goes without a word.
+        p.story.tell(&cancelled(2));
+        p.story.hide();
+        p.run(1.0);
+        assert!(!p.story.voice.there() && p.story.note.is_none());
+        assert_eq!(p.order(), [Doing::Listen]);
+        p.seen.clear();
+        p.story.tell(&status("recording", 3, |_| {}));
+        p.run(1.0);
+        p.story.tell(&step("transcribing", 3, vec![]));
+        p.story.tell(&step("inserting", 3, crate::words::said("one two")));
+        p.story.tell(&status("done", 3, |s| s.message = Some("Inserted".into())));
+        p.run(4.0);
+        assert_eq!(p.order(), all);
+        assert!(!p.story.voice.there());
+    }
+
+    #[test]
+    fn what_was_said_before_is_not_cancelled() {
+        let mut p = Played::new();
+        p.story.tell(&status("recording", 1, |_| {}));
+        p.run(1.0);
+        p.story.tell(&step("transcribing", 1, vec![]));
+        p.run(0.2);
+        p.story.tell(&status("recording", 2, |_| {}));
+        p.run(0.5);
+        p.story.tell(&status("cancelled", 2, |s| s.message = Some("Cancelled".into())));
+        p.run(0.5);
+        p.story.tell(&step("inserting", 1, crate::words::said("one two")));
+        assert_eq!(p.story.note, None);
+        p.story.tell(&status("done", 1, |s| s.message = Some("Inserted".into())));
+        p.run(4.0);
+        assert_eq!(p.order(), [Doing::Listen, Doing::Write, Doing::Listen, Doing::Note, Doing::Words, Doing::Goes, Doing::Done]);
+        assert_eq!(p.flew, 1);
+        assert!(!p.story.voice.there());
+    }
+
+    #[test]
+    fn a_notice_goes_although_it_had_to_wait() {
+        let mut p = Played::new();
+        p.story.tell(&step("transcribing", 1, vec![]));
+        p.story.tell(&step("inserting", 1, crate::words::said("one two")));
+        p.story.tell(&status("done", 1, |s| s.message = Some("Inserted".into())));
+        p.run(0.3);
+        p.story.tell(&status("notice", 2, |s| s.message = Some("The summary is ready".into())));
+        p.run(0.2);
+        // Its time is over before it has been seen.
+        p.story.hide();
+        p.run(6.0);
+        assert_eq!(p.order(), [Doing::Write, Doing::Words, Doing::Goes, Doing::Done, Doing::Note]);
+        assert!(p.secs(Doing::Note) > 1.8);
         assert!(!p.story.voice.there());
     }
 

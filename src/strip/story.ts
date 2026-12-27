@@ -148,6 +148,9 @@ export class Story {
       }
       known(s.words);
       if (s.words.some((w) => w.said !== w.typed)) this.next.push({ does: "right", all: s.words });
+      // Nothing was put right. The words stay for as long as that would have taken.
+      if (!this.next.length) this.until = Math.max(this.until, this.now + TURNS);
+      this.note = null;
       this.typed = true;
       this.next.push({ does: "go" });
       return;
@@ -164,13 +167,19 @@ export class Story {
       return;
     }
     this.fresh(s.session);
+    // What was said before that may still be on its way.
+    if (s.phase === "cancelled") this.session = 0;
     this.says(note);
   }
 
   /** It should go. If the text has just been typed, it goes when all is told. */
   hide() {
-    if (this.telling && this.next.length) return;
+    if (this.telling && this.next.length) {
+      if (this.next[this.next.length - 1].does !== "leave") this.next.push({ does: "leave" });
+      return;
+    }
     this.next = [];
+    this.measure = false;
     this.voice.leave();
   }
 
@@ -184,7 +193,7 @@ export class Story {
   step(dt: number, heard: Heard, sheet: (word: string) => Glyphs): "measure" | null {
     this.now += dt;
     this.voice.step(dt, heard);
-    if (this.measure) return "measure";
+    if (this.measure && this.note) return "measure";
     if (!this.voice.there) this.note = null;
     if (this.now < this.until) return null;
     const next = this.next.shift();
