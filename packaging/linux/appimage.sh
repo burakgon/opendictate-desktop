@@ -100,12 +100,17 @@ done
 
 say "what nearly every computer has"
 # Its own are the better ones. Each of these is in a folder of its own, so that AppRun can take those that are missing.
-# (libGLESv2 is only asked for when WebKit draws, and only hands on what it is told to the graphics driver.)
-for name in libGLESv2.so.2 libasound.so.2 libcom_err.so.2 libexpat.so.1 libfontconfig.so.1 libfreetype.so.6 libfribidi.so.0 libgmp.so.10 libgpg-error.so.0 libharfbuzz.so.0 libz.so.1; do
+for name in libasound.so.2 libcom_err.so.2 libexpat.so.1 libfontconfig.so.1 libfreetype.so.6 libfribidi.so.0 libgmp.so.10 libgpg-error.so.0 libharfbuzz.so.0 libz.so.1; do
   if [[ -e "$lib/$name" ]]; then continue; fi
   mkdir -p "$lib/spare/$name"
   bring "$(ldconfig -p | awk -v n="$name" '$1 == n && /x86-64/ && !p { p = $NF } END { print p }')" "$lib/spare/$name/"
 done
+# WebKit draws with libGLESv2, which only works with the rest of the graphics libraries when it is of their very version.
+# So this one is empty and says that everything is in libGL, which every computer has and which knows the same functions.
+gles=$lib/spare/libGLESv2.so.2/libGLESv2.so.2
+mkdir -p "$(dirname "$gles")"
+cc -shared -nostdlib -Wl,-soname,libGLESv2.so.2 -o "$gles" -x c /dev/null
+patchelf --add-needed libGL.so.1 "$gles"
 
 say "who made them, and under which licence"
 # Tauri has done that for what it brings along.
