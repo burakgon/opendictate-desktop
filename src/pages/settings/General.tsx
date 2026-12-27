@@ -1,4 +1,3 @@
-import { disable as disableAutostart, enable as enableAutostart, isEnabled as autostartEnabled } from "@tauri-apps/plugin-autostart";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { arrows, Toggle } from "../../components/controls";
@@ -70,8 +69,20 @@ function Looks() {
 /** The system knows that, not the settings. */
 function AtLogin() {
   const [on, setOn] = useState<boolean | null>(null);
-  useEffect(() => void autostartEnabled().then(setOn, () => setOn(false)), []);
-  const set = (v: boolean) => (v ? enableAutostart() : disableAutostart()).then(() => setOn(v), failed);
+  useEffect(() => {
+    const ask = () => void api.atLogin().then(setOn, () => setOn(false));
+    ask();
+    // It can be changed there too.
+    addEventListener("focus", ask);
+    return () => removeEventListener("focus", ask);
+  }, []);
+  const set = (v: boolean) => {
+    setOn(v);
+    api.setAtLogin(v).catch((e) => {
+      setOn(!v);
+      failed(e);
+    });
+  };
   return <Toggle name="Open at login" hint="In the background, ready for you to speak." on={!!on} disabled={on === null} set={set} />;
 }
 

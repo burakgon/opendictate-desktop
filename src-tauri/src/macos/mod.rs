@@ -9,6 +9,7 @@
 pub mod caret;
 pub mod ffi;
 pub mod keys;
+pub mod login;
 pub mod overlay;
 pub mod pasteboard;
 pub mod permissions;

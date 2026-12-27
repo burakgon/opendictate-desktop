@@ -469,6 +469,9 @@ export const api = {
   /** macOS: opens System Settings → Privacy & Security at the given pane. */
   openPrivacySettings: (pane: "accessibility" | "microphone" | "input_monitoring" | "system_audio") =>
     invoke<void>("open_privacy_settings", { pane }),
+  /** Whether OpenDictate opens when somebody logs in. The system knows that, not the settings. */
+  atLogin: () => invoke<boolean>("at_login"),
+  setAtLogin: (on: boolean) => invoke<void>("set_at_login", { on }),
   /** A question of the system's own kind. */
   confirm: (title: string, text: string, yes: string) => invoke<boolean>("confirm", { title, text, yes }),
   pickFolder: (start: string) => invoke<string | null>("pick_folder", { start }),

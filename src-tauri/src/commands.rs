@@ -473,6 +473,17 @@ pub fn open_privacy_settings(pane: String) -> R<()> {
     platform::open_privacy_settings(&pane).map_err(|e| format!("{e:#}"))
 }
 
+/// Whether OpenDictate opens when somebody logs in. The system knows that, not the settings.
+#[tauri::command(async)]
+pub fn at_login(app: AppHandle) -> bool {
+    crate::login::is_on(&app)
+}
+
+#[tauri::command(async)]
+pub fn set_at_login(app: AppHandle, on: bool) -> R<()> {
+    crate::login::turn(&app, on).map_err(|e| format!("{e:#}"))
+}
+
 #[tauri::command]
 pub fn open_shortcut_settings() -> R<()> {
     platform::open_shortcut_settings().map_err(|e| format!("{e:#}"))
