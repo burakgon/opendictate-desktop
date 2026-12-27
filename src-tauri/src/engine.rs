@@ -1056,24 +1056,17 @@ impl Engine {
         turn.wait().await;
         let _io = self.io_lock.lock().await;
         self.wait_keys_released().await;
-        // Where it goes, for the light that follows it. The text itself never waits for that.
-        #[cfg(target_os = "macos")]
-        let caret = {
-            let seen = settings.general.show_overlay && settings.output.method != crate::settings::OutputMethod::Clipboard;
-            let found = async { if seen { tokio::task::spawn_blocking(crate::macos::caret::find).await.ok().flatten() } else { None } };
-            tokio::time::timeout(Duration::from_millis(40), found).await.ok().flatten()
-        };
-        #[cfg(not(target_os = "macos"))]
-        let _ = id;
         let app = active_app::active_app().await;
         let terminal = app.as_deref().map(active_app::is_terminal).unwrap_or(false);
         log::debug!("inserting into {app:?} (terminal: {terminal})");
         let output = self.output.clone();
         let cfg = settings.output.clone();
         #[cfg(target_os = "macos")]
-        if let Some(caret) = caret {
-            crate::macos::overlay::lands(id, caret, text.encode_utf16().count());
+        if settings.general.show_overlay && cfg.method != crate::settings::OutputMethod::Clipboard {
+            crate::macos::overlay::lands(id, text);
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = id;
         let text = text.to_string();
         let outcome = tokio::task::spawn_blocking(move || output.insert(&text, &cfg, terminal)).await??;
         Ok((outcome == InsertOutcome::CopiedOnly, app))
