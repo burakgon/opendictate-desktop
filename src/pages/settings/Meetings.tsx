@@ -110,7 +110,7 @@ export const Meetings: PageOf = {
         },
         check: {
           name: "Double-check summaries",
-          hint: "Finds what is wrong or missing. Takes a little longer, and about twice as many tokens.",
+          hint: "Finds what is wrong or missing. Takes a little longer and uses the AI twice.",
           on: ({ settings: s }) => s.meetings.check,
           turn: ({ update }, v) => update((s) => void (s.meetings.check = v)),
           words: "second look verify check",
