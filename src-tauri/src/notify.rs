@@ -53,6 +53,8 @@ mod linux {
         let id = put(&desk, summary, body, &[DO, button], 20_000).await?;
         loop {
             tokio::select! {
+                // Pressing it closes it, and the one is told right after the other.
+                biased;
                 Some(m) = pressed.next() => {
                     if m.body().deserialize::<(u32, String)>().is_ok_and(|(which, what)| which == id && what == DO) {
                         return Ok(true);

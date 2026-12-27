@@ -33,4 +33,7 @@
 /* What is in the middle stays in the middle. */
 [data-bars="thin"] .scroll { padding-left: 12px; }
 [data-bars="thin"] :is(.list:not(.pages), .results) { padding-right: 0; }
+/* As narrow as the margin it lies in, so that the rows are as wide as what is above and below them. */
+[data-bars="thin"] .list::-webkit-scrollbar { width: 10px; }
+[data-bars="thin"] .list::-webkit-scrollbar-thumb { border-width: 3px; }
 [data-bars="thin"] .pane::after { right: 12px; }
