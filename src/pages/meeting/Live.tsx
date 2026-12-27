@@ -213,7 +213,7 @@ export function Recorder({ m }: { m: Meeting }) {
           <Swap text={paused ? "Resume" : "Pause"} />
         </span>
       </motion.button>
-      <div ref={box} className={cx("wave idle", paused && "rests")}>
+      <div ref={box} className={cx("wave", paused && "rests")}>
         <canvas ref={canvas} />
       </div>
       <span className="time now">{clock(secs)}</span>

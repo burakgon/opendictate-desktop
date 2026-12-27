@@ -42,7 +42,7 @@ function Does({ is, children }: { is: string; children: ReactNode }) {
   );
 }
 const InUse = ({ text = "In use" }: { text?: string }) => (
-  <span className="fine is-on">
+  <span className="fine">
     <Tick size={15} /> {text}
   </span>
 );
