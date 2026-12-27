@@ -38,6 +38,7 @@ use crate::{
     providers::{self, msg, ChatOptions, Endpoint, Reasoning, SttRequest},
     settings::{HotkeyMode, ModelRef, SelectionMethod, Settings},
     tray,
+    words::{self, Word},
 };
 
 #[derive(Debug, Clone)]
@@ -176,6 +177,10 @@ pub struct Status {
     pub about: &'static str,
     /// What clicking on it does.
     pub act: Option<Act>,
+    /// While recording: how to end it, for whoever hasn't done that often.
+    pub hint: Option<String>,
+    /// While processing: what was said, and what is typed for it.
+    pub words: Vec<Word>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -188,6 +193,9 @@ pub enum Act {
     Show(String),
     /// Transcribes the recording that was kept.
     Retry,
+    /// Ends what is being recorded, and types nothing.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Cancel,
 }
 
 /// Something to say that isn't about dictating.
@@ -249,6 +257,8 @@ pub struct Engine {
     escape_grabbed: AtomicBool,
 }
 
+/// How often the strip tells how to end a dictation.
+const TOLD: u64 = 3;
 const FEEDBACK_DELAY_MS: u64 = 130;
 /// A second tap within this time after the first one starts a voice command instead.
 const DOUBLE_TAP_MS: u64 = 450;
@@ -369,7 +379,42 @@ impl Engine {
     }
 
     fn status(&self, phase: &'static str, mode: Mode, session: u64) -> Status {
-        Status { phase, mode, message: None, preview: None, session, selection_chars: None, step: None, retryable: false, detail: None, about: "", act: None }
+        Status {
+            phase,
+            mode,
+            message: None,
+            preview: None,
+            session,
+            selection_chars: None,
+            step: None,
+            retryable: false,
+            detail: None,
+            about: "",
+            act: None,
+            hint: None,
+            words: vec![],
+        }
+    }
+
+    /// What there is to see while the user speaks.
+    fn listening(&self, id: u64, mode: Mode) -> Status {
+        let mut st = self.status("recording", mode, id);
+        st.message = Some(if mode == Mode::Command { "Speak your command".into() } else { "Listening".into() });
+        let done = self.history.stats();
+        if done.dictations + done.commands < TOLD {
+            let how = match &*self.phase.lock() {
+                Phase::Recording(s) if s.id == id => s.slot.map(|slot| (slot, s.latched)),
+                _ => None,
+            };
+            st.hint = how.map(|(slot, latched)| match latched {
+                false => "Let go when you’re done".into(),
+                true => {
+                    let keys = &self.settings.read().hotkeys;
+                    format!("Tap {} when you’re done", crate::hotkeys::say(if slot == Slot::Command { &keys.command } else { &keys.dictate }))
+                }
+            });
+        }
+        st
     }
 
     /// Shows a notice, once nothing else is going on.
@@ -515,9 +560,7 @@ impl Engine {
             PressAction::SwitchToCommand(id) => {
                 log::info!("double tap: session {id} is now a voice command");
                 self.sound(Sound::CommandStart);
-                let mut st = self.status("recording", Mode::Command, id);
-                st.message = Some("Speak your command".into());
-                self.emit_status(st);
+                self.emit_status(self.listening(id, Mode::Command));
             }
             PressAction::Ignore => {}
         }
@@ -526,7 +569,7 @@ impl Engine {
     fn on_release(self: &Arc<Self>, slot: Slot) {
         let threshold = Duration::from_millis(self.settings.read().hotkeys.hold_threshold_ms);
         let mut stop = false;
-        let mut became_dictation = None;
+        let mut goes_on = None;
         {
             let mut phase = self.phase.lock();
             if let Phase::Recording(s) = &mut *phase {
@@ -545,8 +588,8 @@ impl Engine {
                             s.latched = true;
                             if s.mode == Mode::Pending {
                                 s.mode = Mode::Dictate;
-                                became_dictation = Some(s.id);
                             }
+                            goes_on = Some((s.id, s.mode));
                         }
                     }
                 }
@@ -560,10 +603,8 @@ impl Engine {
                 }
             }
         }
-        if let Some(id) = became_dictation {
-            let mut st = self.status("recording", Mode::Dictate, id);
-            st.message = Some("Listening".into());
-            self.emit_status(st);
+        if let Some((id, mode)) = goes_on {
+            self.emit_status(self.listening(id, mode));
         }
         if stop {
             self.stop_and_process();
@@ -622,9 +663,7 @@ impl Engine {
                 };
                 if switched {
                     self.sound(Sound::CommandStart);
-                    let mut st = self.status("recording", Mode::Command, session);
-                    st.message = Some("Speak your command".into());
-                    self.emit_status(st);
+                    self.emit_status(self.listening(session, Mode::Command));
                 }
             }
             TimerKind::MaxDuration => {
@@ -704,9 +743,7 @@ impl Engine {
     fn show_recording_feedback(&self, id: u64, mode: Mode) {
         let settings = self.settings.read().clone();
         self.sound(if mode == Mode::Command { Sound::CommandStart } else { Sound::Start });
-        let mut st = self.status("recording", mode, id);
-        st.message = Some(if mode == Mode::Command { "Speak your command".into() } else { "Listening".into() });
-        self.emit_status(st);
+        self.emit_status(self.listening(id, mode));
         if settings.general.show_overlay {
             overlay::show(&self.app, settings.general.overlay_position);
         }
@@ -715,6 +752,7 @@ impl Engine {
 
     fn spawn_level_meter(self: &Arc<Self>, id: u64) {
         let engine = self.clone();
+        let mut heard = self.recorder.ear.count();
         tauri::async_runtime::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_millis(33)).await;
@@ -722,9 +760,10 @@ impl Engine {
                 if !recording {
                     break;
                 }
-                let level = engine.recorder.current_level();
-                overlay::level(&engine.app, level);
-                let _ = engine.app.emit("od://level", level);
+                let _ = engine.app.emit("od://level", engine.recorder.current_level());
+                let (n, steps) = engine.recorder.ear.since(heard);
+                heard = n;
+                overlay::hear(&engine.app, &steps);
             }
         });
     }
@@ -755,7 +794,10 @@ impl Engine {
         let mut st = self.status("cancelled", mode, id);
         st.message = Some("Cancelled".into());
         self.emit_status(st);
-        if !self.busy() {
+        if audible && had_feedback {
+            self.hide_later(id, Duration::from_millis(1200));
+        } else if !self.busy() {
+            // Its key was only part of another shortcut.
             overlay::hide(&self.app);
         }
         self.set_busy_ui(self.busy());
@@ -872,7 +914,8 @@ impl Engine {
                 st.preview = Some(preview);
                 st.message = Some(if copied_only { "Copied to clipboard".into() } else { "Inserted".into() });
                 self.emit_status(st);
-                self.hide_later(id, Duration::from_millis(1400));
+                // The strip goes by itself, once the text has run through it.
+                self.hide_later(id, overlay::LINGERS);
                 if let Some(problem) = problem {
                     self.notify(Notice {
                         text: "Typed without cleaning it up".into(),
@@ -887,7 +930,7 @@ impl Engine {
                 let mut st = self.status("cancelled", mode, id);
                 st.message = Some(reason);
                 self.emit_status(st);
-                self.hide_later(id, Duration::from_millis(1600));
+                self.hide_later(id, Duration::from_millis(1400));
             }
             Err(e) => {
                 log::error!("session {id} failed: {e:#}");
@@ -900,10 +943,11 @@ impl Engine {
     // Processing pipeline
     // -----------------------------------------------------------------------------------------
 
-    fn step(&self, id: u64, mode: Mode, step: &'static str, selection_chars: Option<usize>) {
+    fn step(&self, id: u64, mode: Mode, step: &'static str, selection_chars: Option<usize>, words: Vec<Word>) {
         let mut st = self.status("processing", mode, id);
         st.step = Some(step);
         st.selection_chars = selection_chars;
+        st.words = words;
         st.message = Some(
             match step {
                 "transcribing" => "Writing it down",
@@ -989,16 +1033,29 @@ impl Engine {
     }
 
     /// Types `text` into the focused app. Returns (copied_only, app id).
-    async fn insert(&self, text: &str, settings: &Settings, turn: &Turn) -> Result<(bool, Option<String>)> {
+    async fn insert(&self, id: u64, text: &str, settings: &Settings, turn: &Turn) -> Result<(bool, Option<String>)> {
         turn.wait().await;
         let _io = self.io_lock.lock().await;
         self.wait_keys_released().await;
+        // Where it goes, for the light that follows it. The text itself never waits for that.
+        #[cfg(target_os = "macos")]
+        let caret = {
+            let seen = settings.general.show_overlay && settings.output.method != crate::settings::OutputMethod::Clipboard;
+            let found = async { if seen { tokio::task::spawn_blocking(crate::macos::caret::find).await.ok().flatten() } else { None } };
+            tokio::time::timeout(Duration::from_millis(40), found).await.ok().flatten()
+        };
+        #[cfg(not(target_os = "macos"))]
+        let _ = id;
         let app = active_app::active_app().await;
         let terminal = app.as_deref().map(active_app::is_terminal).unwrap_or(false);
         log::debug!("inserting into {app:?} (terminal: {terminal})");
         let output = self.output.clone();
-        let text = text.to_string();
         let cfg = settings.output.clone();
+        #[cfg(target_os = "macos")]
+        if let Some(caret) = caret {
+            crate::macos::overlay::lands(id, caret, text.encode_utf16().count());
+        }
+        let text = text.to_string();
         let outcome = tokio::task::spawn_blocking(move || output.insert(&text, &cfg, terminal)).await??;
         Ok((outcome == InsertOutcome::CopiedOnly, app))
     }
@@ -1036,7 +1093,7 @@ impl Engine {
     async fn process_wav(self: Arc<Self>, id: u64, mode: Mode, wav: Arc<Vec<u8>>, secs: f32, turn: Turn) -> Result<Outcome> {
         let started = Instant::now();
         let settings = self.settings.read().clone();
-        self.step(id, mode, "transcribing", None);
+        self.step(id, mode, "transcribing", None, vec![]);
 
         if mode == Mode::Command {
             // Read the selection while the transcription is in flight.
@@ -1051,10 +1108,7 @@ impl Engine {
         if settings.command.enabled {
             if let Some(instruction) = strip_trigger_word(&raw, &settings.command.trigger_word) {
                 // "Jarvis, make this formal": the dictation turns into a command.
-                let mut st = self.status("processing", Mode::Command, id);
-                st.message = Some("Thinking".into());
-                st.step = Some("thinking");
-                self.emit_status(st);
+                self.step(id, Mode::Command, "thinking", None, words::said(&instruction));
                 let selection = self.capture_selection(settings.command.selection_method).await;
                 return self.run_command(id, &settings, instruction, selection, secs, started, &turn).await;
             }
@@ -1067,7 +1121,7 @@ impl Engine {
         if polish && d.polish_model.provider == chatgpt::PROVIDER && self.llm.chatgpt.used_up() {
             log::info!("the ChatGPT plan is used up for now, inserting the raw transcript");
         } else if polish && !text.trim().is_empty() {
-            self.step(id, mode, "polishing", None);
+            self.step(id, mode, "polishing", None, words::said(&raw));
             // Formatting is a refinement: if it's slow or fails, insert the raw transcript.
             let budget = Duration::from_secs(6 + history::count_words(&text) as u64 / 40);
             let polish = self.ask(&settings, &d.polish_model, d.polish_reasoning, settings.polish_prompt(), format!("<transcript>\n{text}\n</transcript>"), 0.0);
@@ -1097,8 +1151,8 @@ impl Engine {
         if d.trailing_space && !text.ends_with(char::is_whitespace) {
             text.push(' ');
         }
-        self.step(id, mode, "inserting", None);
-        let (copied_only, app) = self.insert(&text, &settings, &turn).await?;
+        self.step(id, mode, "inserting", None, words::typed(&raw, &text));
+        let (copied_only, app) = self.insert(id, &text, &settings, &turn).await?;
         self.record(Entry {
             kind: "dictation".into(),
             text: text.trim_end().to_string(),
@@ -1129,7 +1183,7 @@ impl Engine {
         if instruction.trim().is_empty() {
             return Ok(Outcome::Nothing("No speech detected".into()));
         }
-        self.step(id, mode, "thinking", selection.as_ref().map(|s| s.chars().count()));
+        self.step(id, mode, "thinking", selection.as_ref().map(|s| s.chars().count()), words::said(&instruction));
         let c = &settings.command;
         let (system, user) = match &selection {
             Some(sel) => (
@@ -1142,8 +1196,8 @@ impl Engine {
         if result.trim().is_empty() {
             return Err(anyhow!("The model returned an empty answer."));
         }
-        self.step(id, mode, "inserting", None);
-        let (copied_only, app) = self.insert(&result, settings, turn).await?;
+        self.step(id, mode, "inserting", None, words::said(&instruction));
+        let (copied_only, app) = self.insert(id, &result, settings, turn).await?;
         self.record(Entry {
             kind: "command".into(),
             text: result.clone(),
@@ -1195,6 +1249,7 @@ impl Engine {
             let mut st = engine.status("processing", Mode::Action, id);
             st.message = Some(action.name.clone());
             st.step = Some("thinking");
+            st.words = words::said(&action.name);
             engine.emit_status(st);
             if settings.general.show_overlay && engine.recording_id().is_none() {
                 overlay::show(&engine.app, settings.general.overlay_position);
@@ -1212,7 +1267,8 @@ impl Engine {
             if result.trim().is_empty() {
                 return Err(anyhow!("The model returned an empty answer."));
             }
-            let (copied_only, app) = engine.insert(&result, &settings, &turn).await?;
+            engine.step(id, Mode::Action, "inserting", None, words::said(&action.name));
+            let (copied_only, app) = engine.insert(id, &result, &settings, &turn).await?;
             engine.record(Entry {
                 kind: "action".into(),
                 text: result.clone(),

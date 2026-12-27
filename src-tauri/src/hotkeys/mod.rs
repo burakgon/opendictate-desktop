@@ -122,6 +122,38 @@ pub fn parse(accel: &str) -> Vec<String> {
         .collect()
 }
 
+/// A shortcut as somebody would say it: "right ⌘", "Ctrl+Alt+Space". The window does the same
+/// (`sayKey` in src/lib/keys.ts).
+pub fn say(accel: &str) -> String {
+    let tokens = parse(accel);
+    let mut sorted: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    if sorted == ["F23", "Shift", "Super"] {
+        return "the Copilot key".into();
+    }
+    let mac = cfg!(target_os = "macos");
+    let one = |t: &str| -> String {
+        let (side, key) = match t {
+            _ if t.starts_with("Left") && t.len() > 4 => ("left ", &t[4..]),
+            _ if t.starts_with("Right") && t.len() > 5 => ("right ", &t[5..]),
+            _ => ("", t),
+        };
+        let key = match key {
+            "Super" if mac => "⌘",
+            "Alt" if mac => "⌥",
+            "Ctrl" if mac => "⌃",
+            "Shift" if mac => "⇧",
+            "Fn" if mac => "fn",
+            "Mouse4" => "Mouse Back",
+            "Mouse5" => "Mouse Forward",
+            "MouseMiddle" => "Middle Click",
+            k => k,
+        };
+        format!("{side}{key}")
+    };
+    tokens.iter().map(|t| one(t)).collect::<Vec<_>>().join(if mac { " " } else { "+" })
+}
+
 /// Builds the bindings for the current settings, merging identical keys into [`Slot::Shared`].
 pub fn bindings(hotkeys: &HotkeySettings, command_enabled: bool) -> Vec<Binding> {
     let same = |a: &[String], b: &[String]| {
@@ -173,6 +205,15 @@ mod tests {
         assert_eq!(parse("rightcmd"), vec!["RightSuper"]);
         assert_eq!(parse("fn"), vec!["Fn"]);
         assert!(Binding { slot: Slot::Shared, tokens: parse("Fn") }.modifier_only());
+    }
+
+    #[test]
+    fn says_shortcuts() {
+        let all = ["RightSuper", "Ctrl+Alt+Space", "Fn", "Super+D", "Shift+Super+F23", "Left", "Mouse5"].map(say);
+        #[cfg(target_os = "macos")]
+        assert_eq!(all, ["right ⌘", "⌃ ⌥ Space", "fn", "⌘ D", "the Copilot key", "Left", "Mouse Forward"]);
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(all, ["right Super", "Ctrl+Alt+Space", "Fn", "Super+D", "the Copilot key", "Left", "Mouse Forward"]);
     }
 
     #[test]

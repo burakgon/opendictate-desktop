@@ -83,22 +83,28 @@ windows-version = "0.1"
 objc2 = "0.6"
 block2 = "0.6"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGPath"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std", "CGAffineTransform", "CGBitmapContext", "CGColor", "CGColorSpace", "CGContext", "CGGeometry", "CGImage", "CGPath",
+] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
-    "std", "block2", "objc2-core-foundation", "NSArray", "NSData", "NSDate", "NSDictionary",
+    "std", "block2", "objc2-core-foundation", "NSArray", "NSAttributedString", "NSData", "NSDate", "NSDictionary",
     "NSDistributedNotificationCenter", "NSError", "NSGeometry", "NSKeyValueCoding", "NSNotification", "NSObject", "NSOperation",
     "NSPathUtilities", "NSProcessInfo", "NSRunLoop", "NSString", "NSTimer", "NSURL", "NSUUID", "NSValue",
 ] }
+objc2-metal = { version = "0.3", default-features = false, features = [
+    "std", "MTLAllocation", "MTLBlitCommandEncoder", "MTLBuffer", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice",
+    "MTLDrawable", "MTLLibrary", "MTLPixelFormat", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLRenderPipeline", "MTLResource",
+    "MTLTexture", "MTLTypes",
+] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = [
-    "std", "objc2-core-foundation", "objc2-core-graphics", "CAAnimation", "CALayer", "CAMediaTiming",
-    "CAMediaTimingFunction", "CAShapeLayer", "CATransaction",
+    "std", "objc2-core-foundation", "objc2-core-graphics", "objc2-metal", "CADisplayLink", "CALayer", "CAMetalLayer", "CATransaction",
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
-    "std", "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core", "NSAnimation",
-    "NSAnimationContext", "NSAppearance", "NSApplication", "NSBezierPath", "NSCell", "NSColor", "NSControl", "NSEvent",
-    "NSFont", "NSFontDescriptor", "NSGlassEffectView", "NSGraphics", "NSImage", "NSImageView", "NSLayoutConstraint", "NSPanel",
+    "std", "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core", "NSAccessibility",
+    "NSAppearance", "NSApplication", "NSAttributedString", "NSBitmapImageRep", "NSColor", "NSEvent",
+    "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPanel",
     "NSParagraphStyle", "NSPasteboard", "NSPasteboardItem", "NSResponder",
-    "NSRunningApplication", "NSScreen", "NSSound", "NSText", "NSTextField", "NSView", "NSVisualEffectView",
+    "NSRunningApplication", "NSScreen", "NSSound", "NSStringDrawing", "NSText", "NSView", "NSVisualEffectView",
     "NSWindow", "NSWorkspace",
 ] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKPreferences", "WKWebViewConfiguration"] }
