@@ -443,6 +443,8 @@ export const api = {
   clearHistory: () => invoke<void>("history_clear"),
   stats: () => invoke<Stats>("stats"),
   lastStatus: () => invoke<Status | null>("last_status"),
+  /** The strip tells where it is, or only asks: does its window have to be cut out around it? */
+  cutStrip: (at: number[] | null) => invoke<boolean>("cut_strip", { at }),
   trigger: (action: "dictate" | "command" | "stop" | "cancel" | "retry" | "action", arg?: string) =>
     invoke<void>("trigger", { action, arg }),
   copy: (text: string) => invoke<void>("copy_text", { text }),
