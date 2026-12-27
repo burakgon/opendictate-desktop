@@ -316,6 +316,8 @@ export interface Meeting {
   file: string | null;
   lines: Line[];
   speakers: Person[];
+  /** What the user is called in it, also when they only listened. */
+  me: string | null;
   /** Seconds that are written down. */
   written: number;
   /** How loud it was, from the beginning to the end, `a` to `z`. Empty when that isn't known. */

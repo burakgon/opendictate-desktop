@@ -157,6 +157,8 @@ pub struct View {
     /// Speakers in it are the ids of `speakers`.
     pub lines: Vec<Line>,
     pub speakers: Vec<Person>,
+    /// What the user is called in it, also when they only listened.
+    pub me: Option<String>,
     /// Seconds that are written down.
     pub written: f32,
     /// The sound is there to be played.
@@ -878,6 +880,7 @@ impl Meetings {
         Ok(View {
             lines,
             speakers: t.people().into_iter().map(person).collect(),
+            me: t.speakers.iter().find(|s| s.me).map(Speaker::label),
             written: t.done as f32 / speech::RATE as f32,
             sound: self.store.sound(id).is_some(),
             work: self.work.lock().get(id).map(|w| w.progress.clone()),

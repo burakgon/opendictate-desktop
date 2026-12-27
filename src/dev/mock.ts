@@ -61,6 +61,7 @@ function meeting(over: Partial<Meeting>): Meeting {
     file: null,
     lines: [],
     speakers: [],
+    me: "Tom",
     written: 302,
     levels: "",
     sound: true,
