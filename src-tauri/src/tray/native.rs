@@ -60,9 +60,12 @@ fn change(app: &AppHandle, before: Option<&Shown>, now: Option<&Shown>, drawn: &
         drawn.put(&icon)?;
     }
     icon.set_tooltip(Some(["OpenDictate", &now.says].join("\n").trim()))?;
-    // How long it has been going on.
     #[cfg(target_os = "macos")]
-    icon.set_title(now.beside.as_deref())?;
+    {
+        // How long it has been going on.
+        icon.set_title(now.beside.as_deref())?;
+        press::name(&icon, ["OpenDictate", &now.says].join(", ").trim_end_matches(", "))?;
+    }
     Ok(())
 }
 
@@ -92,7 +95,8 @@ mod press {
     };
 
     use objc2::{define_class, msg_send, rc::Retained, runtime::AnyObject, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
-    use objc2_foundation::NSObject;
+    use objc2_app_kit::NSAccessibility;
+    use objc2_foundation::{NSObject, NSString};
     use tauri::{tray::TrayIcon, AppHandle};
 
     /// As long as the menu is open, the library allows nobody to change the icon. It is looked at again afterwards.
@@ -140,6 +144,17 @@ mod press {
                 button.setAction(Some(sel!(press:)));
             }
             PRESS.set(Some(press));
+        })
+    }
+
+    /// What VoiceOver calls it. A picture says nothing.
+    pub fn name(icon: &TrayIcon, name: &str) -> tauri::Result<()> {
+        let name = name.to_string();
+        icon.with_inner_tray_icon(move |icon| {
+            let (Some(item), Some(mtm)) = (icon.ns_status_item(), MainThreadMarker::new()) else { return };
+            if let Some(button) = item.button(mtm) {
+                button.setAccessibilityLabel(Some(&NSString::from_str(&name)));
+            }
         })
     }
 }
