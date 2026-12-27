@@ -22,9 +22,10 @@ mod voice;
 
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     ptr::NonNull,
     sync::{Arc, OnceLock},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use block2::RcBlock;
@@ -38,6 +39,7 @@ use objc2_app_kit::{
 use objc2_core_foundation::{CGAffineTransform, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSDictionary, NSNumber, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer};
 use objc2_quartz_core::{CADisplayLink, CALayer, CATransaction};
+use parking_lot::Mutex;
 
 use self::{
     flight::{Flight, Rect},
@@ -457,6 +459,9 @@ struct Hud {
     over: Option<CGFloat>,
     clicks: bool,
     drawn: Instant,
+    /// When the last picture was finished, and how many before it left the main thread no time.
+    ready: Instant,
+    tight: u8,
     clock: Option<Clock>,
 }
 
@@ -464,12 +469,18 @@ thread_local! {
     static HUD: RefCell<Option<Hud>> = const { RefCell::new(None) };
 }
 
+type News = Box<dyn FnOnce(&mut Hud) + Send>;
+
+/// What the strip doesn't know yet. The main thread tells it when it comes to it. On a busy computer
+/// that can take a while, as one picture follows the other. So the strip looks here before each.
+static NEWS: Mutex<VecDeque<News>> = Mutex::new(VecDeque::new());
+
 fn with_hud(f: impl FnOnce(&mut Hud) + Send + 'static) {
-    super::on_main(move || {
-        HUD.with(|h| {
-            if let Some(hud) = h.borrow_mut().as_mut() {
-                f(hud)
-            }
+    NEWS.lock().push_back(Box::new(f));
+    super::on_main(|| {
+        HUD.with(|h| match h.borrow_mut().as_mut() {
+            Some(hud) => hud.hear(),
+            None => NEWS.lock().clear(),
         })
     });
 }
@@ -477,6 +488,7 @@ fn with_hud(f: impl FnOnce(&mut Hud) + Send + 'static) {
 fn tick() {
     HUD.with(|h| {
         if let Some(hud) = h.try_borrow_mut().ok().as_mut().and_then(|h| h.as_mut()) {
+            hud.hear();
             hud.step();
         }
     });
@@ -604,6 +616,8 @@ impl Hud {
             over: None,
             clicks: false,
             drawn: Instant::now(),
+            ready: Instant::now(),
+            tight: 0,
             clock: None,
         };
         hud.story.voice.left.jump(TIME);
@@ -743,7 +757,21 @@ impl Hud {
         }
     }
 
+    fn hear(&mut self) {
+        loop {
+            let Some(f) = NEWS.lock().pop_front() else { return };
+            f(self);
+        }
+    }
+
     fn step(&mut self) {
+        // Where one picture follows the other, one is left out now and then. Otherwise the main thread
+        // would come to nothing else, and the sound at the end of a dictation would be late.
+        self.tight = if self.ready.elapsed() < Duration::from_millis(2) { self.tight + 1 } else { 0 };
+        if self.tight == 3 {
+            self.tight = 0;
+            return;
+        }
         let dt = self.drawn.elapsed().as_secs_f32().min(0.05);
         self.drawn = Instant::now();
         self.mouse();
@@ -753,6 +781,7 @@ impl Hud {
         if !self.story.voice.there() && !flies && self.story.note.is_none() {
             self.rest();
         }
+        self.ready = Instant::now();
     }
 
     /// Nothing is seen any more.
