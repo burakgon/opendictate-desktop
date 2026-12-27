@@ -259,6 +259,13 @@ async fn the_user_works_with_the_record() {
     assert_eq!((a.text.as_str(), a.sources.len(), a.sources[0].id.as_str(), a.sources[0].line), ("It is Ada. [1]", 1, id.as_str(), Some(1)));
     let asked = s.world.lock().asked.last().unwrap().clone();
     assert!(asked.contains("The user is called Grace") && asked.contains("[M1:2] ") && asked.contains("Is there one?") && !m.answering());
+    // That was too much to read. With less it works, and if it doesn't, that is said.
+    for (refusals, asked, answered) in [(vec![413], 2, true), (vec![413, 413], 2, false), (vec![401], 1, false)] {
+        let before = s.world.lock().asked.len();
+        s.world.lock().records = refusals;
+        assert_eq!(m.ask_across("Who needs the budget?", &[]).await.is_ok(), answered);
+        assert_eq!(s.world.lock().asked.len() - before, asked);
+    }
     m.rename(&id, "Money").unwrap();
     m.summarize(&id, None, None).unwrap();
     assert_eq!(s.written(&id).await.meeting.title, "Money");
