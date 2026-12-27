@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        OnceLock,
+        LazyLock, OnceLock,
     },
     time::Duration,
 };
@@ -124,21 +124,32 @@ fn lay_out() -> Option<PathBuf> {
 /// know a name at once, it leaves away what follows the last one, and ends up with the icon of the app. With another
 /// drawing it needs another name, or desktops that remember what they have seen would show the old one.
 fn name(look: Look, on_light: bool) -> String {
-    let look = match look {
+    let word = match look {
         Look::Rests => "Rests",
         Look::Listens => "Listens",
         Look::Paused => "Paused",
     };
-    format!("OpenDictateMoon{look}{}-symbolic", if on_light { "OnLight" } else { "" })
+    if look != Look::Rests && own_red() {
+        return format!("OpenDictateMoon{word}");
+    }
+    format!("OpenDictateMoon{word}{}-symbolic", if on_light { "OnLight" } else { "" })
+}
+
+/// GNOME has a red of its own for what it may colour, a dark one, which is hardly to be seen on its black bar. There ours
+/// is left as it is.
+fn own_red() -> bool {
+    static GNOME: LazyLock<bool> = LazyLock::new(|| std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|d| d == "GNOME")));
+    *GNOME
 }
 
 /// The colour where nobody gives it one, its class for KDE and for GNOME, and how strong it is.
 fn style(look: Look, on_light: bool) -> ([u8; 3], &'static str, &'static str, f32) {
-    let red = if on_light { [217, 45, 32] } else { [255, 98, 89] };
+    // GNOME's bar is black for many who have chosen a light desktop. This one can be seen on both.
+    let red = if own_red() { [240, 68, 56] } else if on_light { [217, 45, 32] } else { [255, 98, 89] };
     match look {
         Look::Rests => (if on_light { [42, 42, 42] } else { [242, 242, 242] }, "ColorScheme-Text", "", 1.0),
         Look::Listens => (red, "ColorScheme-NegativeText", "error", 1.0),
-        Look::Paused => (red, "ColorScheme-NegativeText", "error", 0.5),
+        Look::Paused => (red, "ColorScheme-NegativeText", "error", 0.55),
     }
 }
 

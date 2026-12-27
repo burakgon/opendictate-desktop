@@ -98,6 +98,14 @@ for file in "$lib"/libpulse*.so* "$lib"/libsndfile.so*; do
   if [[ -e "$file" ]]; then patchelf --set-rpath '$ORIGIN' "$file"; fi
 done
 
+say "what nearly every computer has"
+# Its own are the better ones. Each of these is in a folder of its own, so that AppRun can take those that are missing.
+for name in libasound.so.2 libcom_err.so.2 libexpat.so.1 libfontconfig.so.1 libfreetype.so.6 libfribidi.so.0 libgmp.so.10 libgpg-error.so.0 libharfbuzz.so.0 libz.so.1; do
+  if [[ -e "$lib/$name" ]]; then continue; fi
+  mkdir -p "$lib/spare/$name"
+  bring "$(ldconfig -p | awk -v n="$name" '$1 == n && /x86-64/ && !p { p = $NF } END { print p }')" "$lib/spare/$name/"
+done
+
 say "who made them, and under which licence"
 # Tauri has done that for what it brings along.
 for file in "${brought[@]}"; do

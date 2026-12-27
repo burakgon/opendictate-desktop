@@ -19,7 +19,13 @@ esac
 
 if [ -n "$own" ]; then
   lib=$here/usr/lib
-  export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  paths=$lib
+  # What nearly every computer has, only where it is missing.
+  known=$(/sbin/ldconfig -p 2>/dev/null)
+  for spare in "$lib"/spare/*; do
+    case $known in *"${spare##*/} (libc6,x86-64"*) ;; *) paths=$paths:$spare ;; esac
+  done
+  export LD_LIBRARY_PATH="$paths${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   export XDG_DATA_DIRS="$here/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
   export GSETTINGS_SCHEMA_DIR="$here/usr/share/glib-2.0/schemas"
   export GIO_MODULE_DIR="$lib/gio/modules"
