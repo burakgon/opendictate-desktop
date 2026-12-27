@@ -3321,7 +3321,6 @@ dependencies = [
  "tokio",
  "transcribe-cpp",
  "windows-sys 0.61.2",
- "windows-version",
  "zbus",
 ]
 

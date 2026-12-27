@@ -76,7 +76,6 @@ arboard = { version = "3", features = ["wayland-data-control"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 enigo = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
-windows-version = "0.1"
 
 # macOS talks to AppKit, CoreGraphics and the accessibility API directly (see src/macos).
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -101,13 +100,13 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std", "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core", "NSAccessibility",
-    "NSAppearance", "NSApplication", "NSAttributedString", "NSBitmapImageRep", "NSColor", "NSEvent",
+    "NSAppearance", "NSApplication", "NSAttributedString", "NSBitmapImageRep", "NSColor", "NSColorList", "NSEvent",
     "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPanel",
     "NSParagraphStyle", "NSPasteboard", "NSPasteboardItem", "NSResponder",
-    "NSRunningApplication", "NSScreen", "NSSound", "NSStringDrawing", "NSText", "NSView", "NSVisualEffectView",
+    "NSRunningApplication", "NSScreen", "NSSound", "NSStringDrawing", "NSText", "NSView",
     "NSWindow", "NSWorkspace",
 ] }
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKPreferences", "WKWebViewConfiguration"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebViewConfiguration"] }
 
 [dev-dependencies]
 claxon = "0.4"

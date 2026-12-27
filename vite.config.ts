@@ -15,7 +15,8 @@ export default defineConfig({
     watch: { ignored: ["**/src-tauri/**"] },
   },
   build: {
-    target: "es2022",
+    // The web views of macOS 12 and of Windows and Linux computers that aren't up to date.
+    target: ["es2022", "safari15.4", "chrome109"],
     rollupOptions: {
       input: {
         main: resolve(import.meta.dirname, "index.html"),

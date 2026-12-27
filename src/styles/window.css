@@ -198,7 +198,7 @@ section:hover > h2 > .add-one, .add-one:focus-visible { opacity: 1; }
 .remind { display: flex; align-items: flex-start; gap: 8px; margin: -6px 0 10px; font-size: 13.5px; line-height: 20px; color: var(--t2); }
 .remind svg { margin-top: 3px; }
 .waits:not(button) { display: grid; margin-top: 2px; }
-.waits.more { -webkit-mask-image: linear-gradient(transparent, #000 60px); mask-image: linear-gradient(transparent, #000 60px); }
+.waits.fades { -webkit-mask-image: linear-gradient(transparent, #000 60px); mask-image: linear-gradient(transparent, #000 60px); }
 .waits i { display: block; height: 3px; margin: 11px 0; background: linear-gradient(90deg, rgb(var(--ink) / 0.17) calc(var(--to) - 90px), rgb(var(--ink) / var(--lit)) var(--to)); clip-path: inset(0 calc(100% - var(--to)) 0 0 round 2px); }
 .waits.reads i { background: linear-gradient(90deg, rgb(var(--ink) / 0.17) 35%, rgb(var(--ink) / 0.9) 50%, rgb(var(--ink) / 0.17) 65%) 100% 0 / 300% 100%; animation: runs 1.5s calc(var(--i, 0) * 0.09s) linear infinite; }
 @property --past { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
