@@ -145,18 +145,22 @@ function Version({ version, on, parts, opens = false }: { version: string; on: s
 /** So many are seen at once. The others are there for whoever wants to know. */
 const FEW = 4;
 function News() {
-  const next = useUpdate();
+  const u = useUpdate();
   const [all, setAll] = useState(false);
-  const coming = next?.version && next.notes ? partsOf(next.notes) : [];
+  if (!u) return null;
+  const coming = u.version && u.notes ? partsOf(u.notes) : [];
+  // Everything since the version that was here before is new, not only the last one.
+  const fresh = Math.max(coming.length ? 0 : 1, changes().findIndex((c) => c.version === u.since));
+  const few = Math.max(FEW, fresh);
   return (
     <>
       <div className="card">
-        {coming.length > 0 && <Version key={next!.version} version={next!.version!} on="New" parts={coming} opens />}
-        {(all ? changes() : changes().slice(0, FEW)).map((c, i) => (
-          <Version key={c.version} version={c.version} on={longDay(Date.parse(`${c.date}T12:00`))} parts={c.parts} opens={!i && !coming.length} />
+        {coming.length > 0 && <Version key={u.version} version={u.version!} on="New" parts={coming} opens />}
+        {(all ? changes() : changes().slice(0, few)).map((c, i) => (
+          <Version key={c.version} version={c.version} on={longDay(Date.parse(`${c.date}T12:00`))} parts={c.parts} opens={i < fresh} />
         ))}
       </div>
-      {!all && changes().length > FEW && (
+      {!all && changes().length > few && (
         <button type="button" className="text-button earlier" onClick={() => setAll(true)}>
           Earlier versions
         </button>

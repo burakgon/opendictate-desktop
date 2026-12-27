@@ -273,7 +273,7 @@ let chatgpt: ChatGpt = {
 };
 
 const system: SystemStatus = {
-  version: "0.6.0",
+  version: "0.6.1",
   environment: {
     os,
     session_type: "wayland",
@@ -315,16 +315,17 @@ let newer: Update = {
   step: step ?? (next ? "found" : "current"),
   way: state === "package" ? "package" : state === "moved" ? "moved" : "itself",
   quiet: state !== "package" && state !== "asks" && state !== "failed",
-  version: next ? "0.6.1" : null,
+  version: next ? "0.7.0" : null,
   notes: next ? "### New\n- The strip shows how long you have been talking, when you talk for more than a minute.\n\n### Fixed\n- *Search or ask* finds meetings again that have no title." : null,
   share: state === "fetching" ? 0.42 : 0,
   asked: false,
   checked: NOW - 2.4 * 3600_000,
   trouble: state === "trouble" ? "GitHub can’t be reached." : state === "failed" ? "Windows didn’t let the new version be installed." : null,
   news: state === "news",
+  since: state === "news" ? "0.5.3" : null,
 };
 const tellUpdate = (change: Partial<Update>) => {
-  newer = { ...newer, version: change.step === "fetching" ? "0.6.1" : newer.version, ...change };
+  newer = { ...newer, version: change.step === "fetching" ? "0.7.0" : newer.version, ...change };
   emit("od://update", newer);
 };
 
@@ -683,7 +684,7 @@ const commands: Record<string, (a: any) => unknown> = {
     }
     tellUpdate({ step: "installing" });
     await wait(2500);
-    tellUpdate({ step: "current", asked: false, version: null, notes: null, news: true, checked: Date.now() });
+    tellUpdate({ step: "current", asked: false, version: null, notes: null, news: true, since: "0.6.0", checked: Date.now() });
   },
   update_seen: () => tellUpdate({ news: false }),
   confirm: (a) => window.confirm(`${a.title}\n\n${a.text}`),

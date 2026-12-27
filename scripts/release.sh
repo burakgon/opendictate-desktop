@@ -41,7 +41,8 @@ npm run build >/dev/null
 
 say "committing and tagging $TAG"
 git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json
-git commit --quiet -m "Release $VERSION"
+# There is nothing to commit when a release was stopped before it was out, and is made again.
+git diff --cached --quiet || git commit --quiet -m "Release $VERSION"
 git tag -a "$TAG" -m "OpenDictate $VERSION"
 git push --quiet origin main "$TAG"
 
