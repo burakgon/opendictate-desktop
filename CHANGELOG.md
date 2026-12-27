@@ -34,7 +34,7 @@ All notable changes to OpenDictate are documented here.
 - Something to do can be yours in a meeting where you only listened. You weren't among the people to choose from.
 - With the history switched off, the *Dictation* page showed what you had just said until you left it.
 - On Linux you can answer when OpenDictate asks whether to record a call: the question comes with a button.
-- On some Linux computers the window was black or didn't appear: in virtual machines, and on X11 with an NVIDIA graphics card.
+- On some Linux computers the window was black or didn't appear: in virtual machines, on X11 with an NVIDIA graphics card, and on very small systems.
 - On Windows a meeting around a table was taken for a call when another app was using the microphone, and then everybody's words were put down as yours.
 - On Windows the icon was missing after some logins.
 

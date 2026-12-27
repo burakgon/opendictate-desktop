@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update as Package, UpdaterExt};
 
-use crate::{engine::Engine, files, history::now_ms, meetings::Meetings};
+use crate::{engine::Engine, files, history::now_ms, meetings::Meetings, providers::knowing_whom_to_trust};
 
 const LATEST: &str = "https://github.com/burakgon/opendictate-desktop/releases/latest/download/latest.json";
 const MINUTE: u64 = 60_000;
@@ -261,7 +261,8 @@ impl Updates {
     async fn newest(&self) -> Result<Option<Found>> {
         if way() == Way::Itself {
             // Only for what stands still: a slow line may take its time.
-            let updater = self.app.updater_builder().configure_client(|c| c.connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(30)));
+            let updater = self.app.updater_builder();
+            let updater = updater.configure_client(|c| knowing_whom_to_trust(c.connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(30))));
             #[cfg(target_os = "windows")]
             let updater = {
                 let app = self.app.clone();

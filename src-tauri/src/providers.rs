@@ -333,12 +333,25 @@ pub fn normalize_base_url(url: &str) -> String {
 }
 
 pub fn client() -> reqwest::Client {
-    reqwest::Client::builder()
+    let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .pool_idle_timeout(Duration::from_secs(90))
-        .user_agent(concat!("OpenDictate/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .expect("failed to build HTTP client")
+        .user_agent(concat!("OpenDictate/", env!("CARGO_PKG_VERSION")));
+    knowing_whom_to_trust(client).build().expect("failed to build HTTP client")
+}
+
+/// A Linux system without certificates of authorities can't tell who a server is, and then nothing can be
+/// reached. It gets those that browsers bring along.
+pub fn knowing_whom_to_trust(client: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    #[cfg(target_os = "linux")]
+    {
+        static NOBODY: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| reqwest::Client::builder().build().is_err());
+        if *NOBODY {
+            let known = webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter();
+            return client.tls_certs_only(known.filter_map(|c| reqwest::Certificate::from_der(c).ok()));
+        }
+    }
+    client
 }
 
 /// Opens (and pools) a TLS connection ahead of time so the real request starts faster.
