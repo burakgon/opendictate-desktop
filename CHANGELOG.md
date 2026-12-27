@@ -2,6 +2,11 @@
 
 All notable changes to OpenDictate are documented here.
 
+## [0.6.1] - 2026-12-28
+
+### Fixed
+- The time of day is written the way it is on the rest of your computer: 10:09 PM, or 22:09. In 0.6.0 everybody got the second one.
+
 ## [0.6.0] - 2026-12-28
 
 ### Commands
@@ -16,7 +21,7 @@ All notable changes to OpenDictate are documented here.
 - *About* is a page of its own. It shows how far an update is, what is new in it, and what was new in every version before.
 
 ### Linux
-- There is one file for every distribution now, and it updates itself. Make it executable and open it: it moves to where your other programs are, and adds itself to the menu.
+- There is one file for every distribution now, and it updates itself. Make it executable and open it: it puts itself where your other programs are, and into the menu.
 - If you have the `.deb`, the `.rpm` or the package for Arch, open the new file once. It takes over with everything as it was, and you can uninstall the package, which won't get any more updates.
 - The window is smooth on NVIDIA graphics cards. It managed only a few frames a second there.
 
