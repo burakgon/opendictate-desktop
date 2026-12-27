@@ -34,14 +34,12 @@ page, and a few options show what is hard to get to otherwise:
 | `/?record`, `/?record=room&from=1200` | a recording that is running |
 | `/?local`, `/?update` | a speech model on this computer, a new version |
 | `/?os=linux`, `/?os=windows` | the window as on Linux and on Windows |
-| `/overlay.html` | the strip at the edge of the screen in all its states, as on Linux and Windows |
+| `/overlay.html`, `/overlay.html?take=typed&at=4.2` | the strip at the edge of the screen in all its states, as on Linux and Windows; one of them, and one moment of it |
 
-On macOS the controls are of the system's own glass and the sidebar of its material, which a browser doesn't have: there
-the page draws something like it. Look at the real app before you change how something looks.
-
-The strip on macOS is a native one. `OD_STRIPS=/some/folder cargo run --manifest-path src-tauri/Cargo.toml` puts pictures
-of all its states there, light and dark. Glass needs something to shine through: `OD_BEHIND=/some/picture.png`, 460 by 156
-points large. `OD_NO_GLASS=1` shows the strip as it is before macOS 26.
+The strip on macOS is a native one, drawn with Metal. `OD_STRIPS=/some/folder cargo run --manifest-path src-tauri/Cargo.toml`
+puts pictures of all its states there. `OD_FILM=typed` puts one of them there, picture by picture, `OD_GROUND=230` is another
+grey behind it, and `OD_TOP=1` has it at the upper edge. Both strips follow the same story: whoever changes one of them
+(`src/strip`, `src-tauri/src/macos/overlay`) changes the other as well.
 
 ### Meetings without a meeting
 
@@ -77,15 +75,17 @@ inherits the terminal's Accessibility and microphone permissions, whereas the ap
 | `RUST_LOG=opendictate_lib=debug` | Verbose logs |
 | `OPENDICTATE_TEST_AUDIO=/path/to.wav` | Use this WAV instead of the microphone (it is never opened) - for testing the pipeline |
 | `OPENDICTATE_TEST_SYSTEM_AUDIO=/path/to.wav` | The same for what the computer plays during a call |
+| `OPENDICTATE_TEST_OUTPUT=/path/to.txt` | What would be typed into another app goes into this file |
 | `OPENDICTATE_NO_LAYER_SHELL=1` | Show the overlay as a regular window instead of a Wayland layer surface |
 
 ### Where things are
 
 ```text
 src/                   the window (React, TypeScript): pages/, components/, lib/
-  styles/              what it looks like: colours, base, window, strip, and matt for the systems
-                       without glass
-  overlay.tsx          the strip at the edge of the screen on Linux and Windows
+  styles/              what it looks like: colours, base, window, settings, start, overlay, and what
+                       is different on Windows and Linux (systems)
+  strip/               the strip at the edge of the screen on Linux and Windows (without React):
+                       what happens when, how the light moves, and how it is drawn
   dev/                 the stand-in for the backend
 src-tauri/src/
   engine.rs            dictation: shortcut, record, transcribe, clean up or carry out, insert
@@ -96,6 +96,7 @@ src-tauri/src/
   bin/opendictate-engine.rs   the program that runs them
   audio.rs             the microphone, resampling, silence, WAV
   output.rs            the clipboard, reading the selection, pressing keys
+  ear.rs, words.rs     what the strip shows: how loud it is, and which word became which
   hotkeys/             evdev, XDG portal, native shortcuts, macOS event tap
   macos/               strip, window, pasteboard, keys, permissions, the computer's sound
   meetings/
@@ -107,6 +108,7 @@ src-tauri/src/
     stt.rs             what each speech model can do
     summary.rs         draft, check, long meetings in parts, answers to questions
     store.rs           the files, and searching them
+    across.rs          questions about all meetings at once
     export.rs          Markdown and rich text
 assets/icons/          the drawings behind src-tauri/icons (Assets.car is made of OpenDictate.icon with actool)
 ```
@@ -169,12 +171,19 @@ the keychain and replaces the certificate secrets. Notarization secrets stay as 
 
 - Keep the app fast: nothing should block the hotkey → record → insert path.
 - Keep it private: never send data anywhere except the provider the user configured.
-- Keep it quiet: colour belongs to the voices. Red is the recording and the cursor, and nothing else has a colour. No icons
-  for decoration, no animation for its own sake.
-- Keep it at home: glass on macOS, and only for what floats above the text (controls, menus, the player). On Windows and
-  Linux surfaces are solid and docked, with the measures, corners and window buttons that people know from their system.
+- Keep it quiet: surfaces are neutral greys. Colour says something: every voice has its own, blue is what is chosen, switched
+  on or due soon, red is a recording and what can't be undone. No pure white surfaces, no icons for decoration.
+- One light: whatever listens, records or works shows it with the moon of lines, everywhere. It moves with what it hears, and
+  rests when there is nothing to hear.
+- Animation explains where something comes from and where it goes, takes a fraction of a second, and never keeps anybody waiting:
+  text is typed at once, whatever the strip still shows. Everything works without it (`prefers-reduced-motion`).
+- Pictures are for the first start and for who made it, not for the pages people work on.
+- Keep it at home: the buttons of the window, the keys and the words are those of each system.
 - Keep things together: a setting is where its subject is, once. What goes with a model is beside the model; what hardly
-  anybody needs is under *Rarely needed*. The sound of a meeting is always at the bottom.
+  anybody needs is under *More*. Models on the computer and online ones stand side by side. The sound of a meeting is always
+  at the bottom.
+- The window has to work in the web view of macOS 12 and of a Linux distribution that is a few years old: no new CSS or
+  JavaScript without a way that works there.
 - Say it plainly: texts are short, name what happened, and say what to do about it.
 - Match the existing code style; run the checks above before opening a PR.
 - For UI changes, please include a screenshot, in light and dark.

@@ -1,7 +1,7 @@
 # The work of others
 
-OpenDictate itself is under the [MIT licence](LICENSE). This is about what runs speech models on your computer: a
-program that comes with OpenDictate, and models that it downloads when you choose them.
+OpenDictate itself is under the [MIT licence](LICENSE). This is about what runs speech models on your computer (a program
+that comes with OpenDictate, and models that it downloads when you choose them), and about what its window is made with.
 
 ## The models
 
@@ -47,3 +47,15 @@ under the MIT licence:
 > WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 > COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 > OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## The window
+
+The window is made with [React](https://react.dev) and [Motion](https://motion.dev). The signs of the services in the settings
+were drawn by [LobeHub](https://github.com/lobehub/lobe-icons), and stand for the companies they belong to. The three are under the
+MIT licence as well:
+
+> Copyright (c) Meta Platforms, Inc. and affiliates.
+>
+> Copyright (c) 2024 Motion B.V.
+>
+> Copyright (c) 2023 LobeHub

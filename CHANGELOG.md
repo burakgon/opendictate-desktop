@@ -2,6 +2,24 @@
 
 All notable changes to OpenDictate are documented here.
 
+## [0.5.0] - 2026-12-27
+
+### Design
+- A new window, simpler and calmer: neutral surfaces, light or dark, and colour only where it says something. Every voice has its own, blue is what is chosen or due soon, and red is a recording.
+- Every meeting has a moon of thin lines, in the colours of those who talked. It fills while you record, and speaks along while you play it.
+- A new strip at the edge of the screen. It shows your voice while you dictate, and when you are done, your voice turns into your words: what was too much falls out, the rest is put right, and the text is typed. On a Mac you see it fly to your cursor, in apps that say where that is. None of this makes you wait: the text is typed at once.
+- A new first start: choose where speech becomes text, on your computer or online, and try it on the spot.
+- The settings are six pages instead of seven. Models on your computer and online ones stand side by side, and the page says where your sound and your words go.
+
+### Questions about all your meetings
+- Press ⌘K, or Ctrl+K, and ask: "What did we decide about the price?" The answer comes from all your meetings, and says in which one it was said, and when. The same field finds meetings by what was said in them.
+
+### Changed
+- ⌘F, or Ctrl+F, finds on the page you are reading. Everything else is found with ⌘K.
+- A key for an online service is tried before it is kept, so a wrong one is noticed at once.
+- When a recording begins, the strip reminds you to let everyone know, and one click opens the meeting.
+- On Windows and Linux the strip comes up on the screen you are working on. On Wayland it no longer covers the panels of the desktop.
+
 ## [0.4.1] - 2026-12-25
 
 ### Fixed
