@@ -1,6 +1,8 @@
 //! OpenDictate - voice dictation and voice commands for the desktop.
 
 mod active_app;
+#[cfg(any(target_os = "linux", test))]
+mod appimage;
 mod audio;
 mod chatgpt;
 mod commands;
@@ -63,8 +65,8 @@ Commands (sent to the running instance; it is started if needed):
   meeting [what]       Record a meeting, or end it: start, stop, pause, resume, mute, unmute;
                        room records only the microphone
   show [page]          Open the main window (meetings, dictations, settings, shortcuts, microphone,
-                       dictation, commands, meeting-settings, models, general)
-  update               Install the latest version now, and start it
+                       dictation, commands, meeting-settings, models, general, about)
+  update               Install the newest version now, and restart
   quit                 Quit OpenDictate
 
 On macOS the same commands are available as URLs, e.g. `open opendictate://toggle`.
@@ -149,6 +151,15 @@ pub fn run() {
     if let Some(dir) = std::env::var_os("OD_STRIPS") {
         return macos::overlay::photos::draw_every_state(dir.as_ref());
     }
+    #[cfg(target_os = "linux")]
+    {
+        if let [ask, least, ..] = &args[..] {
+            if ask == "--fits" {
+                std::process::exit(if appimage::fits(least) { 0 } else { 1 });
+            }
+        }
+        appimage::begin(&args);
+    }
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("opendictate_lib=info,warn"))
         .format_timestamp_millis()
@@ -161,7 +172,8 @@ pub fn run() {
     let (launch_tx, launch_rx) = std::sync::mpsc::channel::<(AppHandle, Vec<String>)>();
     std::thread::spawn(move || {
         for (app, args) in launch_rx {
-            if !handle_args(&app, &args) {
+            // Started at login while it runs already: nobody asked for its window.
+            if !handle_args(&app, &args) && !args.iter().any(|a| a == "--hidden") {
                 tray::show_main(&app, None);
             }
         }

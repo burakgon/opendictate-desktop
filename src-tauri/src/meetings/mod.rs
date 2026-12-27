@@ -5,7 +5,6 @@
 //! or the computer crashes, the recording is still there and the work goes on from where it was.
 
 pub mod across;
-#[cfg(target_os = "macos")]
 pub mod calls;
 pub mod capture;
 pub mod commands;

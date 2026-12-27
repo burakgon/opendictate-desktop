@@ -140,10 +140,10 @@ Take the latest version from the [releases page](https://github.com/burakgon/ope
 | | |
 | --- | --- |
 | **macOS** 12.3 or later | `.dmg`, for Apple silicon and for Intel. Signed and notarized. Recording calls needs macOS 14.4. |
-| **Linux** | `.AppImage` for any distribution, `.deb` for Debian and Ubuntu, `.rpm` for Fedora and openSUSE, and a [`PKGBUILD`](packaging/arch/PKGBUILD) for Arch |
+| **Linux** | [`OpenDictate-x86_64.AppImage`](https://github.com/burakgon/opendictate-desktop/releases/latest/download/OpenDictate-x86_64.AppImage), one file for every distribution |
 | **Windows** 10 or later | `-setup.exe` or `.msi`. Experimental, see below. |
 
-At the first start it takes a minute to choose where speech becomes text, on your computer or online, and to try it. After that OpenDictate lives in the menu bar or the system tray. On macOS and Windows, and as an AppImage, it updates itself when you say so.
+At the first start it takes a minute to choose where speech becomes text, on your computer or online, and to try it. After that OpenDictate lives in the menu bar or the system tray. It keeps itself up to date: new versions come in the background, and are installed while you aren't using it. What is new stands under *Settings, About*.
 
 ### macOS
 
@@ -161,11 +161,22 @@ A call is recorded from the speakers or headphones that are the default in the s
 
 ### Linux
 
-Wayland (KDE Plasma, GNOME, Hyprland, Sway and others) and X11. To type into other apps and to see a single key such as Right Ctrl, OpenDictate needs access to `/dev/uinput` and `/dev/input`. It offers to set that up: a small udev rule gives the person sitting at the computer access, at once and without logging out.
+Allow the file to be run (*Properties, Permissions* in your file manager) and open it. It puts itself into `~/.local/bin` and into the menu of applications, so you can delete the download. Or do all of that in a terminal:
+
+```sh
+curl -fL -o /tmp/OpenDictate https://github.com/burakgon/opendictate-desktop/releases/latest/download/OpenDictate-x86_64.AppImage
+chmod +x /tmp/OpenDictate && /tmp/OpenDictate
+```
+
+To remove it, delete `~/.local/bin/opendictate` and `~/.local/share/applications/io.github.burakgon.OpenDictate.desktop`. An AppImage that you keep in a folder of your own choice stays there.
+
+Until 0.5.3 there were packages as well. If you have one, open the AppImage once: it takes over with everything as it was. Then uninstall the package, which is called `open-dictate`, or `opendictate-desktop-bin` on Arch.
+
+It works on Wayland (KDE Plasma, GNOME, Hyprland, Sway and others) and X11. To type into other apps and to see a single key such as Right Ctrl, OpenDictate needs access to `/dev/uinput` and `/dev/input`. It offers to set that up: a small udev rule gives the person sitting at the computer access, at once and without logging out.
 
 If you would rather not, choose *How keys are heard: Through the desktop* under *Settings, Dictation, More* (key combinations only, on KDE Plasma, GNOME 48 and Hyprland), or bind `opendictate toggle` in your desktop's own settings.
 
-Recording calls uses `parec` from `pulseaudio-utils` (`libpulse` on Arch), which also works with PipeWire. It records what goes to the default output.
+Calls are recorded with PipeWire or PulseAudio, from what goes to the default output.
 
 <details>
 <summary><b>Setting up the access by hand</b></summary>
@@ -183,7 +194,12 @@ sudo udevadm trigger --subsystem-match=input --subsystem-match=misc --action=cha
 
 The name of the file has to sort before `73-seat-late.rules`. Or add yourself to the `input` group and log in again.
 
-The strip at the edge of the screen uses [gtk-layer-shell](https://github.com/wmww/gtk-layer-shell) on Wayland (`gtk-layer-shell` on Arch and Fedora, `libgtk-layer-shell0` on Debian and Ubuntu).
+</details>
+
+<details>
+<summary><b>If the window stays empty, or something else looks wrong</b></summary>
+
+OpenDictate uses the GTK and WebKit of your system where they are current, and the ones it brings along otherwise. Start it with `OPENDICTATE_LIBRARIES=own` or `OPENDICTATE_LIBRARIES=system` to see whether the others do better, and please [tell us](https://github.com/burakgon/opendictate-desktop/issues).
 </details>
 
 ## From the command line
@@ -198,11 +214,11 @@ opendictate retry             try the last failed transcription again
 opendictate action <id>       run a quick action on the selected text
 opendictate meeting [what]    record a meeting, or end it
 opendictate show [page]       open the window
-opendictate update            install the latest version and restart
+opendictate update            install the newest version now, and restart
 opendictate --hidden          start in the background
 ```
 
-Quick actions: `fix`, `formal`, `shorter`, `english`, `bullets`, `explain`, and your own. Meetings: `start`, `stop`, `pause`, `resume`, `mute`, `unmute`, and `room` to record nothing but the microphone. Pages: `meetings`, `dictations`, `settings`, and of the settings `general`, `models`, `dictation`, `commands`, `meeting-settings`, `microphone`.
+Quick actions: `fix`, `formal`, `shorter`, `english`, `bullets`, `explain`, and your own. Meetings: `start`, `stop`, `pause`, `resume`, `mute`, `unmute`, and `room` to record nothing but the microphone. Pages: `meetings`, `dictations`, `settings`, and of the settings `general`, `models`, `dictation`, `commands`, `meeting-settings`, `microphone`, `about`.
 
 ## Privacy
 
@@ -210,7 +226,7 @@ Quick actions: `fix`, `formal`, `shorter`, `english`, `bullets`, `explain`, and 
 - With a speech model on your computer, the sound doesn't leave it at all.
 - Meetings, dictations, settings and keys are files on your computer that only you can read. The sound of a meeting is deleted after 30 days, or whenever you say.
 - What passes through the clipboard is marked so that clipboard managers don't keep it.
-- Once a day OpenDictate looks on GitHub whether there is a new version. You can turn that off. Updates are only installed when you ask for it, and only if they carry the right signature.
+- Once a day OpenDictate looks on GitHub whether there is a new version, and installs it if it carries the right signature. You can turn that off.
 
 ## Questions
 

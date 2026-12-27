@@ -33,9 +33,7 @@ for sig in "${sigs[@]}"; do
   case "$asset" in
     *_aarch64.app.tar.gz) add darwin-aarch64 "$asset"; add darwin-aarch64-app "$asset" ;;
     *_x64.app.tar.gz) add darwin-x86_64 "$asset"; add darwin-x86_64-app "$asset" ;;
-    *_amd64.AppImage) add linux-x86_64 "$asset"; add linux-x86_64-appimage "$asset" ;;
-    *_amd64.deb) add linux-x86_64-deb "$asset" ;;
-    *.x86_64.rpm) add linux-x86_64-rpm "$asset" ;;
+    *-x86_64.AppImage) add linux-x86_64 "$asset"; add linux-x86_64-appimage "$asset" ;;
     *_x64_*.msi) add windows-x86_64 "$asset"; add windows-x86_64-msi "$asset" ;;
     *_x64-setup.exe) add windows-x86_64-nsis "$asset" ;;
     *) echo "::warning::don't know which platform $asset.sig is for" >&2 ;;

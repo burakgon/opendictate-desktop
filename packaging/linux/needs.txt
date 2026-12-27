@@ -1,0 +1,15 @@
+libwebkit2gtk-4.1-dev
+librsvg2-dev
+libasound2-dev
+patchelf
+squashfs-tools
+meson
+ninja-build
+wayland-protocols
+libwayland-dev
+gstreamer1.0-plugins-base
+gstreamer1.0-plugins-good
+libgstreamer1.0-dev
+libayatana-appindicator3-dev
+pulseaudio-utils
+x11-utils
