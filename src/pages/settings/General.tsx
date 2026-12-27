@@ -5,7 +5,7 @@ import { Keys, Mic, Tick } from "../../components/icons";
 import { Button, cx } from "../../components/ui";
 import { api, type Theme } from "../../lib/api";
 import { fitModels } from "../../lib/catalog";
-import { useLocal } from "../../lib/live";
+import { askAtLogin, atLogin, useLocal } from "../../lib/live";
 import { quick } from "../../lib/move";
 import { isLinux, isMac, trayName } from "../../lib/platform";
 import { failed, say } from "../../lib/say";
@@ -64,20 +64,17 @@ function Looks() {
   );
 }
 
-/** The system knows that, not the settings. */
 function AtLogin() {
-  const [on, setOn] = useState<boolean | null>(null);
+  const on = atLogin.use();
   useEffect(() => {
-    const ask = () => void api.atLogin().then(setOn, () => setOn(false));
-    ask();
-    // It can be changed there too.
-    addEventListener("focus", ask);
-    return () => removeEventListener("focus", ask);
+    askAtLogin();
+    addEventListener("focus", askAtLogin);
+    return () => removeEventListener("focus", askAtLogin);
   }, []);
   const set = (v: boolean) => {
-    setOn(v);
+    atLogin.set(v);
     api.setAtLogin(v).catch((e) => {
-      setOn(!v);
+      atLogin.set(!v);
       failed(e);
     });
   };
