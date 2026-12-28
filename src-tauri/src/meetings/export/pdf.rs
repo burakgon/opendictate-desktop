@@ -47,7 +47,7 @@ const SMALL: Look = Look(8.5, 13.0, 0x73, false);
 /// The first ones that are there are taken: on a Mac, on Windows, on Linux. What they don't have
 /// comes from whatever the system has for that writing.
 const FONTS: [&str; 3] = ["Helvetica Neue", "Segoe UI", "Noto Sans"];
-const SYMBOLS: [&str; 4] = ["Apple Symbols", "Segoe UI Symbol", "Noto Sans Symbols", "Noto Sans Symbols 2"];
+const SYMBOLS: [&str; 7] = ["Apple Symbols", "Menlo", "STIX Two Math", "Segoe UI Symbol", "Cambria Math", "Noto Sans Symbols", "Noto Sans Symbols 2"];
 
 /// The same character looks different in Japan, Korea, China and Taiwan.
 fn eastern(pages: &Pages) -> (&'static str, &'static [&'static str]) {
@@ -498,6 +498,60 @@ impl Fonts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Mac has a font for all of these. What the others have depends.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn export_finds_letters() {
+        let texts = [
+            "→ ← ↔ ⇒ ✓ ✗ ★ ☆ ☐ ☑ ● ■ – — … „“ «» € ₺ ₽ ₹ £ № ° ± × ÷ ≈ ≠ ≤ ≥ ∞ √ π µ ½ ² ™ © 𝕏", "Türkçe ığüşöç Tiếng Việt Ελληνικά Русский Українська ґєії",
+            "العربية ٠١٢ فارسی پچژگ اردو ٹڈے", "עברית שָׁלוֹם", "हिन्दी क्षत्रिय", "ภาษาไทย น้ำ", "简体中文 繁體中文 龘", "日本語 カタカナ ﾊﾝｶｸ", "한국어", "🎉👩‍💻🇹🇷👍🏽", "বাংলা தமிழ் తెలుగు ქართული Հայերեն አማርኛ ខ្មែរ မြန်မာ ລາວ",
+        ];
+        for bold in [false, true] {
+            for text in texts {
+                let pages = Pages { title: String::new(), blocks: vec![Block::Text(text.into())], language: None, rtl: false, letter: false, started: chrono::Local::now() };
+                let set = Setter::new(&pages).set(text.into(), Look(10.5, 15.0, 0, bold), &[], (0.0, 400.0), false, Alignment::Start);
+                let missing: Vec<&str> = set
+                    .layout
+                    .lines()
+                    .flat_map(|l| l.runs().collect::<Vec<_>>())
+                    .flat_map(|r| r.clusters().filter(|c| c.glyphs().any(|g| g.id == 0)).map(|c| &text[c.text_range()]).collect::<Vec<_>>())
+                    .collect();
+                assert!(missing.is_empty(), "{missing:?} of {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn export_fills_pages() {
+        let text = |lines: usize| vec!["One line"; lines].join("\n");
+        for shift in 1..60 {
+            let mut blocks = vec![Block::Title("Plan".into())];
+            for i in 0..40 {
+                blocks.push(Block::Heading(format!("Part {i}")));
+                blocks.push(Block::Text(text(1 + (i * 7 + shift) % 9)));
+            }
+            // Longer than two pages.
+            blocks.push(Block::Text(text(130 + shift)));
+            let pages = Pages { title: "Plan".into(), blocks, language: None, rtl: false, letter: false, started: chrono::Local::now() };
+            let pieces = pieces(&pages, &mut Setter::new(&pages), 400.0);
+            let sheets = arrange(&pieces, 700.0);
+            let mut next = (0, 0);
+            for sheet in &sheets {
+                let last = sheet.last().unwrap();
+                assert!(pieces[last.piece].kind != Kind::Heading, "a heading alone at the end");
+                for s in sheet {
+                    let count = pieces[s.piece].set.layout.len();
+                    assert_eq!((s.piece, s.lines.start), next);
+                    assert!(s.lines.len() > 1 || count == 1, "a line alone: {:?} of {count}", s.lines);
+                    let bottom = pieces[s.piece].set.layout.get(s.lines.end - 1).unwrap().metrics().block_max_coord;
+                    assert!(s.y + bottom <= 700.1);
+                    next = if s.lines.end == count { (s.piece + 1, 0) } else { (s.piece, s.lines.end) };
+                }
+            }
+            assert_eq!(next, (pieces.len(), 0));
+        }
+    }
 
     #[test]
     fn export_says_when_there_is_no_font() {

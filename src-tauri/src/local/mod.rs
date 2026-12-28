@@ -266,17 +266,17 @@ impl Local {
     fn usable(&self, id: &str, language: Option<&str>) -> Result<&'static Model> {
         let settled = |text: String| Err(Refused::until_settled(text).into());
         let Some(model) = Model::find(id).filter(|m| m.kind == Kind::Speech) else {
-            return settled(format!("There is no model called '{id}' for this computer. Choose another one in the settings, under Speech and AI."));
+            return settled(format!("There is no model called '{id}' for this computer. Choose another one in OpenDictate."));
         };
         if !self.is_here(id) {
             if let Some(job) = self.jobs.lock().get(id) {
                 let percent = job.done.load(Ordering::Relaxed) * 100 / model.size;
                 return Err(Unreachable::not_yet(format!("{} is still being downloaded: {percent} %.", model.name)).into());
             }
-            return settled(format!("{} isn’t on this computer. Download it in the settings, under Speech and AI.", model.name));
+            return settled(format!("{} isn’t on this computer. Download it where you choose the model.", model.name));
         }
         if language.is_some_and(|l| !model.knows(l)) {
-            return settled(format!("{} doesn’t know the language you speak. Choose another model in the settings, under Speech and AI.", model.name));
+            return settled(format!("{} doesn’t know the language you speak. Choose another model in OpenDictate.", model.name));
         }
         Ok(model)
     }
@@ -687,9 +687,9 @@ fn plainly(model: &Model, e: anyhow::Error) -> anyhow::Error {
     log::warn!("{}: {unable} ({:?})", model.id, unable.why);
     let name = model.name;
     let text = match unable.why {
-        Why::Model => format!("{name} can’t be opened. Delete it in the settings, under Speech and AI, and download it again."),
-        Why::Language => format!("{name} doesn’t know the language you speak. Choose another model in the settings, under Speech and AI."),
-        Why::Memory | Why::Chip => format!("There isn’t enough memory for {name}. Choose a smaller model in the settings, under Speech and AI."),
+        Why::Model => format!("{name} can’t be opened. Delete it where you choose the model, and download it again."),
+        Why::Language => format!("{name} doesn’t know the language you speak. Choose another model in OpenDictate."),
+        Why::Memory | Why::Chip => format!("There isn’t enough memory for {name}. Choose a smaller model in OpenDictate."),
         Why::Forgotten | Why::Other => return anyhow!("{name} couldn’t write this down: {unable}"),
     };
     Refused::until_settled(text).into()
