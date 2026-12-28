@@ -1,8 +1,8 @@
 # The work of others
 
 OpenDictate itself is under the [MIT licence](LICENSE). This is about what runs speech models on your computer (a program
-that comes with OpenDictate, and models that it downloads when you choose them), about what its window is made with, and
-about what else is in the file for Linux.
+that comes with OpenDictate, and models that it downloads when you choose them), about what its window is made with, about
+what writes a meeting into a file, and about what else is in the file for Linux.
 
 ## The models
 
@@ -88,3 +88,15 @@ MIT licence as well:
 > Copyright (c) 2024 Motion B.V.
 >
 > Copyright (c) 2023 LobeHub
+
+## Meetings as files
+
+| What | Made by | Licence |
+| --- | --- | --- |
+| [Parley](https://github.com/linebender/parley), which sets the text of a PDF | The Parley Authors | [MIT](https://opensource.org/license/mit) or [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+| [HarfRust](https://github.com/harfbuzz/harfrust), which finds the shapes of its letters | The HarfRust and HarfBuzz authors | [MIT](https://opensource.org/license/mit) |
+| [krilla](https://github.com/LaurenzV/krilla), which writes the PDF | Laurenz Stampfl | [MIT](https://opensource.org/license/mit) or [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+| [ICU4X](https://github.com/unicode-org/icu4x), which knows where a line may end | Unicode, Inc. | [Unicode 3.0](https://www.unicode.org/license.txt) |
+| [rusty_mp3](https://github.com/Remade-With-Rust/remade_ffmpeg_rs), which writes MP3 | Mata Network | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+
+The letters in a PDF come from the fonts of your computer. Only the ones that are used are in the file.

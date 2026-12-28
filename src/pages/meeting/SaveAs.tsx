@@ -27,7 +27,7 @@ const KINDS: { id: Kind; name: string; for: string; sign: ReactNode; ends: strin
   { id: "sound", name: "Sound", for: "To listen to it again", sign: <Loud />, ends: ["flac"] },
 ];
 /** Roughly, for a minute of sound. */
-const MB: Record<string, number> = { m4a: 0.48, mp3: 0.48, flac: 0.9, wav: 1.9 };
+const MB: Record<string, number> = { m4a: 0.36, mp3: 0.48, flac: 0.9, wav: 1.9 };
 
 type Part = "summary" | "transcript" | "notes" | "names" | "times";
 const PARTS: Record<Part, string> = { summary: "Summary", transcript: "Transcript", notes: "Your notes", names: "Names", times: "Times" };

@@ -6,7 +6,7 @@ authors = ["Burak Gon"]
 license = "MIT"
 repository = "https://github.com/burakgon/opendictate-desktop"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.96"
 # The other one, src/bin/opendictate-engine.rs, runs speech models for it.
 default-run = "opendictate"
 
@@ -145,3 +145,8 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+[lints.clippy]
+# Matters of taste that came with newer versions of Rust. The code for sound reads well as it is.
+chunks_exact_to_as_chunks = "allow"
+manual_is_multiple_of = "allow"

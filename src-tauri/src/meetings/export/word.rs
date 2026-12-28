@@ -83,12 +83,6 @@ fn tick_box(done: bool) -> String {
     )
 }
 
-/// Room beside the text for something small, in twentieths of a point. It isn't left to the style,
-/// because the preview of macOS doesn't look there.
-fn hanging(room: u32) -> String {
-    format!(r#"<w:tabs><w:tab w:val="left" w:pos="{room}"/></w:tabs>|<w:ind w:left="{room}" w:hanging="{room}"/>"#)
-}
-
 const TAB: &str = "<w:r><w:tab/></w:r>";
 const QUIET: &str = r#"<w:rStyle w:val="Quiet"/>"#;
 
@@ -96,9 +90,7 @@ fn document(pages: &Pages) -> String {
     let direction = |t: &str| reads_from_right(t).unwrap_or(pages.rtl);
     let paragraph = |style: &str, more: &str, rtl: bool, content: &str| {
         let style = if style.is_empty() { String::new() } else { format!(r#"<w:pStyle w:val="{style}"/>"#) };
-        // The order of these is fixed, and what stands beside the text comes before it.
-        let (tabs, more) = more.split_once('|').unwrap_or(("", more));
-        format!("<w:p><w:pPr>{style}{tabs}{}{more}</w:pPr>{content}</w:p>", if rtl { "<w:bidi/>" } else { "" })
+        format!("<w:p><w:pPr>{style}{}{more}</w:pPr>{content}</w:p>", if rtl { "<w:bidi/>" } else { "" })
     };
     let simple = |style: &str, text: &str| paragraph(style, "", direction(text), &run(text, "", direction(text)));
     let mut body = String::new();
@@ -113,7 +105,7 @@ fn document(pages: &Pages) -> String {
                 for t in tasks {
                     let rtl = direction(&t.text);
                     let who = if t.who.is_empty() { String::new() } else { run(&format!("  {}", t.who), QUIET, rtl) };
-                    body += &paragraph("Task", &hanging(397), rtl, &(tick_box(t.done) + TAB + &run(&t.text, "", rtl) + &who));
+                    body += &paragraph("Task", "", rtl, &(tick_box(t.done) + TAB + &run(&t.text, "", rtl) + &who));
                 }
             }
             Block::Speech(s) => {
@@ -121,8 +113,8 @@ fn document(pages: &Pages) -> String {
                 let at = s.at.as_ref().map(|a| run(a, QUIET, rtl) + TAB).unwrap_or_default();
                 let who = s.who.as_ref().map(|w| run(&format!("{w}:"), "<w:b/><w:bCs/>", rtl) + &run(" ", "", rtl)).unwrap_or_default();
                 // Without times there is nothing to stand beside the text.
-                let more = if s.at.is_some() { hanging(794) } else { String::new() };
-                body += &paragraph("Speech", &more, rtl, &(at + &who + &run(&s.text, "", rtl)));
+                let more = if s.at.is_none() { r#"<w:ind w:left="0" w:firstLine="0"/>"# } else { "" };
+                body += &paragraph("Speech", more, rtl, &(at + &who + &run(&s.text, "", rtl)));
             }
         }
     }
@@ -160,8 +152,8 @@ fn styles(pages: &Pages) -> String {
         style("Subtitle", "Subtitle", next, r#"<w:spacing w:after="320"/>"#, &format!(r#"<w:color w:val="737373"/>{}"#, size(19))),
         style("Heading1", "heading 1", next, r#"<w:keepNext/><w:keepLines/><w:spacing w:before="360" w:after="100"/><w:outlineLvl w:val="0"/>"#, &format!("{bold}{}", size(26))),
         style("ListBullet", "List Bullet", "", r#"<w:numPr><w:numId w:val="1"/></w:numPr><w:spacing w:after="60"/>"#, ""),
-        style("Task", "Task", "", r#"<w:spacing w:after="60"/>"#, ""),
-        style("Speech", "Speech", "", r#"<w:spacing w:after="140"/>"#, ""),
+        style("Task", "Task", "", r#"<w:tabs><w:tab w:val="left" w:pos="397"/></w:tabs><w:spacing w:after="60"/><w:ind w:left="397" w:hanging="397"/>"#, ""),
+        style("Speech", "Speech", "", r#"<w:tabs><w:tab w:val="left" w:pos="794"/></w:tabs><w:spacing w:after="140"/><w:ind w:left="794" w:hanging="794"/>"#, ""),
     ];
     format!(
         r#"{HEAD}<w:styles xmlns:w="{MAIN}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="{east}" w:cs="Arial"/>{}{tag}</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="140" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style><w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/></w:style><w:style w:type="character" w:customStyle="1" w:styleId="Quiet"><w:name w:val="Quiet"/><w:rPr><w:color w:val="737373"/>{}</w:rPr></w:style>{}</w:styles>"#,
