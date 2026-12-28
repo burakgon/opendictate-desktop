@@ -56,7 +56,8 @@
 /* All three can be used at any time. Only while it is about one of them the others step back. */
 .page-top.is-about > .one-way:not(.lit) h2 { color: rgb(var(--ink) / 0.62); }
 .is-about > .one-way:not(.lit) p { color: var(--t3); }
-.its-tool > .show-it { margin-left: auto; font-size: 12.5px; font-weight: var(--medium); color: var(--t2); opacity: 0; translate: -4px 0; pointer-events: none; transition: opacity 0.18s, translate 0.3s var(--out); }
+.its-tool > .tap-key { flex: none; }
+.its-tool > .show-it { margin-left: auto; white-space: nowrap; font-size: 12.5px; font-weight: var(--medium); color: var(--t2); opacity: 0; translate: -4px 0; pointer-events: none; transition: opacity 0.18s, translate 0.3s var(--out); }
 .one-way:hover .show-it, .shows-it:focus-visible ~ .its-tool .show-it { opacity: 1; translate: 0 0; }
 /* A key that records */
 .to-record.as-key, .tap-rec { width: 46px; height: 28px; padding: 0; border-radius: 8px; }
@@ -67,6 +68,10 @@
 .tap-rec { display: grid; place-items: center; background: rgb(220 54 57 / 0.2); }
 .tap-rec .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--red); }
 .tap-rec.is-on .dot { animation: shines-now 0.9s ease-in-out infinite alternate; }
+/* Four keys leave no room beside them. */
+@container pane (max-width: 940px) {
+  .its-tool:has(kbd:nth-child(4)) > .show-it { display: none; }
+}
 @container pane (max-width: 640px) {
   .page-top:not(.three-ways) h2 { max-width: 240px; font-size: 19px; line-height: 27px; }
   .page-does:has(.imports) { margin-top: 46px; }
