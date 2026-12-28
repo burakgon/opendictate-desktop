@@ -40,6 +40,13 @@ Tap <kbd>Right ⌘</kbd>, speak, and tap it again. A second or so later your wor
 - **With your words.** Names and terms you use a lot are spelled the way you wrote them down. Correct a name once, and it is remembered.
 - **Never lost.** If writing it down fails, the recording is kept and can be tried again. You can also go back to an older dictation, hear it, and have it written by another model.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/home-dark.png" />
+    <img src="docs/pictures/home.png" width="860" alt="The window of OpenDictate: what a tap of the key does, what holding it does, a button to record a meeting, and below them everything that was dictated and recorded today." />
+  </picture>
+</p>
+
 ## Commands
 
 Hold the key instead of tapping it, and say what should happen to the text you have selected. If nothing is selected, something new is written.
@@ -109,7 +116,7 @@ You choose where speech becomes text. **On your computer** it is free, private, 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/models-dark.png" />
-    <img src="docs/pictures/models.png" width="860" alt="The settings of OpenDictate: speech becomes text on this Mac or online, with OpenRouter, OpenAI, Groq, Mistral or your own server." />
+    <img src="docs/pictures/models.png" width="860" alt="The way of a dictation, opened at the top of the window: which microphone hears you, which model writes it down, which one tidies it up, and where it is typed and kept." />
   </picture>
 </p>
 

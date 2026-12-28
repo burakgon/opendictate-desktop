@@ -245,6 +245,12 @@ pub fn history_version(engine: State<'_, Arc<Engine>>, id: u64, index: usize) ->
     engine.choose_version(id, index).ok_or_else(|| "This dictation is no longer there.".into())
 }
 
+/// Whether something was misheard, and not only said in another way: "Pria" and "Priya", but not "ten" and "noon".
+#[tauri::command]
+pub fn was_misheard(was: String, now: String) -> bool {
+    crate::corrections::corrected(&was, &now).is_some()
+}
+
 /// What an app is called, and its picture.
 #[tauri::command]
 pub async fn app_about(ids: Vec<String>) -> Vec<crate::apps::App> {

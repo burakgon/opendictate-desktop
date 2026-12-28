@@ -2,10 +2,11 @@
 
 .page section > h2:has(> small) { display: flex; align-items: center; }
 .page h2 > small { margin-left: 8px; font-size: 12.5px; font-weight: 400; color: var(--t3); font-variant-numeric: tabular-nums; }
-.of-one-person { display: grid; grid-template-columns: 128px minmax(0, 1fr); padding: 8px 0 9px; }
+.of-one-person { display: grid; grid-template-columns: 144px minmax(0, 1fr); padding: 8px 0 9px; }
 .of-one-person + .of-one-person { box-shadow: inset 0 0.5px 0 var(--hair); }
 .whose-name { position: relative; display: flex; align-items: center; gap: 9px; align-self: start; height: 33px; min-width: 0; font-size: 13.5px; font-weight: var(--medium); color: var(--t1); cursor: default; }
 .whose-name > .add-one { margin: 0; }
+.whose-name > :nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .of-one-person:hover .add-one, .of-one-person .add-one:focus-visible { opacity: 1; }
 .page .of-one-person ul { margin: 0 -12px 0 0; }
 .todo > .from { order: 1; min-width: 40px; }
