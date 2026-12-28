@@ -215,19 +215,23 @@ export function Light() {
     };
     let off: (() => void) | null = null;
     let slow = 0;
+    /** Pictures that are still drawn once nothing moves any more: WebKit on Linux shows one only when the next one comes. */
+    let more = 0;
     const step = (_: number, dt: number) => {
       const goes = talk.step(dt);
       silk?.draw(talk.seen);
       // Where it can't keep up it stands still, and the rest of the window doesn't have to wait for it.
       slow = dt > 0.034 ? slow + 1 : Math.max(0, slow - 0.2);
       if (slow > 40) talk.calm = true;
-      if (goes) return;
+      if (goes) more = 3;
+      if (more-- > 0) return;
       off?.();
       off = null;
     };
     const run = () => {
       if (!silk) return;
       talk.calm ||= calm();
+      more = 3;
       if (!off) off = every(step);
     };
     room();
