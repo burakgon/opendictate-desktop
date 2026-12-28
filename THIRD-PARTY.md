@@ -49,6 +49,9 @@ under the MIT licence:
 > COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 > OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+On Windows, OpenDictate itself uses [png](https://github.com/image-rs/image-png) by The image-rs Developers for the icons of
+apps, under the MIT licence or [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+
 ## The file for Linux
 
 It brings along what isn't on every computer: [GTK](https://www.gtk.org), [WebKitGTK](https://webkitgtk.org) and

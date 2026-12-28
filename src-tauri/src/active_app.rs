@@ -177,7 +177,7 @@ mod linux {
         wm_class: Option<String>,
     }
 
-    fn desktop_dirs() -> Vec<PathBuf> {
+    pub fn desktop_dirs() -> Vec<PathBuf> {
         let mut dirs = Vec::new();
         let mut push = |p: PathBuf| {
             if !dirs.contains(&p) {
@@ -289,7 +289,89 @@ mod linux {
     }
 }
 
-/// The focused application: its id/class (lower-cased) on Linux, its name on macOS.
+#[cfg(target_os = "linux")]
+pub use linux::desktop_dirs;
+
+#[cfg(target_os = "windows")]
+mod windows {
+    use std::{collections::HashMap, path::PathBuf, ptr};
+
+    use parking_lot::Mutex;
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HWND, LPARAM},
+        System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION},
+        UI::WindowsAndMessaging::{EnumChildWindows, GetForegroundWindow, GetWindowThreadProcessId},
+    };
+
+    /// Where the programs are that had the focus, by the names `focused` gave them.
+    static PATHS: Mutex<Option<HashMap<String, PathBuf>>> = Mutex::new(None);
+
+    /// Where the program of a process is.
+    pub fn program(process: u32) -> Option<PathBuf> {
+        // Longer than any path a program can be started from.
+        let (mut path, mut long) = (vec![0u16; 32768], 32768u32);
+        // SAFETY: `long` tells how much room there is, and then how much was needed. The process is closed again.
+        let known = unsafe {
+            let open = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+            if open.is_null() {
+                return None;
+            }
+            let known = QueryFullProcessImageNameW(open, PROCESS_NAME_WIN32, path.as_mut_ptr(), &mut long);
+            CloseHandle(open);
+            known != 0
+        };
+        known.then(|| PathBuf::from(String::from_utf16_lossy(&path[..long as usize])))
+    }
+
+    fn process_of(window: HWND) -> u32 {
+        let mut process = 0;
+        // SAFETY: a window that is gone has no process, and the number stays 0.
+        unsafe { GetWindowThreadProcessId(window, &mut process) };
+        process
+    }
+
+    /// Finds the first window inside another one that belongs to another process.
+    unsafe extern "system" fn other(window: HWND, found: LPARAM) -> i32 {
+        // SAFETY: `focused` hands over these two numbers, and waits until all windows were seen.
+        let (host, inside) = unsafe { &mut *(found as *mut (u32, u32)) };
+        let process = process_of(window);
+        if process != 0 && process != *host {
+            *inside = process;
+            return 0;
+        }
+        1
+    }
+
+    /// The program with the focus, by the name of its file: "outlook" for OUTLOOK.EXE.
+    pub fn focused() -> Option<String> {
+        // SAFETY: a plain question.
+        let window = unsafe { GetForegroundWindow() };
+        if window.is_null() {
+            return None;
+        }
+        let name = |path: &PathBuf| Some(path.file_stem()?.to_string_lossy().to_lowercase());
+        let mut processes = (process_of(window), 0u32);
+        let mut path = program(processes.0)?;
+        // Apps from the store are shown in a window of Windows' own.
+        if name(&path)? == "applicationframehost" {
+            // SAFETY: the numbers live until all windows were seen, which is when this returns.
+            unsafe { EnumChildWindows(window, Some(other), ptr::from_mut(&mut processes) as LPARAM) };
+            path = program(processes.1)?;
+        }
+        let name = name(&path)?;
+        PATHS.lock().get_or_insert_default().insert(name.clone(), path);
+        Some(name)
+    }
+
+    /// Where a program is that had the focus since OpenDictate was started.
+    pub fn path_of(name: &str) -> Option<PathBuf> {
+        PATHS.lock().as_ref()?.get(name).cloned()
+    }
+}
+#[cfg(target_os = "windows")]
+pub use windows::{path_of, program};
+
+/// The focused application: its id/class (lower-cased) on Linux, its name on macOS, that of its program on Windows.
 pub async fn active_app() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
@@ -301,7 +383,7 @@ pub async fn active_app() -> Option<String> {
     }
     #[cfg(target_os = "windows")]
     {
-        None
+        windows::focused()
     }
 }
 

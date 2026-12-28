@@ -3,6 +3,7 @@
 //
 //   http://localhost:1420/?scene=empty       before the first meeting
 //   http://localhost:1420/?scene=welcome     the first start
+//   http://localhost:1420/?scene=talks&many  dictates every day, and has never recorded a meeting
 //   http://localhost:1420/?scene=trouble     what it looks like when things go wrong
 //   http://localhost:1420/?scene=nobody      without a model that writes
 //   http://localhost:1420/?local             with a speech model on this computer
@@ -10,11 +11,28 @@
 //   http://localhost:1420/?os=linux#models   another system, another page
 
 import { emit } from "@tauri-apps/api/event";
+import { WEEK } from "./said";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import type { Brief, ChatGpt, HistoryEntry, Line, Local, LocalModel, LocalTask, Meeting, ModelRef, Now, Person, ProviderInfo, Settings, Status, Summary, SystemStatus, Template, Update } from "../lib/api";
+import type { AppAbout, Brief, ChatGpt, HistoryEntry, Line, Local, LocalModel, LocalTask, Meeting, ModelRef, Now, Person, ProviderInfo, Settings, Status, Summary, SystemStatus, Template, Update } from "../lib/api";
+import { ask } from "./ask";
 import demo from "./demo.json";
+import { TONGUES } from "./tongues";
+import { tell as desk, type Lands } from "./desk";
+import { murmur } from "../strip/shown";
+import calendar from "./apps/calendar.png";
+import mail from "./apps/mail.png";
+import messages from "./apps/messages.png";
+import notes from "./apps/notes.png";
+import safari from "./apps/safari.png";
 
 const query = new URLSearchParams(window.location.search);
+// A computer whose graphics card can't be used.
+if (query.has("nogl")) {
+  const get = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...more: unknown[]) {
+    return kind.startsWith("webgl") ? null : (get as (...a: unknown[]) => unknown).call(this, kind, ...more);
+  } as typeof get;
+}
 const scene = query.get("scene") ?? "";
 const os = (query.get("os") ?? (/Mac/.test(navigator.platform) ? "macos" : "linux")) as SystemStatus["environment"]["os"];
 const MINUTE = 60_000;
@@ -73,17 +91,17 @@ function meeting(over: Partial<Meeting>): Meeting {
   };
 }
 
-const short = (overview: string, tasks: string[] = []): Summary => ({
+const short = (overview: string, tasks: [task: string, owner: string | null][] = []): Summary => ({
   ...(demo.summary as Summary),
   overview,
   decisions: [],
   topics: [],
   questions: [],
-  actions: tasks.map((task) => ({ task, owner: null, due: null, due_date: null, refs: [], done: false })),
+  actions: tasks.map(([task, owner]) => ({ task, owner, due: null, due_date: null, refs: [], done: false })),
 });
 
 const all: Meeting[] =
-  scene === "empty" || scene === "welcome"
+  scene === "empty" || scene === "welcome" || scene === "talks"
     ? []
     : [
         meeting({ summary: { ...(demo.summary as Summary), written: NOW - 80 * MINUTE }, lines, speakers: speakers(lines), notes: "Ask about the credit for Hanson!\nLisbon: who?" }),
@@ -95,7 +113,7 @@ const all: Meeting[] =
           people: ["Lena", "Priya", "Me"],
           summary: short(
             "Lena has done customer support for four years, most recently for a payroll product, and would like to work with fewer, larger customers. Speaks German and French, asks for 52,000 and can start on 2 February.",
-            ["Tell Lena by Tuesday how it goes on"],
+            [["Tell Lena by Tuesday how it goes on", "Priya"]],
           ),
         }),
         meeting({
@@ -106,9 +124,9 @@ const all: Meeting[] =
           title: "Visit from Hanson Logistics",
           people: ["Mr Hanson", "Ines", "Kate", "Me"],
           summary: short("Hanson wants to connect the warehouse in Rotterdam by April and needs an import from their old system for that. The outage came up; a credit would settle it. They renew in January if the import works.", [
-            "Send the format for the import",
-            "Name a contact for Rotterdam",
-            "Offer a date for the training",
+            ["Send the format for the import", "Me"],
+            ["Name a contact for Rotterdam", "Me"],
+            ["Offer a date for the training", "Kate"],
           ]),
         }),
         meeting({
@@ -117,7 +135,7 @@ const all: Meeting[] =
           secs: 27 * 60,
           title: "One-on-one with Arjun",
           people: ["Arjun", "Me"],
-          summary: short("The migration takes longer than planned but is going well. Arjun wants to hand over on-call duty for two weeks so that it can be finished before the end of January.", ["Ask Nora about on-call duty"]),
+          summary: short("The migration takes longer than planned but is going well. Arjun wants to hand over on-call duty for two weeks so that it can be finished before the end of January.", [["Ask Nora about on-call duty", "Me"]]),
         }),
         meeting({
           id: "talk",
@@ -213,6 +231,16 @@ let settings: Settings = {
     polish_prompt: "",
     replacements: [{ from: "my address", to: "12 Harbour Street, Melbourne" }],
     trailing_space: true,
+    live: true,
+    live_online: false,
+    tones: [
+      { where: "mail", tone: "proper" },
+      { where: "chat", tone: "relaxed" },
+      { where: "else", tone: "natural" },
+    ],
+    learns: true,
+    learned: scene === "empty" || scene === "welcome" ? [] : [{ word: "Arjun", was: "are June" }],
+    keep_sound_days: 7,
   },
   command: {
     enabled: true,
@@ -305,6 +333,8 @@ const said = (id: number, ago: number, text: string, app: string, over: Partial<
   words: text.split(" ").length,
   inserted: true,
   app,
+  // After a week the sound is gone.
+  sound: ago < 5 * 24 * HOUR,
   ...over,
 });
 // ?update=looking|found|fetching|ready|installing|trouble|failed|package|asks|moved|news
@@ -316,7 +346,7 @@ let newer: Update = {
   way: state === "package" ? "package" : state === "moved" ? "moved" : "itself",
   quiet: state !== "package" && state !== "asks" && state !== "failed",
   version: next ? "0.7.0" : null,
-  notes: next ? "### New\n- The strip shows how long you have been talking, when you talk for more than a minute.\n\n### Fixed\n- *Search or ask* finds meetings again that have no title." : null,
+  notes: next ? "### New\n- The strip shows how long you have been talking, when you talk for more than a minute.\n\n### Fixed\n- *Search* finds meetings again that have no title." : null,
   share: state === "fetching" ? 0.42 : 0,
   asked: false,
   checked: NOW - 2.4 * 3600_000,
@@ -332,29 +362,15 @@ const tellUpdate = (change: Partial<Update>) => {
 let history: HistoryEntry[] =
   scene === "empty" || scene === "welcome"
     ? []
-    : [
-        said(9, 6 * MINUTE, "Hi Ines, thanks for coming by on Friday. The format for the import is attached; a file from the old system with ten rows would be enough for us to try it out.", "Mail", {
-          transcript: "hi ines um thanks for coming by on thursday no friday the format for the import is attached a file from the old system with uh ten rows would be enough for us to try it out",
-        }),
-        said(8, 40 * MINUTE, "Running ten minutes late, please start without me.", "Messages"),
-        said(7, 3 * HOUR, "Could you look at the pull request when you have a moment? There is no hurry, tomorrow is fine.", "Slack", {
-          kind: "command",
-          transcript: "Make this sound less demanding",
-          selection: "Review my PR today please.",
-        }),
-        said(6, 3.5 * HOUR, "- Rebuild indexes on Sunday nights only\n- Write a runbook\n- Tell support before every maintenance", "Notes"),
-        said(5, 26 * HOUR, "The restore took 52 minutes, and most of that was copying. If we keep a warm copy in the second region, we should get below ten.", "Linear"),
-        said(4, 27 * HOUR, "Können wir das Gespräch auf Donnerstag um elf verschieben?", "Mail", { kind: "action", transcript: "To German", selection: "Can we move the call to Thursday at eleven?" }),
-        said(3, 4 * 24 * HOUR, "Two tickets for Lisbon, the early price ends on Friday.", "Calendar"),
-      ];
+    : WEEK.map((w, i) => said(WEEK.length - i, NOW - Date.parse(w.at), w.text, w.app, w.asked ? { kind: "command", transcript: w.asked, selection: w.of } : { transcript: w.as ?? w.text }));
 
 if (query.has("many")) {
-  const parts = all[0].lines.map((l) => l.text);
+  const parts = lines.map((l) => l.text);
   for (let i = 0; i < 240; i++) {
     const text = parts.slice(i % 40, (i % 40) + 1 + ((i * 7) % 9)).join(" ");
-    history.push(said(-1 - i, (5 * 24 + 7 * i) * HOUR, text, ["Mail", "Slack", "Notes", "Linear", "Safari"][i % 5], i % 6 ? { transcript: text.toLowerCase() } : {}));
+    history.push(said(-1 - i, (5 * 24 + 7 * i) * HOUR, text, ["Mail", "Messages", "Notes", "Calendar", "Safari"][i % 5], i % 6 ? { transcript: text.toLowerCase() } : {}));
   }
-  for (let i = 0; i < 40; i++) all.push({ ...all[1 + (i % 4)], id: `more${i}`, started: NOW - (12 + 2 * i) * 24 * HOUR });
+  for (let i = 0; all.length && i < 40; i++) all.push({ ...all[1 + (i % 4)], id: `more${i}`, started: NOW - (12 + 2 * i) * 24 * HOUR });
 }
 
 const listed = (m: Meeting): Brief => ({
@@ -364,6 +380,7 @@ const listed = (m: Meeting): Brief => ({
   kind: m.kind,
   state: m.state,
   title: m.title,
+  part: m.state === "transcribing" && m.kind === "file" && m.secs ? m.written / m.secs : undefined,
   people: m.people.length ? m.people : m.speakers.filter((s) => s.known && !s.me).map((s) => s.label).concat(m.speakers.some((s) => s.me) ? ["Me"] : []),
   overview: m.summary?.overview ?? "",
   open: m.summary?.actions.filter((a) => !a.done).length ?? 0,
@@ -510,6 +527,8 @@ async function finish(): Promise<string | null> {
   window.clearInterval(clockwork);
   now = null;
   emit("od://recording", null);
+  // Nobody records a whole meeting only to see what comes out of it: here it is the one that is there already.
+  Object.assign(m, { lines, speakers: speakers(lines), secs: lines[lines.length - 1].end + 2, written: lines[lines.length - 1].end });
   summarize(m);
   return m.id;
 }
@@ -518,7 +537,7 @@ function summarize(m: Meeting) {
   const steps: [number, () => void][] = [
     [0, () => Object.assign(m, { state: "summarizing", trouble: null, work: { doing: "writing", done: null, hitch: null } })],
     [2600, () => (m.work = { doing: "checking", done: null, hitch: null })],
-    [5200, () => Object.assign(m, { state: "ready", work: null, sound: true, title: m.titled ? m.title : all[all.length - 5]?.title, summary: { ...structuredClone(demo.summary as Summary), template: m.template && m.template !== "auto" ? m.template : "team" }, speakers: speakers(m.lines) })],
+    [5200, () => Object.assign(m, { state: "ready", work: null, sound: true, title: m.titled ? m.title : "The outage, and a new price", summary: { ...structuredClone(demo.summary as Summary), template: m.template && m.template !== "auto" ? m.template : "team" }, speakers: speakers(m.lines) })],
   ];
   for (const [after, f] of steps)
     window.setTimeout(() => {
@@ -573,46 +592,246 @@ const alone = (word: string) => new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(/[
 const places = (m: Meeting, word: string) =>
   [...m.lines.map((l) => l.text), JSON.stringify(m.summary ?? "")].reduce((n, t) => n + (t.match(alone(word))?.length ?? 0), 0);
 
-// Dictating: a click on the key in the window does what the key does. What is said is made up.
-const SAID = [
-  ["um hi Kate the the tickets for Lisbon are booked we fly on the third no wait the fourth of February", "Hi Kate, the tickets for Lisbon are booked. We fly on the fourth of February."],
-  ["running ten minutes late uh please start without me", "Running ten minutes late, please start without me."],
+// Dictating: a click on the key in the window does what the key does. What is said is made up. After a bar comes what is
+// typed for it, "-" for nothing.
+const words = (text: string) =>
+  text.split(" ").map((w) => {
+    const [said, typed = said] = w.split("|");
+    return { said, typed: typed === "-" ? "" : typed, tight: false };
+  });
+const typed = (w: { typed: string }[]) => w.map((x) => x.typed).filter(Boolean).join(" ");
+const heardAs = (w: { said: string }[]) => w.map((x) => x.said).join(" ");
+const SAID = ["uh|- i’ll|I’ll be about ten minutes late|late, but but|- please start without me|me.", "um|- can|Can you send me the the|- photos from lisbon|Lisbon before thursday|- no|- wait|- friday|Friday?"].map(words);
+/** What is asked for, and what it makes of the text that is selected. */
+const ASKED: [RegExp, string, string][] = [
+  [/kindly request/, "make this shorter and friendlier", "Could you send me the ten rows today? Thank you!"],
+  [/ten minutes late/, "make it friendlier", "I’m so sorry, I’ll be about ten minutes late. Please do start without me!"],
+  [/photos from Lisbon/, "make it friendlier", "Could you send me the photos from Lisbon before Friday? I can’t wait to see them!"],
+  [/ten rows today/, "translate this into spanish", "¿Podrías enviarme hoy las diez filas? ¡Gracias!"],
+  [/For Friday we need/, "turn this into a list", "- The numbers from Arjun\n- Two tickets for Lisbon\n- A room for six people"],
+  [/^$/, "write a short thank you note", "Thank you for the great work this week. Our customers have noticed it, too. Enjoy the weekend!"],
+  [/./, "make this friendlier", ""],
 ];
-let dictating = false;
+let dictating: Status["mode"] | null = null;
 let session = 0;
 let turn = 0;
 const status = (over: Partial<Status>): Status => ({ phase: "idle", mode: "dictate", message: null, preview: null, session, selection_chars: null, step: null, retryable: false, detail: null, about: "", act: null, hint: null, words: [], ...over });
 let latest: Status | null = null;
-const tell = (over: Partial<Status>) => emit("od://status", (latest = status(over)));
+const tell = (over: Partial<Status>, lands?: Lands) => {
+  emit("od://status", (latest = status(over)));
+  desk(latest, lands, settings.general.show_overlay ? (settings.general.overlay_position as "top" | "bottom") : null);
+};
 function quiet(phase: Status["phase"], message: string | null) {
-  dictating = false;
+  dictating = null;
   tell({ phase, message });
 }
+/** The text that is typed by this page itself, not by an OpenDictate that runs on this computer. */
+let types = false;
+const field = () => {
+  const el = document.activeElement as HTMLElement | null;
+  return el?.matches("textarea, input, [contenteditable]") ? el : null;
+};
+const chosen = () => {
+  const el = field();
+  if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) return el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0);
+  return el ? (getSelection()?.toString() ?? "") : "";
+};
+/** Types it where the cursor is, and tells where that was. */
+function lands(text: string, blue: boolean, done: () => void): Lands {
+  const el = field();
+  let from: [Node, number] | null = null;
+  return {
+    blue,
+    to: () => {
+      const r = getSelection()?.rangeCount && el?.isContentEditable ? getSelection()!.getRangeAt(0) : null;
+      const at = r?.getClientRects()[0];
+      if (at?.height) return at;
+      const box = el?.getBoundingClientRect() ?? new DOMRect(innerWidth / 2, innerHeight / 2, 0, 20);
+      return new DOMRect(box.left + (el?.isContentEditable ? 0 : 14), box.top + (el?.isContentEditable ? 0 : 10), 0, 22);
+    },
+    types: () => {
+      const r = getSelection()?.rangeCount ? getSelection()!.getRangeAt(0) : null;
+      const before = el?.isContentEditable && r ? el.textContent!.length - (r.toString().length + after(el, r)) : 0;
+      types = true;
+      if (el) document.execCommand("insertText", false, text);
+      types = false;
+      const node = el?.firstChild;
+      if (el?.isContentEditable && node) from = [node, Math.min(before, node.textContent!.length)];
+      done();
+    },
+    lines: () => {
+      if (!from?.[0].isConnected) return [];
+      const r = document.createRange();
+      r.setStart(...from);
+      r.setEnd(from[0], Math.min(from[1] + text.length, from[0].textContent!.length));
+      return [...r.getClientRects()];
+    },
+  };
+}
+const after = (el: HTMLElement, r: Range) => {
+  const rest = document.createRange();
+  rest.selectNodeContents(el);
+  rest.setStart(r.endContainer, r.endOffset);
+  return rest.toString().length;
+};
+let ends = 0;
+/** What is being said. */
+let speaks = SAID[0];
+/** It is understood word by word, a little after it was said. The last one can still turn out to be another. */
+async function understands(mode: Status["mode"], me: number) {
+  await wait(mode === "command" ? 1150 : 950);
+  for (let i = 1; i <= speaks.length; i++) {
+    if (session !== me || !dictating) return;
+    tell({ phase: "recording", mode, live: speaks.slice(0, i).map((w) => w.said) });
+    // Some come together, as in the app.
+    await wait(i % 4 === 2 ? 60 : 200 + speaks[i - 1].said.length * 22);
+  }
+}
 async function dictate(mode: Status["mode"]) {
+  window.clearTimeout(ends);
   if (!dictating) {
     session++;
-    dictating = true;
-    return tell({ phase: "recording", mode });
+    dictating = mode;
+    const about = mode === "command" ? chosen() : "";
+    speaks = mode === "command" ? words(ASKED.find(([is]) => is.test(about))![1]) : SAID[turn++ % SAID.length];
+    tell({ phase: "recording", mode: mode === "command" ? "pending" : mode });
+    const me = session;
+    if (mode === "command") window.setTimeout(() => dictating && session === me && tell({ phase: "recording", mode }), 350);
+    if (settings.dictation.live) understands(mode, me);
+    // Nobody forgets it here.
+    ends = window.setTimeout(() => dictating && dictate(mode), 8000);
+    return;
   }
-  dictating = false;
-  const [transcript, text] = SAID[turn++ % SAID.length];
+  mode = dictating;
+  dictating = null;
+  const me = session;
+  const command = mode === "command";
+  const about = command ? chosen() : "";
+  const [, , made] = ASKED.find(([is]) => is.test(about))!;
+  const said_ = speaks;
+  const text = command ? made || `${about.replace(/[.!]\s*$/, "")}. Thank you so much!` : typed(said_);
   tell({ phase: "processing", mode, step: "transcribing" });
-  await wait(700);
-  tell({ phase: "processing", mode, step: "polishing" });
-  await wait(600);
-  tell({ phase: "processing", mode, step: "inserting" });
+  await wait(650);
+  if (session !== me) return;
+  tell({ phase: "processing", mode, step: command ? "thinking" : "polishing", words: said_, selection_chars: command ? about.length : null });
+  await wait(command ? 1500 : 1100);
+  if (session !== me) return;
   const { os, accessibility, uinput_access } = system.environment;
-  const inserted = os === "macos" ? accessibility : os !== "linux" || uinput_access;
-  if (inserted && document.activeElement?.matches("textarea, input")) document.execCommand("insertText", false, `${text} `);
-  history = [said(100 + turn, 0, text, "OpenDictate", { ts: Date.now(), transcript, inserted }), ...history];
-  emit("od://history", history[0]);
+  // Without a place to write there is nothing it could be typed into. It is copied.
+  const inserted = !!field() && (os === "macos" ? accessibility : os !== "linux" || uinput_access);
+  const kept = () => {
+    history = [said(200 + session, 0, text, "OpenDictate", { ts: Date.now(), kind: command ? "command" : "dictation", transcript: heardAs(said_), selection: about || null, words: text.split(" ").length, inserted }), ...history];
+    emit("od://history", history[0]);
+  };
+  tell({ phase: "processing", mode, step: "inserting", words: said_ }, inserted ? lands(text, command, kept) : undefined);
+  if (!inserted) kept();
   tell({ phase: "done", mode, preview: text, message: inserted ? "Inserted" : "Copied to clipboard" });
   await wait(1400);
-  if (!dictating) tell({ phase: "idle" });
+  if (session === me && !dictating) tell({ phase: "idle" });
 }
+
+// Whoever has OpenDictate on this computer can use it here as well: what it types is what was said.
+let came = "";
+let instead = "";
+let quietly = 0;
+/** What the field had in it, and what was selected in it, before something was typed. */
+let was = "";
+let marked = "";
+const writes = (el: EventTarget | null): el is HTMLElement => el instanceof HTMLElement && el.isContentEditable;
+document.addEventListener("focusin", (e) => writes(e.target) && (was = e.target.textContent ?? ""));
+document.addEventListener("selectionchange", () => writes(document.activeElement) && (marked = getSelection()?.toString() ?? ""));
+document.addEventListener("input", (e) => {
+  if (!writes(e.target)) return;
+  const now = e.target.textContent ?? "";
+  const [old, gone] = [was, marked];
+  was = now;
+  marked = "";
+  if (types) return;
+  let from = 0;
+  let to = 0;
+  while (from < old.length && old[from] === now[from]) from++;
+  if (gone) from = Math.min(from, Math.max(0, old.indexOf(gone)));
+  while (to < old.length - from - gone.length && old[old.length - 1 - to] === now[now.length - 1 - to]) to++;
+  const text = now.slice(from, now.length - to);
+  // A letter is typed by hand.
+  if (!came && text.length < 6) return;
+  if (!came) instead = gone;
+  came += text;
+  window.clearTimeout(quietly);
+  quietly = window.setTimeout(() => {
+    history = [said(1000 + ++turn, 0, came.trim(), "OpenDictate", { ts: Date.now(), kind: instead ? "command" : "dictation", transcript: instead ? "What you asked for" : came.trim(), selection: instead || null, words: came.trim().split(/\s+/).length }), ...history];
+    came = "";
+    emit("od://history", history[0]);
+  }, 350);
+});
 
 const wait = (ms: number) => new Promise((done) => window.setTimeout(done, ms));
 let test = 0;
+
+const OTHERWISE: [RegExp, string][] = [
+  [/^Running/, "I’m running"],
+  [/\bthere is\b/gi, "there’s"],
+  [/\bwould be enough\b/, "is enough"],
+  [/, please/, ". Please"],
+  [/\bCould you\b/, "Can you"],
+  [/!(?=\s|$)/, "."],
+  [/;/, ","],
+];
+let took: HistoryEntry | null = null;
+/** What was deleted, and how many days it stays. */
+const gone: { m: Meeting; days: number }[] = all.length ? [{ m: meeting({ id: "gone1", title: "Test of the new microphone", started: NOW - 6 * 24 * HOUR, secs: 95, people: ["Me"], call: false }), days: 25 }] : [];
+
+/** Files are read one after the other. */
+const queue: Meeting[] = [];
+const NAMED: [string, string][] = [
+  ["Podcast, episode 12", "Two bakers talk about why good bread needs time, how they found their first customers, and what they would do differently today."],
+  ["Lecture on the history of maps", "Why early maps put the east at the top, how sailors changed that, and what a map leaves out on purpose."],
+  ["Call with the landlord", "The heating is repaired on Thursday morning. The rent stays the same until the end of next year."],
+  ["Panel on working from home", "Four companies tell what they kept and what they gave up. All of them meet in person at least once a month."],
+];
+let taken = 0;
+function takeIn(names: string[]): string[] {
+  const fresh = names.map((name, i) => meeting({ id: `file-${real()}-${i}`, kind: "file", call: false, started: Date.now() - i, secs: 0, title: name.replace(/\.[^.]+$/, ""), state: "transcribing", written: 0, people: [], sound: true }));
+  all.unshift(...fresh);
+  const idle = !queue.length;
+  queue.push(...fresh);
+  changed("");
+  if (idle) void reads();
+  return fresh.map((m) => m.id);
+}
+async function reads() {
+  while (queue.length) {
+    const m = queue[0];
+    await wait(500);
+    m.secs = 900 + ((taken * 1337) % 2400);
+    for (let i = 1; i <= 24 && all.includes(m); i++) {
+      m.written = (m.secs * i) / 24;
+      changed(m.id);
+      await wait(130);
+    }
+    m.state = "summarizing";
+    changed(m.id);
+    await wait(1100);
+    const [title, overview] = NAMED[taken++ % NAMED.length];
+    Object.assign(m, { state: "ready", title, people: ["Ada", "Ben"], summary: short(overview) });
+    queue.shift();
+    changed(m.id);
+  }
+}
+
+const APPS: Record<string, AppAbout> = Object.fromEntries(
+  ([["Mail", mail, "mail"], ["Messages", messages, "chat"], ["Notes", notes, "other"], ["Calendar", calendar, "other"], ["Safari", safari, "other"], ["OpenDictate", null, "other"]] as [string, string | null, AppAbout["kind"]][]).map(([id, icon, kind]) => [id, { id, name: id, icon, kind }]),
+);
+/** Somebody who can't be understood. */
+function hum(secs: number): ArrayBuffer {
+  const n = Math.round(secs * 16_000);
+  const v = new DataView(new ArrayBuffer(44 + n * 2));
+  const text = (at: number, t: string) => [...t].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+  text(0, "RIFF"), v.setUint32(4, 36 + n * 2, true), text(8, "WAVEfmt "), v.setUint32(16, 16, true), v.setUint16(20, 1, true), v.setUint16(22, 1, true);
+  v.setUint32(24, 16_000, true), v.setUint32(28, 32_000, true), v.setUint16(32, 2, true), v.setUint16(34, 16, true), text(36, "data"), v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.sin(i * 0.05) * 900 * murmur(i / 16_000).level, true);
+  return v.buffer as ArrayBuffer;
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const commands: Record<string, (a: any) => unknown> = {
@@ -656,9 +875,28 @@ const commands: Record<string, (a: any) => unknown> = {
   // In the app the user allows it in the system's settings.
   request_permission: (a) => void window.setTimeout(() => Object.assign(system.environment, a.kind === "accessibility" ? { accessibility: true } : { microphone: "granted" }), 700),
   history_list: () => history,
-  history_delete: (a) => void (history = history.filter((h) => h.id !== a.id)),
-  history_clear: () => void (history = []),
-  stats: () => (history.length ? { words: 48_210, audio_secs: 19_400, dictations: 1204, commands: 188, latency_ms_total: 1204 * 700, first_use: NOW - 90 * 24 * HOUR } : { words: 0, audio_secs: 0, dictations: 0, commands: 0, latency_ms_total: 0, first_use: 0 }),
+  history_delete: (a) => {
+    took = history.find((h) => h.id === a.id) ?? null;
+    history = history.filter((h) => h.id !== a.id);
+  },
+  history_sound: (a) => hum(history.find((h) => h.id === a.id)?.audio_secs ?? 3),
+  app_about: (a) => (a.ids as string[]).map((id) => APPS[id] ?? { id, name: id, icon: null, kind: "other" }),
+  history_restore: () => void (history = [...history, ...(took ? [took] : [])].sort((a, b) => b.ts - a.ts)),
+  history_again: async (a) => {
+    await wait(1500);
+    const h = history.find((x) => x.id === a.id)!;
+    h.versions ??= [{ provider: h.stt_provider ?? "", model: h.stt_model, text: h.text, transcript: h.transcript }];
+    const text = OTHERWISE.reduce((t, [is, to]) => t.replace(is, to), h.versions[0].text);
+    h.versions.push({ ...a.model, text, transcript: h.transcript });
+    return Object.assign(h, { stt_model: a.model.model, stt_provider: a.model.provider, text });
+  },
+  history_version: (a) => {
+    const h = history.find((x) => x.id === a.id)!;
+    const v = h.versions![a.index];
+    return Object.assign(h, { stt_model: v.model, stt_provider: v.provider, text: v.text });
+  },
+  history_clear: (a) => void (history = a.ids ? history.filter((h) => !a.ids.includes(h.id)) : []),
+  stats: () => (history.length ? { words: 12_480, audio_secs: 5_000, dictations: 486, commands: 74, latency_ms_total: 486 * 700, first_use: NOW - 90 * 24 * HOUR } : { words: 0, audio_secs: 0, dictations: 0, commands: 0, latency_ms_total: 0, first_use: 0 }),
   last_status: () =>
     latest ??
     (scene === "trouble"
@@ -687,7 +925,7 @@ const commands: Record<string, (a: any) => unknown> = {
     tellUpdate({ step: "current", asked: false, version: null, notes: null, news: true, since: "0.6.0", checked: Date.now() });
   },
   update_seen: () => tellUpdate({ news: false }),
-  confirm: (a) => window.confirm(`${a.title}\n\n${a.text}`),
+  confirm: (a) => ask(a.title, a.text, a.yes),
   copy_text: (a) => void navigator.clipboard?.writeText(a.text).catch(() => {}),
   pick_folder: () => "/Users/tom/Documents/Meetings",
 
@@ -718,7 +956,8 @@ const commands: Record<string, (a: any) => unknown> = {
     return all.flatMap((m) => {
       const line = m.lines.findIndex((l) => words.every((w) => l.text.toLowerCase().includes(w)));
       const passage = line >= 0 ? m.lines[line].text : [m.title, m.summary?.overview ?? ""].find((t) => words.every((w) => t.toLowerCase().includes(w)));
-      return passage ? [{ id: m.id, passage, line: line >= 0 ? line : null }] : [];
+      const who = line >= 0 ? (m.speakers.find((s) => s.id === m.lines[line].speaker)?.label ?? null) : null;
+      return passage ? [{ id: m.id, passage, line: line >= 0 ? line : null, who }] : [];
     });
   },
   meeting_names: () => ["Arjun", "Ines", "Kate", "Lena", "Mr Hanson", "Nora", "Priya"],
@@ -747,8 +986,32 @@ const commands: Record<string, (a: any) => unknown> = {
   },
   meeting_get: (a) => structuredClone(find(a.id)),
   meeting_delete: (a) => {
-    all.splice(all.indexOf(find(a.id)), 1);
+    const m = find(a.id);
+    all.splice(all.indexOf(m), 1);
+    gone.unshift({ m, days: 30 });
     changed(a.id);
+  },
+  meetings_deleted: () => gone.map(({ m, days }) => ({ brief: listed(m), days })),
+  meeting_restore: (a) => {
+    const i = gone.findIndex((g) => g.m.id === a.id);
+    if (i < 0) return;
+    all.push(gone.splice(i, 1)[0].m);
+    all.sort((x, y) => y.started - x.started);
+    changed(a.id);
+  },
+  meeting_forget: (a) => void gone.splice(a.id ? gone.findIndex((g) => g.m.id === a.id) : 0, a.id ? 1 : gone.length),
+  meeting_line: (a) => ((find(a.id).lines[a.line].text = a.text), changed(a.id)),
+  meeting_translate: async (a) => {
+    await wait(700);
+    return TONGUES[a.language] ?? [];
+  },
+  meetings_choose: () => ["podcast-012.mp3", "lecture maps.m4a", "landlord.mp4"],
+  meetings_take: (a) => takeIn(a.paths),
+  meeting_kinds: () => ["m4a", "mp3", "flac", "wav"],
+  show_file: () => {},
+  meetings_save_as: async (a) => {
+    await wait(500);
+    return ["/Users/tom/Documents/Meeting.pdf", a.ids.length];
   },
   meeting_rename: (a) => (Object.assign(find(a.id), { title: a.title, titled: true }), changed(a.id)),
   meeting_notes: (a) => void (find(a.id).notes = a.notes),
@@ -796,6 +1059,24 @@ const commands: Record<string, (a: any) => unknown> = {
   meetings_ask: async (a) => {
     await wait(1700);
     if (scene === "trouble") throw { text: "Your ChatGPT plan has reached its limit until 17:40.", fix: "usage" };
+    if (/decid|decision|price|cost/i.test(a.question))
+      return {
+        text: "The Pro plan goes from 12 to 15 dollars a month. [1]\n- Whoever is there already keeps the old price for a year [1]\n- It starts on 1 March [2]\n- Kate drafts the announcement by the end of January [3]",
+        sources: [
+          { id: "demo", line: 19, at: lines[19].start },
+          { id: "demo", line: 25, at: lines[25].start },
+          { id: "demo", line: 26, at: lines[26].start },
+        ],
+      };
+    if (/promis|my|\bi\b/i.test(a.question))
+      return {
+        text: "You have four things to do.\n- Look at the numbers of the free plan before January [1]\n- Send Ines the format for the import [2]\n- Name a contact for Rotterdam [2]\n- Ask Nora about on-call duty [3]",
+        sources: [
+          { id: "demo", line: 30, at: lines[30].start },
+          { id: "hanson", line: null, at: 0 },
+          { id: "arjun", line: null, at: 0 },
+        ],
+      };
     const all = /lisbon/i.test(a.question);
     return all
       ? {
@@ -806,7 +1087,7 @@ const commands: Record<string, (a: any) => unknown> = {
           ],
         }
       : {
-          text: "Three things are still open. Hanson Logistics waits for two of them. [1][2]\n- Send Ines the format for the import [2]\n- Name a contact for Rotterdam [2]\n- Tell Lena how it goes on, by Tuesday [3]",
+          text: "Three things are still open. Hanson Logistics waits for two of them.\n- Send Ines the format for the import [2]\n- Name a contact for Rotterdam [2]\n- Tell Lena how it goes on, by Tuesday [3]",
           sources: [
             { id: "demo", line: 12, at: lines[12].start },
             { id: "hanson", line: null, at: 0 },
@@ -820,11 +1101,9 @@ const commands: Record<string, (a: any) => unknown> = {
     if (a.action === "cancel") return quiet("cancelled", "Cancelled");
   },
   meeting_forget_answer: (a) => (find(a.id).asked.splice(a.index, 1), changed(a.id)),
-  meeting_save: () => "/Users/tom/Desktop/Meeting.md",
   meeting_delete_sound: (a) => ((find(a.id).sound = false), changed(a.id)),
   meeting_sound_path: () => null,
   meeting_sound: (a) => silence(find(a.id).secs),
-  meeting_import: () => null,
   meeting_hearing: () => ({ system: scene === "trouble" ? "denied" : "granted" }),
   "plugin:window|is_maximized": () => false,
   at_login: () => true,

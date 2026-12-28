@@ -72,6 +72,47 @@ pub fn picture(text: &str, look: &Look, scale: CGFloat) -> Option<(CFRetained<CG
     CGBitmapContextCreateImage(Some(&context)).map(|image| (image, CGSize::new(w as CGFloat / scale, h as CGFloat / scale)))
 }
 
+/// A picture of pixels: red, green, blue and how much there is of them, already multiplied by that.
+fn image(pixels: &mut [u8], across: usize, down: usize) -> Option<CFRetained<CGImage>> {
+    assert_eq!(pixels.len(), across * down * 4);
+    let space = CGColorSpace::with_name(Some(unsafe { objc2_core_graphics::kCGColorSpaceSRGB }))?;
+    // SAFETY: there are that many pixels, and the picture made of them is a copy.
+    let context = unsafe { CGBitmapContextCreate(pixels.as_mut_ptr().cast(), across, down, 8, across * 4, Some(&space), CGImageAlphaInfo::PremultipliedLast.0) }?;
+    CGBitmapContextCreateImage(Some(&context))
+}
+
+/// From nothing to everything over that many pixels, and two more with everything.
+pub fn dusk(wide: usize) -> Option<CFRetained<CGImage>> {
+    let mut pixels: Vec<u8> = (0..wide + 2).flat_map(|x| [((x as f32 + 0.5) / wide as f32 * 255.0).min(255.0) as u8; 4]).collect();
+    image(&mut pixels, wide + 2, 1)
+}
+
+/// A blurred picture of a word, with room around it: what `blur(5px)` makes of it in CSS. It is small,
+/// as there is nothing sharp in it.
+pub fn haze(text: &str, font: &NSFont, white: u8, line: CGFloat) -> Option<(CFRetained<CGImage>, CGSize)> {
+    const ROOM: usize = 14;
+    const NEAR: usize = 4;
+    let high = line + ROOM as CGFloat * 2.0;
+    let base = ROOM as CGFloat + (line - font.ascender() - font.descender()) / 2.0;
+    let word = grey(text, font, ROOM as CGFloat, high, base, 1.0)?;
+    let (w, h) = (word.across, word.down);
+    let mut now: Vec<f32> = word.pixels.iter().map(|p| f32::from(*p)).collect();
+    // Three means in a row are as good as a bell.
+    for (n, m, step, next) in [(h, w, 1, w), (w, h, w, 1)] {
+        for _ in 0..3 {
+            let was = now.clone();
+            for i in 0..n {
+                for j in 0..m {
+                    let around = j.saturating_sub(NEAR)..(j + NEAR + 1).min(m);
+                    now[i * next + j * step] = around.map(|k| was[i * next + k * step]).sum::<f32>() / (NEAR * 2 + 1) as f32;
+                }
+            }
+        }
+    }
+    let mut pixels: Vec<u8> = now.iter().flat_map(|a| { let c = (a * f32::from(white) / 255.0) as u8; [c, c, c, *a as u8] }).collect();
+    image(&mut pixels, w, h).map(|image| (image, CGSize::new(w as CGFloat, h as CGFloat)))
+}
+
 /// A word in grey, as the sheet of letters wants it: its pixels, how many there are in a row, how
 /// many rows, and how wide the word is in points.
 pub struct Grey {

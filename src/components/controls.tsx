@@ -1,12 +1,13 @@
 // What settings are made of. Whatever is switched on is lit.
 
 import { AnimatePresence, motion } from "motion/react";
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as Press, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as Press, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isEnter } from "../lib/keys";
-import { quick } from "../lib/move";
+import { pops, quick } from "../lib/move";
 import { Close, Down, Plus, Tick, UpDown } from "./icons";
 import { Fits, Swap } from "./parts";
+import { Switcher } from "./Switcher";
 import { Area, cx, IconButton, Text } from "./ui";
 
 // Rows --------------------------------------------------------------------------------------------
@@ -69,11 +70,13 @@ export function Toggle({ name, hint, on, set, below, disabled }: Pick<RowProps, 
 }
 
 /** What is needed less often. `open` is known outside, so that a search can unfold it. */
-export function Fold({ name = "More", open, set, children }: { name?: string; open: boolean; set: (v: boolean) => void; children: ReactNode }) {
+/** `inside`: what there is, for those who wonder. */
+export function Fold({ name = "More", inside, open, set, children }: { name?: string; inside?: string; open: boolean; set: (v: boolean) => void; children: ReactNode }) {
   return (
     <section className="group fold">
       <button type="button" className="more" aria-expanded={open} onClick={() => set(!open)}>
         {name} <Down size={14} />
+        {inside && <small>{inside}</small>}
       </button>
       <Fits>
         {open && (
@@ -115,17 +118,7 @@ export type Some<T extends string> = (T | Option<T>)[];
 const optionsOf = <T extends string>(some: Some<T>): Option<T>[] => some.map((o) => (typeof o === "string" ? { value: o, name: o } : o));
 
 export function Segments<T extends string>({ label, value, set, options, disabled }: { label: string; value: T; set: (v: T) => void; options: Some<T>; disabled?: boolean }) {
-  const id = useId();
-  return (
-    <div className="tabs segments" role="radiogroup" aria-label={label} onKeyDown={arrows}>
-      {optionsOf(options).map((o) => (
-        <button key={o.value} type="button" role="radio" disabled={disabled} aria-checked={o.value === value} tabIndex={o.value === value ? 0 : -1} className={cx(o.value === value && "on")} onClick={() => set(o.value)}>
-          {o.value === value && <motion.span layoutId={id} className="glide" transition={quick} />}
-          <span>{o.name}</span>
-        </button>
-      ))}
-    </div>
-  );
+  return <Switcher radio className="segments" label={label} value={value} set={set} options={optionsOf(options)} disabled={disabled} />;
 }
 
 /** The list lies over the button so that what is chosen stays where it was. */
@@ -139,7 +132,7 @@ function Pop<T extends string>({ at, close, options, value, set }: { at: DOMRect
     const all = [...el.querySelectorAll<HTMLElement>("button")];
     const top = Math.max(10, Math.min(innerHeight - h - 10, at.top + at.height / 2 - all[chosen].offsetTop - all[chosen].offsetHeight / 2));
     const left = Math.max(10, Math.min(innerWidth - w - 10, at.right - w + 4));
-    setPlace({ top, left, transformOrigin: `calc(100% - 20px) ${at.top + at.height / 2 - top}px` });
+    setPlace({ top: Math.round(top), left: Math.round(left), transformOrigin: `calc(100% - 20px) ${at.top + at.height / 2 - top}px` });
     const out = (e: Event) => !el.contains(e.target as Node) && close();
     let typed = "";
     let clear = 0;
@@ -182,7 +175,7 @@ function Pop<T extends string>({ at, close, options, value, set }: { at: DOMRect
     own?.scrollIntoView({ block: "nearest" });
   }, [placed]);
   return (
-    <motion.div ref={box} className="sheet pop" role="listbox" style={place} initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={{ ...quick, opacity: { duration: 0.08 } }}>
+    <motion.div ref={box} className="sheet pop" data-lens="panel" role="listbox" style={place} initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.12, ease: "easeIn" } }} transition={{ ...pops, opacity: { duration: 0.09 } }}>
       {options.map((o, i) => (
         <Fragment key={o.value}>
           {o.group && o.group !== options[i - 1]?.group && (
@@ -230,7 +223,7 @@ export function Pick<T extends string>({ label, value, options: some, set, disab
       {createPortal(
         <AnimatePresence>{at && <Pop at={at} close={close} options={options} value={value} set={set} />}</AnimatePresence>,
         // Nothing outside a dialog can be reached while it is open.
-        button.current?.closest("dialog") ?? document.querySelector(".win") ?? document.body,
+        button.current?.closest("dialog") ?? document.querySelector(".desk") ?? document.body,
       )}
     </>
   );

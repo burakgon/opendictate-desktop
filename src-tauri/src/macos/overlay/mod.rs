@@ -9,11 +9,12 @@
 //! One light does everything in it. It listens as a moon, its lines swing with the voice, close to
 //! the words that were said, and run through the moon to where the text was typed: `story` plays
 //! what happens in the right order, `voice` moves the light, `light` draws it with Metal, `text`
-//! is what there is to read beside it, and `flight` leaves the strip. Nobody waits for any of
+//! is what there is to read beside it, `live` the words while somebody still speaks, and `flight` leaves the strip. Nobody waits for any of
 //! this: the text is typed as soon as it is there.
 
 mod flight;
 mod light;
+mod live;
 #[cfg(debug_assertions)]
 pub mod photos;
 mod story;
@@ -44,6 +45,7 @@ use parking_lot::Mutex;
 use self::{
     flight::{Flight, Rect},
     light::{Canvas, Light},
+    live::{Live, Pen, Place},
     story::{Cue, Note, Story},
     text::Look,
     voice::{Doing, Mood, Scene, H, NOTE, R},
@@ -106,6 +108,7 @@ fn length(secs: u64) -> String {
 struct Type {
     title: Retained<NSFont>,
     says: Retained<NSFont>,
+    live: Retained<NSFont>,
     small: Retained<NSFont>,
     digits: Retained<NSFont>,
     cancel: Retained<NSFont>,
@@ -120,6 +123,7 @@ impl Type {
         Self {
             title: NSFont::systemFontOfSize_weight(13.5, 0.27),
             says: plain(13.5),
+            live: plain(14.0),
             small: plain(12.0),
             digits: NSFont::monospacedDigitSystemFontOfSize_weight(12.5, 0.11),
             cancel: plain(13.0),
@@ -432,6 +436,8 @@ enum Beside {
     Asks,
     /// How to end it.
     Hint,
+    /// What was understood so far.
+    Live,
     Cancel,
 }
 
@@ -465,6 +471,7 @@ struct Hud {
     under: Line,
     cancel: Line,
     key: (Retained<CALayer>, Line),
+    live: Live,
     /// Seconds it has been silent long enough for the hint.
     hints: f32,
     told: Option<Told>,
@@ -630,6 +637,7 @@ impl Hud {
             under: Line::new(&sheet),
             cancel: Line::new(&sheet),
             key: (key.clone(), Line::new(&key)),
+            live: Live::new(&sheet),
             sheet,
             hints: 0.0,
             told: None,
@@ -661,8 +669,12 @@ impl Hud {
 
     /// Everything for a screen with that many pixels in a point.
     fn fit(&mut self, scale: CGFloat) {
+        let same = self.scale == scale;
         self.scale = scale;
         still(|| {
+            if !same {
+                self.live.wipe();
+            }
             // It comes from the edge it is at.
             let edge = if self.position == OverlayPosition::Bottom { BELOW } else { PANEL.height - ABOVE };
             self.pop.setAffineTransform(plainly(1.0, 0.0));
@@ -723,14 +735,37 @@ impl Hud {
 
     fn tell(&mut self, status: &Status) {
         self.story.voice.calm = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+        // Words come several times a second. Nobody wants to be told each time.
+        let quiet = status.phase == "recording" && status.live.is_some() && self.story.talks(status.session);
         self.story.tell(status);
         if self.story.voice.doing == Doing::Listen && self.story.voice.t == 0.0 {
             self.hints = 0.0;
+            still(|| self.live.clear());
+        }
+        if let Some(words) = status.live.as_ref().filter(|_| self.story.talks(status.session)) {
+            if let Some(left) = live::leftward(words) {
+                self.story.voice.turn(left);
+            }
+            let room = live::room(self.story.voice.max, self.voice_room(), H);
+            still(|| self.live.set(words, room, &Pen { font: &self.with.live, scale: self.scale }));
         }
         if self.visible && status.step == Some("transcribing") {
             self.ask_early();
         }
-        self.aloud(status);
+        if !quiet {
+            self.aloud(status);
+        }
+    }
+
+    /// How much the voice keeps beside the words.
+    fn voice_room(&self) -> f32 {
+        if self.story.plain { live::PLAIN } else { live::VOICE }
+    }
+
+    /// The same place from the other end, where the voice runs the other way.
+    fn turned(&self, x: CGFloat, wide: CGFloat) -> CGFloat {
+        let v = &self.story.voice;
+        if v.turned() { CGFloat::from(v.w.x) - x - wide } else { x }
     }
 
     /// Some apps need a while before they can say where a text is.
@@ -764,7 +799,7 @@ impl Hud {
     fn clicked(&mut self) -> Option<Act> {
         let x = self.over?;
         if self.story.voice.doing == Doing::Listen {
-            return (x <= INSET + self.cancels() + GAP).then_some(Act::Cancel);
+            return (self.turned(x, 0.0) <= INSET + self.cancels() + GAP).then_some(Act::Cancel);
         }
         let closes = self.told.as_ref().is_some_and(|t| t.close.as_ref().is_some_and(|b| b.holds(x)));
         self.press().filter(|_| !closes)
@@ -861,10 +896,13 @@ impl Hud {
         let listens = v.doing == Doing::Listen && !v.leaves();
         let star = v.star();
         // What stands at the left while somebody talks.
+        let live = listens && self.live.some() && (v.silent < live::RESTS || self.story.plain);
         let beside = if !listens {
             Beside::Nothing
         } else if self.over.is_some() {
             Beside::Cancel
+        } else if live {
+            Beside::Live
         } else if star && !v.heard() && (self.story.hint.is_none() || v.t < SHY) {
             // Whoever holds the key for a command is asked for it, until the first word.
             Beside::Asks
@@ -883,9 +921,16 @@ impl Hud {
             Beside::Hint => self.hint.size.width,
             _ => 0.0,
         } as f32;
+        let (long, voice) = (self.live.long(), self.voice_room());
         let v = &mut self.story.voice;
+        let room = live::room(v.max, voice, H);
         v.need = if wide > 0.0 { ((wide + 36.0 + H) / 2.0).ceil() * 2.0 } else { 0.0 };
+        if live {
+            // Also while the mouse is on it. It would be beside a strip that gets smaller.
+            v.need = v.need.max(live::need(long, v.max, voice, H));
+        }
         v.left.to = match beside {
+            Beside::Live => long.min(room) + 4.0,
             _ if wide > 0.0 => wide + 4.0,
             _ if star => self.task.size.width as f32 + 16.0,
             _ => TIME,
@@ -905,6 +950,13 @@ impl Hud {
             }
             self.write(beside, dt);
             self.draw(dt);
+            let v = &self.story.voice;
+            if !listens && !self.live.seen() {
+                return self.live.clear();
+            }
+            let wide = live::share(long, v.w.x, v.max, voice, H);
+            let place = Place { strip: v.w.x.into(), wide, mid: CGFloat::from(v.h.x) / 2.0, turned: v.turned(), calm: v.calm };
+            self.live.step(dt, beside == Beside::Live, room, &place, &Pen { font: &self.with.live, scale: self.scale });
         });
     }
 
@@ -965,12 +1017,13 @@ impl Hud {
             dot.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.0).CGColor()));
         }
         for line in [&self.time, &self.hint, &self.ask, &self.task, &self.cancel] {
-            line.put(INSET, mid - 9.0);
+            line.put(self.turned(INSET, line.size.width), mid - 9.0);
         }
         let there = v.under.x;
         self.under.put(v.begins().into(), mid - CGFloat::from(v.below() * there + (1.0 - there) * 4.0) - 8.0);
         let key = &self.key.1.size;
-        self.key.0.setFrame(rect(INSET + self.cancel.size.width + 7.0, mid - 9.0, key.width + 10.0, key.height + 3.0));
+        let wide = key.width + 10.0;
+        self.key.0.setFrame(rect(self.turned(INSET + self.cancel.size.width + 7.0, wide), mid - 9.0, wide, key.height + 3.0));
         // As soon as the moon is out of the way.
         let v = &self.story.voice;
         let shown = v.doing == Doing::Note && v.own() > 0.09 && v.moon() + v.w.x / 2.0 + R < NOTE + 6.0;

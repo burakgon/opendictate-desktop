@@ -167,11 +167,12 @@ fn decode(path: &Path, out: Out) -> Result<()> {
     }
 }
 
+/// An app that was opened from the Finder doesn't know where Homebrew puts things.
+pub const FFMPEG: &[&str] = if cfg!(target_os = "macos") { &["ffmpeg", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"] } else { &["ffmpeg"] };
+
 /// Reads almost everything, where it is installed.
 fn ffmpeg(path: &Path, out: Out) -> Result<()> {
-    // An app that was opened from the Finder doesn't know where Homebrew puts things.
-    let places: &[&str] = if cfg!(target_os = "macos") { &["ffmpeg", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"] } else { &["ffmpeg"] };
-    for place in places {
+    for place in FFMPEG {
         let mut command = crate::outside::command(place);
         // A file that is only a list of addresses is no recording.
         command.args(["-v", "error", "-nostdin", "-protocol_whitelist", "file", "-i"]).arg(path);

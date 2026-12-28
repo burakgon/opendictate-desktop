@@ -48,6 +48,7 @@ pub fn create(app: &AppHandle, position: OverlayPosition) -> tauri::Result<()> {
         Act::RecordCall => meetings::commands::toggle(&app, meetings::store::Kind::default()),
         Act::Show(page) => tray::show_main(&app, Some(&page)),
         Act::Retry => tauri::Manager::state::<std::sync::Arc<Engine>>(&app).send(Input::Trigger(Trigger::Retry)),
+        Act::Unlearn(word) => drop(crate::commands::change_settings(&app, |s| s.unlearn(&word)).inspect_err(|e| log::warn!("{e:#}"))),
         Act::Cancel => tauri::Manager::state::<std::sync::Arc<Engine>>(&app).send(Input::Trigger(Trigger::Cancel)),
     });
     Ok(())

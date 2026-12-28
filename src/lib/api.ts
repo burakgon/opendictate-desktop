@@ -51,6 +51,13 @@ export interface Template {
   prompt: string;
 }
 
+export type Tone = "proper" | "natural" | "relaxed";
+/** A name that was learned, and what it was mistaken for. */
+export interface Learned {
+  word: string;
+  was: string;
+}
+
 export interface Settings {
   version: number;
   onboarded: boolean;
@@ -65,6 +72,17 @@ export interface Settings {
     polish_prompt: string;
     replacements: Replacement[];
     trailing_space: boolean;
+    /** The words appear in the strip while somebody speaks. */
+    live: boolean;
+    /** They may come from a service. What is said is sent twice then. */
+    live_online: boolean;
+    /** How it sounds, by where it is typed: "mail", "chat", an app, or "else": everywhere that isn't among them. */
+    tones: { where: string; tone: Tone }[];
+    /** A name that is corrected after it was typed is remembered. */
+    learns: boolean;
+    learned: Learned[];
+    /** Days the sound of a dictation is kept; 0 = not at all. */
+    keep_sound_days: number;
   };
   command: {
     enabled: boolean;
@@ -168,14 +186,22 @@ export interface Status {
   detail: string | null;
   about: "" | "recording" | "error" | "done";
   /** What a click does (only on macOS, where the strip can be clicked). */
-  act: "record_call" | "retry" | "cancel" | { show: string } | null;
+  act: "record_call" | "retry" | "cancel" | { show: string } | { unlearn: string } | null;
   /** How to end the recording, for whoever has not done it often. */
   hint: string | null;
   /** What was said, word by word, and what is typed for it. Empty, if that can't be shown. */
   words: { said: string; typed: string; tight: boolean }[];
+  /** What was understood so far, while somebody still speaks. The last of them can still change. */
+  live?: string[];
 }
 
 export interface HistoryEntry {
+  /** It can still be listened to, and written once more. */
+  sound?: boolean;
+  /** Whose model wrote it down. */
+  stt_provider?: string;
+  /** What others made of the same words. The first is what was typed. */
+  versions?: { provider: string; model: string; text: string; transcript: string }[];
   id: number;
   ts: number;
   kind: "dictation" | "command" | "action";
@@ -188,7 +214,18 @@ export interface HistoryEntry {
   llm_model: string | null;
   words: number;
   inserted: boolean;
+  /** Its identifier. What it is called and looks like is asked for (src/components/AppIcon.tsx). */
   app: string | null;
+}
+
+/** An app of this computer. */
+export interface AppAbout {
+  id: string;
+  name: string;
+  /** A picture, as an address. */
+  icon: string | null;
+  /** What is written in it. */
+  kind: "mail" | "chat" | "other";
 }
 
 export interface Stats {
@@ -235,6 +272,8 @@ export interface Trouble {
 }
 
 export interface Brief {
+  /** How far it is written down, 0 to 1. Nothing while it waits for others. */
+  part?: number | null;
   id: string;
   started: number;
   secs: number;
@@ -250,6 +289,12 @@ export interface Brief {
   voices: string;
   /** How loud it is there, `a` to `z`. Empty when that isn't known. */
   levels: string;
+}
+
+/** A meeting that was deleted, and how many days are left to get it back. */
+export interface Gone {
+  brief: Brief;
+  days: number;
 }
 
 /** A statement, and the lines of the transcript that show it. */
@@ -356,6 +401,16 @@ export interface Hit {
   id: string;
   passage: string;
   line: number | null;
+  /** Who said it, where it is a line of the transcript. */
+  who?: string | null;
+}
+
+/** What goes into a file. */
+export interface How {
+  end: string;
+  parts: { summary: boolean; transcript: boolean; notes: boolean; names: boolean; times: boolean };
+  /** The transcript in this language, if it was translated. */
+  language: string | null;
 }
 
 /** An answer about all meetings. `[1]` in it stands for the first of the sources. */
@@ -451,7 +506,18 @@ export const api = {
   reapplyHotkeys: () => invoke<SystemStatus["hotkeys"]>("reapply_hotkeys"),
   history: () => invoke<HistoryEntry[]>("history_list"),
   deleteHistory: (id: number) => invoke<void>("history_delete", { id }),
-  clearHistory: () => invoke<void>("history_clear"),
+  restoreHistory: (id: number) => invoke<void>("history_restore", { id }),
+  /** The same sound, written down by another model. */
+  writeAgain: (id: number, model: ModelRef) => invoke<HistoryEntry>("history_again", { id, model }),
+  /** Which of its versions counts. */
+  chooseVersion: (id: number, index: number) => invoke<HistoryEntry>("history_version", { id, index }),
+  /** Several at once, for good, or all of them. */
+  clearHistory: (ids?: number[]) => invoke<void>("history_clear", { ids }),
+  /** What was said, as a WAV file. */
+  historySound: (id: number) => invoke<ArrayBuffer>("history_sound", { id }),
+  appAbout: (ids: string[]) => invoke<AppAbout[]>("app_about", { ids }),
+  /** Shows a file in its folder. */
+  showFile: (path: string) => invoke<void>("show_file", { path }),
   stats: () => invoke<Stats>("stats"),
   lastStatus: () => invoke<Status | null>("last_status"),
   /** The strip tells where it is, or only asks: does its window have to be cut out around it? */
@@ -495,8 +561,7 @@ export const api = {
   localDelete: (id: string) => invoke<void>("local_delete", { id }),
 
   chatgpt: () => invoke<ChatGpt>("chatgpt_status"),
-  /** Opens the browser and waits until the user has signed in there. */
-  /** With the account used last, with one of the others, or with a "new" one. */
+  /** Opens the browser and waits until the user has signed in there. With the account used last, with one of the others, or with a "new" one. */
   chatgptSignIn: (account?: string) => invoke<ChatGpt>("chatgpt_sign_in", { account }),
   chatgptCancel: () => invoke<void>("chatgpt_cancel"),
   /** Returns whether OpenAI confirmed it. */
@@ -520,7 +585,24 @@ export const meetings = {
   mute: (muted: boolean) => invoke<void>("meeting_mute", { muted }),
   discard: () => invoke<void>("meeting_discard"),
   get: (id: string) => invoke<Meeting>("meeting_get", { id }),
+  /** It goes to those that were deleted, and stays there for 30 days. */
   delete: (id: string) => invoke<void>("meeting_delete", { id }),
+  deleted: () => invoke<Gone[]>("meetings_deleted"),
+  restore: (id: string) => invoke<void>("meeting_restore", { id }),
+  /** For good. Without an id: all of them. */
+  forget: (id: string | null) => invoke<void>("meeting_forget", { id }),
+  /** What a line of the transcript says. */
+  line: (id: string, line: number, text: string) => invoke<void>("meeting_line", { id, line, text }),
+  /** Every line in another language. */
+  translate: (id: string, language: string) => invoke<string[]>("meeting_translate", { id, language }),
+  /** Asks for recordings on this computer. */
+  choose: () => invoke<string[]>("meetings_choose"),
+  /** Several files, one after the other. */
+  take: (paths: string[]) => invoke<string[]>("meetings_take", { paths }),
+  /** The kinds of sound files that can be written here. */
+  kinds: () => invoke<string[]>("meeting_kinds"),
+  /** Returns the first file and how many there are, or null if the user thought better of it. */
+  saveAs: (ids: string[], how: How) => invoke<[path: string, files: number] | null>("meetings_save_as", { ids, how }),
   rename: (id: string, title: string) => invoke<void>("meeting_rename", { id, title }),
   notes: (id: string, notes: string) => invoke<void>("meeting_notes", { id, notes }),
   action: (id: string, index: number, done: boolean) => invoke<void>("meeting_action", { id, index, done }),
@@ -540,13 +622,9 @@ export const meetings = {
   askAll: (question: string, before: [string, string][]) => invoke<Answered>("meetings_ask", { question, before }),
   forgetAnswer: (id: string, index: number) => invoke<void>("meeting_forget_answer", { id, index }),
   copy: (id: string, what: "record" | "transcript" | "everything") => invoke<void>("meeting_copy", { id, what }),
-  /** Returns the path, or null if the user thought better of it. */
-  save: (id: string) => invoke<string | null>("meeting_save", { id }),
   deleteSound: (id: string) => invoke<void>("meeting_delete_sound", { id }),
   soundPath: (id: string) => invoke<string | null>("meeting_sound_path", { id }),
   sound: (id: string) => invoke<ArrayBuffer>("meeting_sound", { id }),
-  /** Without a path, the user is asked for a file. */
-  import: (path: string | null) => invoke<string | null>("meeting_import", { path }),
   hearing: () => invoke<{ system: "granted" | "denied" | "undetermined" | "unsupported" }>("meeting_hearing"),
 };
 

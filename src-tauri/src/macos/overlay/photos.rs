@@ -47,6 +47,7 @@ fn status(phase: &'static str, message: &str, more: impl FnOnce(&mut Status)) ->
         act: None,
         hint: None,
         words: vec![],
+        live: None,
     };
     more(&mut s);
     s
@@ -69,12 +70,15 @@ struct Take {
     /// Until when somebody speaks.
     talks: f32,
     shots: Vec<f32>,
+    /// Without the light, and with less motion.
+    plain: bool,
+    calm: bool,
 }
 
 fn takes() -> Vec<Take> {
     let records = |mode, hint: Option<&str>| status("recording", "Listening", |s| (s.mode, s.hint) = (mode, hint.map(Into::into)));
     let open = || Some(Act::Show("models".into()));
-    let take = |name, tells, talks, shots: &[f32]| Take { name, tells, mouse: None, talks, shots: shots.to_vec() };
+    let take = |name, tells, talks, shots: &[f32]| Take { name, tells, mouse: None, talks, shots: shots.to_vec(), plain: false, calm: false };
     let told = |name, s| take(name, vec![(0.0, s)], 0.0, &[1.2]);
     let words = || typed(RAW, CLEAN);
     // What a command does, and whether something is selected.
@@ -200,6 +204,47 @@ fn takes() -> Vec<Take> {
     let mut over = told("call-over", notice("done", "Record this call?", "OpenDictate can take notes.", Some(Act::RecordCall)));
     over.mouse = Some((0.5, 9.0, 250.0));
     all.push(over);
+    // The words while somebody still speaks: one after the other, from `from` on.
+    let understood = |mode, hint: Option<&str>, text: &str, from: f32| {
+        let words: Vec<String> = text.split_whitespace().map(Into::into).collect();
+        let mut tells = vec![(0.0, records(mode, hint))];
+        for i in 1..=words.len() {
+            let mut live = words[..i].to_vec();
+            // Now and then the last one is only half of a word yet, and a moment later all of it.
+            if let Some(half) = live.last_mut().filter(|w| w.chars().count() > 5) {
+                *half = half.chars().take(4).collect();
+                tells.push((from + (i as f32 - 0.5) * 0.33, status("recording", "Listening", |s| (s.mode, s.live) = (mode, Some(live)))));
+            }
+            tells.push((from + i as f32 * 0.33, status("recording", "Listening", |s| (s.mode, s.live) = (mode, Some(words[..i].to_vec())))));
+        }
+        tells
+    };
+    let ends = |mut tells: Vec<(f32, Status)>, at: f32, text: &str| {
+        tells.extend([(at, step("transcribing", Mode::Dictate, vec![])), (at + 0.7, step("inserting", Mode::Dictate, said(text))), (at + 0.72, status("done", "Inserted", |_| {}))]);
+        // Some words are understood too late.
+        tells.sort_by(|a, b| a.0.total_cmp(&b.0));
+        tells
+    };
+    let hint = Some("Tap right ⌘ when you’re done");
+    let short = "um see you on friday at ten";
+    all.push(take("live", ends(understood(Mode::Dictate, None, short, 0.8), 3.6, short), 3.6, &[0.9, 1.15, 1.2, 1.25, 1.3, 1.6, 2.2, 3.0, 3.5, 3.65, 3.7, 3.8, 4.2, 4.8, 5.2]));
+    all.push(take("live-long", ends(understood(Mode::Dictate, None, &LONG[..190], 0.8), 14.0, ""), 14.0, &[2.0, 3.0, 4.0, 4.5, 5.0, 7.0, 7.1, 7.2, 10.0, 13.9, 14.05, 14.1, 14.4]));
+    let mut pause = understood(Mode::Dictate, hint, short, 0.8);
+    pause.push((8.0, status("recording", "Listening", |s| s.live = Some(format!("{short} or").split(' ').map(Into::into).collect()))));
+    all.push(take("live-pause", pause, 3.2, &[3.2, 5.0, 5.9, 6.0, 6.3, 7.0]));
+    all.push(take("live-command", understood(Mode::Command, None, "make this shorter and more friendly", 1.0), 4.0, &[0.8, 1.6, 2.4, 3.9]));
+    // Read from right to left, so the voice runs the other way.
+    let hebrew = "אז בוא ניפגש ביום שישי בשעה עשר ותביא את המספרים של הרבעון הראשון כדי שנוכל לעבור עליהם יחד";
+    all.push(take("live-left", ends(understood(Mode::Dictate, None, hebrew, 0.8), 8.0, hebrew), 8.0, &[1.1, 1.2, 1.25, 1.3, 1.4, 1.6, 2.5, 4.0, 7.9, 8.1, 8.5, 8.8, 9.0, 9.2, 9.6]));
+    let mut over = take("live-cancel", understood(Mode::Dictate, None, &LONG[..120], 0.8), 9.0, &[4.0, 4.6, 5.5]);
+    over.mouse = Some((4.1, 5.0, 40.0));
+    all.push(over);
+    let mut plain = take("live-plain", ends(understood(Mode::Dictate, None, &LONG[..120], 0.8), 8.0, ""), 8.0, &[0.7, 1.2, 1.4, 2.0, 3.0, 6.0, 7.9, 8.1, 8.4]);
+    plain.plain = true;
+    all.push(plain);
+    let mut calm = take("live-calm", understood(Mode::Dictate, None, &LONG[..120], 0.8), 8.0, &[1.15, 1.25, 1.4, 3.0, 6.0, 6.1]);
+    calm.calm = true;
+    all.push(calm);
     all
 }
 
@@ -252,7 +297,11 @@ pub fn draw_every_state(dir: &Path) {
         let light = Light::new().expect("a graphics card");
         let canvas = light.picture();
         let mut hud = Hud::new(mtm, if top { OverlayPosition::Top } else { OverlayPosition::Bottom }, Arc::default());
-        hud.enlighten(light, canvas);
+        if take.plain {
+            hud.story.plain = true;
+        } else {
+            hud.enlighten(light, canvas);
+        }
         hud.day = ground.is_some_and(|g: u8| g > 128);
         let root = hud.view.layer().expect("a layer");
         let (mut tells, mut shots) = (take.tells.iter().peekable(), take.shots.iter().peekable());
@@ -261,6 +310,7 @@ pub fn draw_every_state(dir: &Path) {
             let t = i as f32 * EACH;
             while let Some((_, s)) = tells.next_if(|(at, _)| *at <= t) {
                 hud.tell(s);
+                hud.story.voice.calm |= take.calm;
             }
             hud.over = take.mouse.filter(|(from, to, _)| (*from..*to).contains(&t)).map(|m| m.2);
             let heard = if t < take.talks { voice.as_ref().map_or_else(|| murmur(t), |v| v.get(i).copied().unwrap_or_default()) } else { Heard::default() };

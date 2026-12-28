@@ -26,6 +26,21 @@ pub struct Entry {
     pub inserted: bool,
     /// Application the text was typed into, when known.
     pub app: Option<String>,
+    /// The sound is kept, too: to listen to it, or to have it written down by another model.
+    pub sound: bool,
+    /// Where the model is that wrote it down.
+    pub stt_provider: String,
+    /// What was made of the same words, when there is more than one text: the first is what was typed.
+    pub versions: Vec<Version>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Version {
+    pub provider: String,
+    pub model: String,
+    pub text: String,
+    pub transcript: String,
 }
 
 impl Default for Entry {
@@ -44,6 +59,9 @@ impl Default for Entry {
             words: 0,
             inserted: true,
             app: None,
+            sound: false,
+            stt_provider: String::new(),
+            versions: vec![],
         }
     }
 }
@@ -70,7 +88,13 @@ struct Store {
 pub struct History {
     path: PathBuf,
     store: Mutex<Store>,
+    /// Those that were deleted since OpenDictate has been running. They can be brought back for a while.
+    gone: Mutex<Vec<Entry>>,
 }
+
+/// So many that were deleted can be brought back.
+const BACK: usize = 5;
+const DAY: u64 = 24 * 3600 * 1000;
 
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -83,7 +107,7 @@ pub fn count_words(text: &str) -> usize {
 impl History {
     pub fn load(path: PathBuf) -> Self {
         let store = fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        Self { path, store: Mutex::new(store) }
+        Self { path, store: Mutex::new(store), gone: Mutex::default() }
     }
 
     fn persist(&self, store: &Store) {
@@ -137,16 +161,116 @@ impl History {
         self.store.lock().entries.clone()
     }
 
-    pub fn delete(&self, id: u64) {
-        let mut store = self.store.lock();
-        store.entries.retain(|e| e.id != id);
-        self.persist(&store);
+    pub fn get(&self, id: u64) -> Option<Entry> {
+        self.store.lock().entries.iter().find(|e| e.id == id).cloned()
     }
 
-    pub fn clear(&self) {
+    pub fn delete(&self, id: u64) {
         let mut store = self.store.lock();
-        store.entries.clear();
+        let Some(at) = store.entries.iter().position(|e| e.id == id) else { return };
+        let entry = store.entries.remove(at);
         self.persist(&store);
+        let mut gone = self.gone.lock();
+        gone.insert(0, entry);
+        while gone.len() > BACK {
+            let _ = gone.pop().map(|old| fs::remove_file(self.sound_path(old.id)));
+        }
+    }
+
+    /// Takes back that it was deleted.
+    pub fn restore(&self, id: u64) -> bool {
+        let mut store = self.store.lock();
+        let mut gone = self.gone.lock();
+        let Some(at) = gone.iter().position(|e| e.id == id) else { return false };
+        let entry = gone.remove(at);
+        let at = store.entries.partition_point(|e| e.id > entry.id);
+        store.entries.insert(at, entry);
+        self.persist(&store);
+        true
+    }
+
+    /// Deletes several for good, or all of them.
+    pub fn forget(&self, ids: Option<&[u64]>) {
+        let mut store = self.store.lock();
+        let goes = |e: &Entry| ids.is_none_or(|ids| ids.contains(&e.id));
+        let all: Vec<u64> = store.entries.iter().filter(|e| goes(e)).map(|e| e.id).collect();
+        store.entries.retain(|e| !goes(e));
+        self.persist(&store);
+        self.gone.lock().clear();
+        for id in all {
+            let _ = fs::remove_file(self.sound_path(id));
+        }
+        self.drop_strays(&store);
+    }
+
+    /// Changes one that is still there.
+    pub fn change(&self, id: u64, f: impl FnOnce(&mut Entry)) -> Option<Entry> {
+        let mut store = self.store.lock();
+        let e = store.entries.iter_mut().find(|e| e.id == id)?;
+        f(e);
+        e.words = count_words(&e.text);
+        let e = e.clone();
+        self.persist(&store);
+        Some(e)
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Their sound
+    // -----------------------------------------------------------------------------------------
+
+    fn sounds(&self) -> PathBuf {
+        self.path.with_file_name("dictations")
+    }
+
+    fn sound_path(&self, id: u64) -> PathBuf {
+        self.sounds().join(format!("{id}.flac"))
+    }
+
+    /// Keeps the sound of a dictation, from the WAV file that was written down.
+    pub fn keep_sound(&self, id: u64, wav: &[u8]) -> anyhow::Result<()> {
+        let sound = crate::audio::decode_wav(wav)?;
+        let pcm: Vec<u8> = sound.samples.iter().flat_map(|v| ((v.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes()).collect();
+        let mut flac = Vec::new();
+        crate::meetings::flac::encode(pcm.as_slice(), sound.samples.len() as u64, &mut flac)?;
+        Ok(crate::files::write_private(&self.sound_path(id), &flac)?)
+    }
+
+    /// The sound of one of them, as a WAV file.
+    pub fn sound(&self, id: u64) -> anyhow::Result<Vec<u8>> {
+        // Only what is in the list: `id` comes from the window.
+        self.get(id).filter(|e| e.sound).ok_or_else(|| anyhow::anyhow!("The sound of this dictation was deleted."))?;
+        let mut pcm = Vec::new();
+        crate::meetings::import::read(&self.sound_path(id), &mut |part| {
+            pcm.extend_from_slice(part);
+            Ok(())
+        })
+        .map_err(|_| anyhow::anyhow!("The sound of this dictation can’t be read any more."))?;
+        crate::audio::encode_wav(&pcm, crate::audio::TARGET_RATE)
+    }
+
+    /// Deletes the sounds that have been kept long enough, and those that belong to nothing.
+    pub fn sweep(&self, days: u32, now: u64) -> bool {
+        let mut store = self.store.lock();
+        let mut changed = false;
+        for e in store.entries.iter_mut().filter(|e| e.sound && e.ts + u64::from(days) * DAY <= now) {
+            e.sound = false;
+            changed = true;
+        }
+        if changed {
+            self.persist(&store);
+        }
+        self.drop_strays(&store);
+        changed
+    }
+
+    fn drop_strays(&self, store: &Store) {
+        let gone = self.gone.lock();
+        let kept: std::collections::HashSet<PathBuf> = store.entries.iter().chain(gone.iter()).filter(|e| e.sound).map(|e| self.sound_path(e.id)).collect();
+        for file in fs::read_dir(self.sounds()).into_iter().flatten().flatten().map(|f| f.path()) {
+            if !kept.contains(&file) {
+                let _ = fs::remove_file(file);
+            }
+        }
     }
 
     pub fn stats(&self) -> Stats {
@@ -176,6 +300,35 @@ mod tests {
         assert_eq!(h.stats().dictations, 5);
         let h2 = History::load(dir.join("history.json"));
         assert_eq!(h2.list().len(), 3);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn keeps_the_sound_for_a_while() {
+        let dir = std::env::temp_dir().join(format!("od-hist-sound-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let h = History::load(dir.join("history.json"));
+        let wav = crate::audio::encode_wav(&(0..16_000).map(|i| (i as f32 * 0.1).sin() * 0.3).collect::<Vec<_>>(), 16_000).unwrap();
+        let say = |text: &str| {
+            let e = h.add(Entry { text: text.into(), sound: true, ..Default::default() }, true, 100);
+            h.keep_sound(e.id, &wav).unwrap();
+            e.id
+        };
+        let (a, b) = (say("one"), say("two"));
+        let back = crate::audio::decode_wav(&h.sound(a).unwrap()).unwrap();
+        assert!(back.samples.len() == 16_000 && back.samples.iter().any(|v| *v > 0.28));
+        // It can be taken back, with its sound and in its place.
+        h.delete(a);
+        assert!(h.sound(a).is_err() && !h.sweep(7, now_ms()) && h.restore(a) && !h.restore(a));
+        assert!(h.sound(a).is_ok());
+        assert_eq!(h.list().iter().map(|e| e.id).collect::<Vec<_>>(), [b, a]);
+        // After its days are over only the text is left.
+        assert!(h.sweep(7, now_ms() + 8 * DAY) && h.sound(b).is_err());
+        assert_eq!((h.list().len(), fs::read_dir(h.sounds()).unwrap().count()), (2, 0));
+        let c = say("three");
+        h.forget(None);
+        assert!(h.list().is_empty() && !h.restore(c) && fs::read_dir(h.sounds()).unwrap().count() == 0);
+        assert_eq!(h.stats().dictations, 3);
         let _ = fs::remove_dir_all(dir);
     }
 }

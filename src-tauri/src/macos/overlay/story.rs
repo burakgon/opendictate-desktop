@@ -90,7 +90,14 @@ impl Note {
                 },
                 title,
                 detail: line(&s.detail),
-                does: s.act.clone().map(|a| (if a == Act::RecordCall { "Record" } else { "Open" }, a)),
+                does: s.act.clone().map(|a| {
+                    let name = match a {
+                        Act::RecordCall => "Record",
+                        Act::Unlearn(_) => "Undo",
+                        _ => "Open",
+                    };
+                    (name, a)
+                }),
             },
             _ => return None,
         })
@@ -120,6 +127,8 @@ pub struct Story {
     pub session: u64,
     /// There is no light, so everything is said in words.
     pub plain: bool,
+    /// Who is being recorded.
+    talks: Option<u64>,
     now: f64,
     /// Until then, what is there has to be seen.
     until: f64,
@@ -152,6 +161,7 @@ impl Story {
             under: None,
             session: 0,
             plain: false,
+            talks: None,
             now: 0.0,
             until: 0.0,
             next: VecDeque::new(),
@@ -185,9 +195,27 @@ impl Story {
         self.measure = true;
     }
 
+    /// Whether somebody still speaks there.
+    pub fn talks(&self, session: u64) -> bool {
+        self.talks == Some(session)
+    }
+
     /// Something happened.
     pub fn tell(&mut self, s: &Status) {
-        if let Some(note) = Note::plain(s).filter(|_| self.plain && s.session >= self.session) {
+        let words = s.live.as_ref().is_some_and(|l| !l.is_empty());
+        if s.phase == "recording" {
+            // What was understood too late begins nothing.
+            if words && !self.talks(s.session) {
+                return;
+            }
+            self.talks = Some(s.session);
+        } else if self.talks(s.session) && s.phase != "notice" {
+            self.talks = None;
+        }
+        let listens = self.voice.doing == Doing::Listen && self.session == s.session && !self.voice.leaves();
+        // Words are shown without the light as well, and stay until nobody speaks any more.
+        let says = self.plain && s.session >= self.session && !(s.phase == "recording" && (words || listens));
+        if let Some(note) = Note::plain(s).filter(|_| says) {
             let same = self.note.as_ref() == Some(&note) && !self.voice.leaves();
             self.fresh(s.session);
             if s.phase == "done" {
@@ -204,8 +232,10 @@ impl Story {
         let hue = Self::hue(s.mode);
         match s.phase {
             "recording" => {
-                self.hint = s.hint.clone();
-                if self.voice.doing == Doing::Listen && self.session == s.session && !self.voice.leaves() {
+                if !listens || s.live.is_none() || s.hint.is_some() {
+                    self.hint = s.hint.clone();
+                }
+                if listens {
                     // A tap has become a command.
                     return self.voice.colour(hue, false);
                 }
@@ -388,6 +418,7 @@ mod tests {
             act: None,
             hint: None,
             words: vec![],
+            live: None,
         };
         more(&mut s);
         s
@@ -463,6 +494,80 @@ mod tests {
         assert!(p.secs(Doing::Write) > 0.45 && p.secs(Doing::Words) > 0.35, "{:?}", p.seen);
         assert_eq!(p.flew, 1);
         assert!(!p.story.voice.there());
+    }
+
+    fn live(session: u64, words: &str) -> Status {
+        status("recording", session, |s| s.live = Some(words.split_whitespace().map(Into::into).collect()))
+    }
+
+    #[test]
+    fn words_that_come_begin_nothing_anew() {
+        let mut p = Played::new();
+        p.story.tell(&status("recording", 1, |s| s.hint = Some("Tap".into())));
+        p.run(1.0);
+        let t = p.story.voice.t;
+        p.story.tell(&live(1, ""));
+        p.story.tell(&live(1, "see you"));
+        assert_eq!((p.story.voice.t, p.story.hint.as_deref()), (t, Some("Tap")));
+        p.run(0.5);
+        p.story.tell(&step("transcribing", 1, vec![]));
+        p.run(0.1);
+        // One of them was still on its way.
+        p.story.tell(&live(1, "see you on"));
+        p.run(0.1);
+        assert_eq!(p.order(), [Doing::Listen, Doing::Write]);
+        p.story.tell(&status("cancelled", 1, |_| {}));
+        p.run(0.5);
+        p.story.tell(&live(1, "see you on"));
+        assert_eq!(p.story.voice.doing, Doing::Note);
+    }
+
+    #[test]
+    fn without_the_light_there_are_words_as_well() {
+        let mut p = Played::new();
+        p.story.plain = true;
+        p.story.tell(&status("recording", 1, |_| {}));
+        p.run(1.0);
+        p.story.tell(&live(1, ""));
+        p.run(0.1);
+        assert_eq!(p.story.voice.doing, Doing::Note);
+        p.story.tell(&live(1, "see"));
+        p.run(0.5);
+        let t = p.story.voice.t;
+        // Not even when the hint is another one.
+        p.story.tell(&live(1, "see you"));
+        p.story.tell(&status("recording", 1, |_| {}));
+        assert_eq!((p.story.voice.doing, p.story.voice.t), (Doing::Listen, t));
+        assert!(p.story.note.is_none());
+        p.story.tell(&step("transcribing", 1, vec![]));
+        p.run(0.2);
+        assert_eq!((p.story.voice.doing, p.story.note.as_ref().map(|n| n.title.as_str())), (Doing::Note, Some("Writing it down")));
+    }
+
+    #[test]
+    fn the_moon_changes_sides_for_what_is_read_from_right_to_left() {
+        let mut p = Played::new();
+        p.story.tell(&status("recording", 1, |_| {}));
+        p.run(1.0);
+        assert!(p.story.voice.moon() > 20.0);
+        p.story.voice.turn(true);
+        p.run(1.0);
+        let mut scene = super::super::voice::Scene::default();
+        p.story.voice.scene(&mut scene);
+        assert!(p.story.voice.moon() < -20.0 && scene.side == -1.0 && scene.columns.iter().all(|c| c.x >= p.story.voice.moon()));
+        p.story.tell(&step("inserting", 1, vec![]));
+        p.run(0.2);
+        assert!(p.story.voice.moon() < 0.0);
+        p.story.tell(&status("done", 1, |_| {}));
+        p.run(3.0);
+        assert!(!p.story.voice.there());
+        // It is where it was from the beginning, and goes back for other words.
+        p.story.tell(&status("recording", 2, |_| {}));
+        p.run(1.0);
+        assert!(p.story.voice.moon() < -20.0);
+        p.story.tell(&step("polishing", 2, crate::words::said("on friday")));
+        p.run(1.5);
+        assert!(p.story.voice.moon() > 20.0);
     }
 
     #[test]

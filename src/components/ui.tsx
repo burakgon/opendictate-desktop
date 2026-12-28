@@ -16,7 +16,7 @@ import {
 import { createPortal } from "react-dom";
 import { capsOf, isEnter } from "../lib/keys";
 import { useLeaving } from "../lib/leaving";
-import { quick } from "../lib/move";
+import { pops } from "../lib/move";
 import { said, say } from "../lib/say";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
@@ -251,7 +251,7 @@ export function Popover({
   onClose?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [place, setPlace] = useState<{ left: number; top: number; room: number; up: boolean } | null>(null);
+  const [place, setPlace] = useState<{ left: number; top: number; room: number; up: boolean; from: string } | null>(null);
   const anchor = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const roll = useRef<HTMLDivElement>(null);
@@ -279,7 +279,10 @@ export function Popover({
       const up = tall > below && above > below;
       const room = Math.min(tall, up ? above : below);
       const x = Math.max(edge, Math.min(align === "end" ? a.right - p.offsetWidth : a.left, window.innerWidth - p.offsetWidth - edge));
-      setPlace({ left: x, top: up ? a.top - gap - room - frame : a.bottom + gap, room, up });
+      // It comes out of the middle of its button.
+      const mid = Math.max(18, Math.min(p.offsetWidth - 18, a.left + a.width / 2 - x));
+      // On whole points, so that letters and signs stand on the same line.
+      setPlace({ left: Math.round(x), top: Math.round(up ? a.top - gap - room - frame : a.bottom + gap), room, up, from: `${mid}px ${up ? `calc(100% + ${gap + a.height / 2}px)` : `${-gap - a.height / 2}px`}` });
     };
     settle();
     const seen = new ResizeObserver(settle);
@@ -347,13 +350,14 @@ export function Popover({
             <motion.div
               ref={panel}
               role="menu"
-              className={cx("sheet pops", align === "start" && "left", place?.up && "up", className)}
+              className={cx("sheet pops", className)}
+              data-lens="panel"
               // Not `visibility`: a field in it couldn't take the focus.
-              style={place ? { left: place.left, top: place.top } : { left: 0, top: 0 }}
-              initial={{ opacity: 0, scale: 0.93 }}
-              animate={place ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.93 }}
-              exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.1 } }}
-              transition={{ ...quick, opacity: { duration: 0.09 } }}
+              style={place ? { left: place.left, top: place.top, transformOrigin: place.from } : { left: 0, top: 0 }}
+              initial={{ opacity: 0, scale: 0.35 }}
+              animate={place ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.35 }}
+              exit={{ opacity: 0, scale: 0.8, transition: { duration: 0.12, ease: "easeIn" } }}
+              transition={{ ...pops, opacity: { duration: 0.1 } }}
             >
               <div ref={roll} className="roll" style={place ? { height: place.room } : undefined}>
                 <div>{children(close)}</div>
@@ -363,7 +367,7 @@ export function Popover({
           )}
         </AnimatePresence>,
         // Nothing outside a dialog can be reached while it is open.
-        anchor.current?.closest("dialog") ?? document.querySelector(".win") ?? document.body,
+        anchor.current?.closest("dialog") ?? document.querySelector(".desk") ?? document.body,
       )}
     </>
   );
@@ -412,7 +416,7 @@ export function Dialog({ title, children, actions, onClose }: { title: string; c
         <div className="actions">{actions}</div>
       </div>
     </dialog>,
-    document.querySelector(".win") ?? document.body,
+    document.querySelector(".desk") ?? document.body,
   );
 }
 
@@ -424,8 +428,13 @@ export function Toast() {
   return (
     <AnimatePresence>
       {now && (
-        <motion.div key={now.text} className="toast" role="status" initial={{ opacity: 0, y: 14, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.14 } }} transition={quick}>
+        <motion.div key={now.text} className={cx("toast", now.act && "can-act")} role="status" data-lens="" initial={{ opacity: 0, y: 18, scale: 0.7 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.9, transition: { duration: 0.14 } }} transition={pops}>
           {now.text}
+          {now.act && (
+            <button type="button" className="acts-now" onClick={() => (said.set(null), now.act!.does())}>
+              {now.act.name}
+            </button>
+          )}
         </motion.div>
       )}
     </AnimatePresence>

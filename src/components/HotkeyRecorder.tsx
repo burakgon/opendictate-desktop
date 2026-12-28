@@ -13,6 +13,8 @@ const MOUSE: Record<number, string> = { 1: "MouseMiddle", 3: "Mouse4", 4: "Mouse
 const taking = new Cell<string | null>(null);
 export const useTaking = () => taking.use();
 const stopTaking = () => taking.set(null);
+/** `null`: nobody waits for it any more, because it was chosen in another way. */
+export const take = (name: string | null) => taking.set(name);
 
 /** Shows a shortcut and takes in a new one as it is pressed. */
 export function HotkeyRecorder({
@@ -92,8 +94,8 @@ export function HotkeyRecorder({
         e.preventDefault();
         return finish(buildAccelerator([...down.current, t]));
       }
-      // Whoever clicks somewhere else has changed their mind.
-      if (!box.current?.parentElement?.contains(e.target as Node)) stopTaking();
+      // Whoever clicks somewhere else has changed their mind. In the picture of the keyboard, they choose.
+      if (!box.current?.parentElement?.contains(e.target as Node) && !(e.target as Element).closest?.(".keyboard.asks")) stopTaking();
     };
     window.addEventListener("keydown", onDown, true);
     window.addEventListener("keyup", onUp, true);

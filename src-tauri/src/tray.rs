@@ -224,7 +224,7 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &MenuItem::with_id(app, "nav:record", "Record Meeting", true, Some("CmdOrCtrl+R"))?,
             &MenuItem::with_id(app, "nav:record-stop", "Stop Recording", true, Some("CmdOrCtrl+."))?,
             &sep()?,
-            &MenuItem::with_id(app, "nav:import", "Open a Recording…", true, Some("CmdOrCtrl+O"))?,
+            &MenuItem::with_id(app, "nav:import", "Import Recordings…", true, Some("CmdOrCtrl+O"))?,
         ],
     )?;
     let view = Submenu::with_items(
@@ -232,10 +232,12 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         "View",
         true,
         &[
-            &MenuItem::with_id(app, "nav:meetings", "Meetings", true, Some("CmdOrCtrl+1"))?,
-            &MenuItem::with_id(app, "nav:dictations", "Dictation", true, Some("CmdOrCtrl+2"))?,
+            &MenuItem::with_id(app, "nav:home", "Home", true, Some("CmdOrCtrl+1"))?,
+            &MenuItem::with_id(app, "nav:meetings", "Meetings", true, Some("CmdOrCtrl+2"))?,
+            &MenuItem::with_id(app, "nav:commands", "Commands", true, Some("CmdOrCtrl+3"))?,
+            &MenuItem::with_id(app, "nav:words", "Words", true, Some("CmdOrCtrl+4"))?,
             &sep()?,
-            &MenuItem::with_id(app, "nav:search", "Search or Ask…", true, Some("CmdOrCtrl+K"))?,
+            &MenuItem::with_id(app, "nav:search", "Search…", true, Some("CmdOrCtrl+K"))?,
             &MenuItem::with_id(app, "nav:find", "Find on This Page…", true, Some("CmdOrCtrl+F"))?,
         ],
     )?;

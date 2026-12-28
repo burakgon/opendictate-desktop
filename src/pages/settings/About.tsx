@@ -2,6 +2,7 @@
 
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import maker from "../../art/maker.png";
 import { Down } from "../../components/icons";
 import { breathes, full, Moon, upTo, writes, type Goal } from "../../components/Moon";
 import { Button, cx, Link } from "../../components/ui";
@@ -143,7 +144,7 @@ function Version({ version, on, parts, opens = false }: { version: string; on: s
 }
 
 /** So many are seen at once. The others are there for whoever wants to know. */
-const FEW = 4;
+const FEW = 3;
 function News() {
   const u = useUpdate();
   const [all, setAll] = useState(false);
@@ -170,11 +171,20 @@ function News() {
 }
 
 const Links = () => (
-  <p className="links">
-    Free and open source. <Link onClick={() => api.openUrl(HOME)}>GitHub</Link>
-    <Link onClick={() => api.openUrl(`${HOME}/issues/new/choose`)}>Report a problem</Link>
-    <Link onClick={() => api.openUrl(`${HOME}/blob/main/THIRD-PARTY.md`)}>Licences</Link>
-  </p>
+  <footer className="made">
+    <button type="button" onClick={() => api.openUrl("https://bgnresearch.com")}>
+      <img src={maker} alt="" draggable={false} />
+      <span>
+        <b>Made by BGN Research</b>
+        <small>Free and open source</small>
+      </span>
+    </button>
+    <p className="links">
+      <Link onClick={() => api.openUrl(HOME)}>GitHub</Link>
+      <Link onClick={() => api.openUrl(`${HOME}/issues/new/choose`)}>Report a problem</Link>
+      <Link onClick={() => api.openUrl(`${HOME}/blob/main/THIRD-PARTY.md`)}>Licences</Link>
+    </p>
+  </footer>
 );
 
 /** Asked for from the menu bar. */
@@ -191,7 +201,7 @@ export const About: PageOf = {
         daily: {
           name: () => (isAsked(update.value) ? "Look for newer versions" : "Update automatically"),
           title: "Update automatically",
-          hint: () =>
+          why: () =>
             update.value?.way === "package" ? "Once a day. Installing them is left to you." : isAsked(update.value) ? "Once a day. You are asked before one is installed." : "New versions are installed while you’re not using OpenDictate.",
           on: ({ settings: s }) => s.general.check_updates,
           turn: ({ update }, v) => update((s) => void (s.general.check_updates = v)),

@@ -8,7 +8,8 @@ import type { Status } from "../lib/api";
 import { calm, every } from "../lib/tick";
 import { Light } from "./light";
 import { Story, type Note } from "./story";
-import { H, NOTE, R, type Heard, type Sheet } from "./voice";
+import { isLinux } from "../lib/platform";
+import { H, NOTE, R, Spring, type Heard, type Sheet } from "./voice";
 
 /** How wide the strip can be, how high if there is a lot to read, and the room around it for its shadow.
  *  The window is that large: src-tauri/src/overlay.rs. */
@@ -22,6 +23,9 @@ const AFTER = 24;
 const TEXT = 55;
 /** The time takes that much from the voice. */
 const TIME = 34;
+/** So much is left for the voice beside the words that are understood, and so long a silence is until the hint takes their place. */
+const VOICE = 84;
+const RESTS = 2.6;
 /** Seconds without a word until it is told how to end it, and until whoever has not said a word yet is told. */
 const PAUSE = 0.8;
 const SHY = 4;
@@ -112,6 +116,93 @@ class Told {
   }
 }
 
+/** What was understood so far. The newest word is always beside the voice, the others move on to the left. */
+/** So many of the last words are kept. More are never seen at once, and every one costs time. */
+const MANY = 40;
+/** As in Arabic and Hebrew. */
+const LEFTWARDS = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/;
+/** How many words came after those that are there. Earlier ones may have become others meanwhile, or more or fewer. */
+function came(old: string[], all: string[], by: number): number {
+  const score = (k: number) => {
+    let n = 0;
+    for (let i = old.length - 1, j = all.length - 1 - k; i >= 0 && j >= 0; i--, j--) if (old[i] === all[j]) n++;
+    return n;
+  };
+  let best = Math.max(0, by);
+  let most = score(best) + 0.5;
+  for (let k = 0; k <= Math.min(12, all.length); k++) if (score(k) > most) [best, most] = [k, score(k)];
+  return best;
+}
+class Live {
+  private box: HTMLElement;
+  private run: HTMLElement;
+  private words: HTMLElement[] = [];
+  private x = new Spring(0, 150, 1);
+  /** How many there were in all. */
+  private count = 0;
+  private turned = false;
+  /** How wide all of it is. */
+  long = 0;
+
+  constructor(sheet: HTMLElement) {
+    this.box = make("live", sheet);
+    this.run = make("run", this.box);
+  }
+  get some() {
+    return this.words.length > 0;
+  }
+  set(all: string[]) {
+    if (!all.length) {
+      this.run.textContent = "";
+      this.words = [];
+      this.x.jump(0);
+      this.long = this.count = 0;
+      return;
+    }
+    const tail = all.slice(-MANY);
+    const fresh = this.some ? came(this.words.map((w) => w.textContent!), tail, all.length - this.count) : tail.length;
+    this.count = all.length;
+    // The newest word is where one goes on reading.
+    const turned = LEFTWARDS.test(tail[tail.length - 1]) || (this.turned && !/\p{L}/u.test(tail[tail.length - 1]));
+    if (turned !== this.turned) {
+      this.turned = turned;
+      this.box.classList.toggle("turned", turned);
+      this.x.jump(0);
+    }
+    // What is there already stays where it is, whatever goes or comes before it.
+    const before = this.run.offsetWidth;
+    const stay = Math.max(0, Math.min(this.words.length, tail.length - fresh));
+    this.words.splice(0, this.words.length - stay).forEach((el) => el.remove());
+    for (let i = this.words.length; i < tail.length - fresh; i++) {
+      const el = document.createElement("span");
+      el.className = "one still";
+      this.run.prepend(el);
+      this.words.unshift(el);
+    }
+    this.words.forEach((el, i) => el.textContent !== tail[i] && (el.textContent = tail[i]));
+    if (!this.turned) this.x.x += before - this.run.offsetWidth;
+    const now = this.run.offsetWidth;
+    for (const text of tail.slice(this.words.length)) {
+      const el = make(isLinux ? "one" : "one hazy", this.run, "span");
+      el.textContent = text;
+      this.words.push(el);
+    }
+    // It can still turn out to be another.
+    this.words.forEach((el, i) => el.classList.toggle("last", i === tail.length - 1));
+    this.long = this.run.offsetWidth;
+    if (this.turned) this.x.x -= this.long - now;
+  }
+  step(dt: number, shown: boolean, wide: number) {
+    this.box.classList.toggle("on", shown);
+    if (!this.some) return;
+    this.box.style.width = `${Math.max(0, wide).toFixed(1)}px`;
+    this.x.to = this.turned ? 0 : Math.min(0, wide - this.long);
+    if (calm()) this.x.jump(this.x.to);
+    this.run.style.transform = `translateX(${this.x.step(dt).toFixed(2)}px)`;
+    this.box.classList.toggle("more", this.turned ? this.long > wide + 2 : this.x.x < -2);
+  }
+}
+
 export class Strip {
   readonly story: Story;
   readonly reader = new Reader();
@@ -119,6 +210,8 @@ export class Strip {
   day = false;
   /** Somebody else says when time goes on. */
   still = false;
+  /** There is only that much room for it. */
+  wide = MAX;
   private light: Light | null = null;
   private pop: HTMLElement;
   private canvas: HTMLCanvasElement;
@@ -130,6 +223,7 @@ export class Strip {
   /** What it is told to do with. It says "Command" while it listens. */
   private task: HTMLElement;
   private under: HTMLElement;
+  private live: Live;
   private dot: HTMLElement;
   /** Seconds it has been silent long enough for the hint. */
   private hints = 0;
@@ -159,6 +253,7 @@ export class Strip {
     this.task = make("task", this.sheet, "span");
     this.task.textContent = "Command";
     this.under = make("under", this.sheet, "span");
+    this.live = new Live(this.sheet);
     this.story = new Story(MAX);
     this.story.voice.left.jump(TIME);
     // The graphics card can go away, when its driver is updated or the computer wakes up, and come back.
@@ -197,8 +292,12 @@ export class Strip {
     if (s.phase === "idle") return;
     this.story.voice.calm = calm();
     if (s.phase === "recording" && this.story.voice.doing !== "listen") this.reader.clear();
-    this.story.tell(s);
-    if (this.story.voice.doing === "listen" && this.story.voice.t === 0) this.hints = 0;
+    if (!this.story.tell(s)) return;
+    if (this.story.voice.doing === "listen" && this.story.voice.t === 0) {
+      this.hints = 0;
+      this.live.set([]);
+    }
+    if (s.phase === "recording" && s.live) this.live.set(s.live);
     this.on.setAttribute("aria-label", this.story.note ? `${this.story.note.title} ${this.story.note.detail}` : (s.message ?? ""));
     this.wake();
   }
@@ -226,15 +325,16 @@ export class Strip {
   step(dt: number, heard: Heard) {
     const { story } = this;
     const v = story.voice;
-    v.max = Math.min(MAX, window.innerWidth - AROUND * 2);
+    v.max = Math.min(this.wide, window.innerWidth - AROUND * 2);
     this.pace += (dt - this.pace) * 0.05;
     if (!v.spells) this.light?.fit(MAX + AROUND * 2, TALL + AROUND * 2, Math.min(this.sharp, window.devicePixelRatio || 1));
     const listens = v.doing === "listen" && !v.leaves;
     // Whoever holds the key for a command is asked for it, until the first word.
-    const asks = listens && v.star && !v.heard && (story.hint === null || v.t < SHY);
-    const hints = listens && !asks && story.hint !== null && v.silent > PAUSE && v.t > 1.4;
+    const live = listens && this.live.some && v.silent < RESTS;
+    const asks = listens && !live && v.star && !v.heard && (story.hint === null || v.t < SHY);
+    const hints = listens && !asks && !live && story.hint !== null && v.silent > PAUSE && v.t > 1.4;
     this.hints = asks || hints ? this.hints + dt : 0;
-    const beside = listens && !asks && !hints && v.w.x > (v.star ? 190 : 168);
+    const beside = listens && !asks && !hints && !live && v.w.x > (v.star ? 190 : 168);
     if (beside && !v.star) this.time.textContent = length(v.t);
     if (story.hint !== null && this.hint.textContent !== story.hint) this.hint.textContent = story.hint;
     // The voice leaves first.
@@ -243,9 +343,11 @@ export class Strip {
     this.time.classList.toggle("on", beside && !v.star);
     this.task.classList.toggle("on", beside && v.star);
     // What was said a while ago makes room for it.
-    const wide = asks ? this.ask.offsetWidth : hints ? this.hint.offsetWidth : 0;
-    v.need = wide ? Math.ceil((wide + 36 + H) / 2) * 2 : 0;
+    const words = live ? Math.min(this.live.long, v.max - 34 - VOICE - H) : 0;
+    const wide = words || (asks ? this.ask.offsetWidth : hints ? this.hint.offsetWidth : 0);
+    v.need = wide ? Math.ceil((wide + (live ? 34 + VOICE + (words < this.live.long ? 0 : 22) : 36) + H) / 2) * 2 : 0;
     v.left.to = wide ? wide + 4 : v.star ? this.task.offsetWidth + 16 : TIME;
+    this.live.step(dt, live, v.w.x - 34 - H - VOICE * (this.live.long > v.max - 48 - VOICE - H ? 0.95 : 0.5));
     if (story.under !== null && this.under.textContent !== story.under) this.under.textContent = story.under;
     if (v.under.to > 0) v.room = this.under.offsetWidth;
     this.under.classList.toggle("on", v.under.to > 0 && v.own > 0.12);

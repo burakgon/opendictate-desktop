@@ -3,8 +3,8 @@
 
 import { AnimatePresence, motion } from "motion/react";
 import { isValidElement, useEffect, useRef, useState, type ReactNode } from "react";
-import { Down } from "../../components/icons";
-import { Fits } from "../../components/parts";
+import { Down, Info } from "../../components/icons";
+import { Fits, Tells } from "../../components/parts";
 import { Area, cx } from "../../components/ui";
 import type { Local, ModelRef, Settings, SystemStatus } from "../../lib/api";
 import { useLocal } from "../../lib/live";
@@ -37,7 +37,10 @@ export interface Row {
   name?: Of<string>;
   /** What the search shows instead. */
   title?: string;
+  /** A sentence below it, where it can't do without one. */
   hint?: Of<ReactNode>;
+  /** What it is good for, for those who ask. It stands behind a small sign. */
+  why?: Of<string>;
   /** A picture before it. */
   before?: ReactNode;
   /** The whole row is a switch: whether it is on, and what turns it. */
@@ -73,6 +76,8 @@ export interface PageOf {
   /** What is needed less often, and what that is called. */
   rare?: CardOf[];
   more?: string;
+  /** Somebody looked for this row: whatever it lies in is opened. */
+  finds?: (id: string) => unknown;
 }
 
 export const shown = (row: Row, w: World) => !row.when || row.when(w);
@@ -99,11 +104,21 @@ export function Line({ id, row, here }: { id: string; row: Row; here: boolean })
 
   const name = row.name && of(row.name, w);
   const hint = row.hint && of(row.hint, w);
+  const why = row.why && of(row.why, w);
   const off = row.off?.(w);
   const below = row.below?.(w);
   const says = (
     <span className="says">
-      {name && <b>{name}</b>}
+      {name && (
+        <b>
+          {name}
+          {why && (
+            <Tells text={why} at="wide">
+              <Info size={13} />
+            </Tells>
+          )}
+        </b>
+      )}
       {hint && <span className="p">{hint}</span>}
     </span>
   );
@@ -111,14 +126,14 @@ export function Line({ id, row, here }: { id: string; row: Row; here: boolean })
   return (
     <div ref={box} data-row={id} className={cx("set", here && "flash", off && "off")}>
       {row.turn ? (
-        <button type="button" role="switch" aria-checked={on} disabled={off} className="line-of turn" onClick={() => row.turn!(w, !on)}>
+        <button type="button" role="switch" aria-checked={on} aria-description={why || undefined} disabled={off} className="line-of turn" onClick={() => row.turn!(w, !on)}>
           {says}
           <span className={cx("switch", on && "on")}>
             <i />
           </span>
         </button>
       ) : row.fold ? (
-        <button type="button" className="line-of turn opens-it" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button type="button" className="line-of turn opens-it" aria-description={why || undefined} aria-expanded={open} onClick={() => setOpen(!open)}>
           {says}
           <Down size={14} />
         </button>

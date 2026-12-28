@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { ModelPicker } from "../../components/ModelPicker";
 import { Pick } from "../../components/controls";
 import { Area, Button, Dialog, Switch, Text } from "../../components/ui";
 import { meetings, type Meeting } from "../../lib/api";
 import { isEnter } from "../../lib/keys";
+import { learn } from "../../lib/learn";
 import { failed, say } from "../../lib/say";
 import { useStore, useTemplates } from "../../lib/store";
 
@@ -35,6 +37,10 @@ export function Rewrite({ m, onClose }: { m: Meeting; onClose: () => void }) {
         <span>Meeting type</span>
         <Pick label="Meeting type" value={template} set={setTemplate} options={templates.map((t) => ({ value: t.id, name: t.name }))} />
       </div>
+      <div className="asks-for">
+        <span>Written by</span>
+        <ModelPicker jobs={["meeting_text"]} label="Who writes the summary" />
+      </div>
       <label className="asks-below">
         <span>Anything it should pay attention to?</span>
         <Area minRows={3} value={wishes} placeholder="Shorter, please. And keep all the prices." onChange={(e) => setWishes(e.target.value)} />
@@ -49,7 +55,7 @@ export function Correct({ m, picked, onClose }: { m: Meeting; picked: string; on
   const { settings, update } = useStore();
   const [from, setFrom] = useState(picked.length <= 60 && !picked.includes("\n") ? picked : "");
   const [to, setTo] = useState("");
-  const [learn, setLearn] = useState(true);
+  const [learns, setLearns] = useState(settings.dictation.learns);
   // Only where it stands as a word of its own. The backend knows best where that is.
   const [places, setPlaces] = useState<number | null>(null);
   const word = from.trim();
@@ -73,8 +79,7 @@ export function Correct({ m, picked, onClose }: { m: Meeting; picked: string; on
     onClose();
     try {
       const count = await meetings.replace(m.id, from, to);
-      const terms = settings.dictation.vocabulary;
-      if (learn && !terms.toLowerCase().includes(to.trim().toLowerCase())) update((s) => void (s.dictation.vocabulary = [terms.trim().replace(/[,;]$/, ""), to.trim()].filter(Boolean).join(", ")));
+      if (learns) update((s) => learn(s, to.trim(), word));
       say(count === 1 ? "Corrected in one place" : `Corrected in ${count} places`);
     } catch (e) {
       failed(e);
@@ -106,7 +111,7 @@ export function Correct({ m, picked, onClose }: { m: Meeting; picked: string; on
       <p className="hint">{found()}</p>
       <div className="asks-for">
         <span>Listen for the right word from now on</span>
-        <Switch label="Listen for the right word from now on" checked={learn} onChange={setLearn} />
+        <Switch label="Listen for the right word from now on" checked={learns} onChange={setLearns} />
       </div>
     </Dialog>
   );

@@ -5,7 +5,7 @@
 import { motion } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Avatar } from "../../components/Avatar";
-import { Ask, Mic, MicOff } from "../../components/icons";
+import { Mic, MicOff } from "../../components/icons";
 import { Swap, Tells } from "../../components/parts";
 import { PlayIcon } from "../../components/PlayIcon";
 import { useRecording } from "../../components/Recorder";
@@ -14,7 +14,7 @@ import { meetings, type Meeting } from "../../lib/api";
 import { BAR, bars, GAP } from "../../lib/bars";
 import { clock } from "../../lib/format";
 import { BEAT, onNow, taking, takes, useNow, type Stretch } from "../../lib/live";
-import { quick, rise } from "../../lib/move";
+import { quick } from "../../lib/move";
 import { barOf, inkOf, SOMEONE, YOU, type Cast } from "../../lib/people";
 import { failed } from "../../lib/say";
 import { castIn } from "../../lib/sound";
@@ -150,10 +150,6 @@ export function LiveWords({ m, scroll }: { m: Meeting; scroll: RefObject<HTMLDiv
   );
   return (
     <div ref={box} className="words live">
-      <motion.p className="remind" {...rise(1)}>
-        <Ask size={15} />
-        <span>Let everyone know that you’re recording. What is said appears here, about a minute later.</span>
-      </motion.p>
       {rows.map(({ t, parts }) =>
         rowOf(
           `w${t.from}`,
@@ -180,8 +176,8 @@ export function LiveWords({ m, scroll }: { m: Meeting; scroll: RefObject<HTMLDiv
   );
 }
 
-/** The bar at the foot: where it plays afterwards, it listens now. */
-export function Recorder() {
+/** The bar at the foot: where it plays afterwards, it listens now. `small`: on another page. */
+export function Recorder({ small }: { small?: boolean }) {
   const { stop, busy } = useRecording();
   const paused = useNow((n) => !!n?.paused);
   const muted = useNow((n) => !!n?.muted);
@@ -209,16 +205,18 @@ export function Recorder() {
   );
   return (
     <>
-      <motion.button type="button" className="play hold" aria-label={paused ? "Resume" : "Pause"} whileTap={{ scale: 0.95 }} transition={quick} onClick={() => meetings.pause(!paused).catch(failed)}>
+      <motion.button type="button" className={cx("play", !small && "hold")} aria-label={paused ? "Resume" : "Pause"} whileTap={{ scale: 0.95 }} transition={quick} onClick={() => meetings.pause(!paused).catch(failed)}>
         <PlayIcon playing={!paused} />
-        <span>
-          <Swap text={paused ? "Resume" : "Pause"} />
-        </span>
+        {!small && (
+          <span>
+            <Swap text={paused ? "Resume" : "Pause"} />
+          </span>
+        )}
       </motion.button>
       <div ref={box} className={cx("wave", paused && "rests")}>
         <canvas ref={canvas} />
       </div>
-      <span className="time now">{clock(secs)}</span>
+      {!small && <span className="time now">{clock(secs)}</span>}
       {mutes && (
         <Tells text={muted ? "Your microphone is off" : "Turn your microphone off"} at="above">
           <button type="button" className={cx("icon mutes", muted && "off")} aria-label={muted ? "Turn your microphone on" : "Turn your microphone off"} aria-pressed={muted} onClick={() => meetings.mute(!muted).catch(failed)}>

@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { meetings, type Brief, type ChatGpt, type Local, type LocalModel, type Meeting, type Now, type Status, type Update, api, errorText } from "./api";
 import { Cell, useCell } from "./cell";
+import { introduce } from "./people";
 
 const now = new Cell<Now | null>(null);
 const briefs = new Cell<Brief[] | null>(null);
@@ -20,16 +21,20 @@ export const askAtLogin = () => void api.atLogin().then(
   () => atLogin.set(false),
 );
 
+function takeList(list: Brief[]) {
+  introduce(list.map((b) => b.people).reverse());
+  briefs.set(list);
+}
 let waiting: number | undefined;
 function refreshList() {
   window.clearTimeout(waiting);
-  waiting = window.setTimeout(() => meetings.list().then((l) => briefs.set(l), console.error), 60);
+  waiting = window.setTimeout(() => meetings.list().then(takeList, console.error), 60);
 }
 
 /** Call once, when the window opens. */
 export function follow() {
   meetings.now().then((n) => now.set(n), console.error);
-  meetings.list().then((l) => briefs.set(l), console.error);
+  meetings.list().then(takeList, console.error);
   api.chatgpt().then((c) => chatgpt.set(c), console.error);
   api.local().then((l) => local.set(l), console.error);
   api.lastStatus().then((s) => status.set(s), console.error);

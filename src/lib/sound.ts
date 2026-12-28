@@ -96,8 +96,10 @@ export function voiceAt(m: Meeting, t: number): { v: number; who: number } {
 
 const smooth = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
+/** So many bands of colour every moon of a meeting has, as many as the smallest one has lines. */
+const BANDS = 7;
 /** Each line is a part of the meeting: lit as far as people were talking, in the colour of whoever
- *  talked most. */
+ *  talked most. It is the same picture at every size. */
 export function moonOf(b: Brief, rows: number): { v: number; who: Cast }[] {
   const signs = [...b.voices];
   if (!signs.length) return Array.from({ length: rows }, () => ({ v: 0, who: SOMEONE }));
@@ -117,14 +119,18 @@ export function moonOf(b: Brief, rows: number): { v: number; who: Cast }[] {
   });
   const [high, low] = [Math.max(...loud), Math.min(...loud)];
   const lit = loud.map((x) => ((x - low) / (high - low || 1)) ** 1.1);
+  const whose = Array.from({ length: BANDS }, (_, i) => {
+    const from = Math.floor((i * n) / BANDS);
+    const talked = new Map<string, number>();
+    for (const s of signs.slice(from, Math.max(from + 1, Math.floor(((i + 1) * n) / BANDS)))) if (s !== ".") talked.set(s, (talked.get(s) ?? 0) + 1);
+    const most = [...talked].sort((x, y) => y[1] - x[1])[0]?.[0];
+    return most === undefined ? SOMEONE : of(most);
+  });
   return Array.from({ length: rows }, (_, i) => {
     const at = ((i + 0.5) / rows) * waves - 0.5;
     const j = Math.floor(at);
     const f = smooth(at - j);
-    const talked = new Map<string, number>();
-    for (const s of signs.slice(Math.floor((i * n) / rows), Math.max(Math.floor((i * n) / rows) + 1, Math.floor(((i + 1) * n) / rows)))) if (s !== ".") talked.set(s, (talked.get(s) ?? 0) + 1);
-    const most = [...talked].sort((x, y) => y[1] - x[1])[0]?.[0];
-    return { v: 0.15 + 0.85 * ((lit[Math.max(0, j)] ?? 0) * (1 - f) + (lit[Math.min(waves - 1, j + 1)] ?? 0) * f), who: most === undefined ? SOMEONE : of(most) };
+    return { v: 0.15 + 0.85 * ((lit[Math.max(0, j)] ?? 0) * (1 - f) + (lit[Math.min(waves - 1, j + 1)] ?? 0) * f), who: whose[Math.floor(((i + 0.5) / rows) * BANDS)] };
   });
 }
 
