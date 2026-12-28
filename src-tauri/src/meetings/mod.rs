@@ -1046,7 +1046,15 @@ impl Meetings {
             self.stop().await;
         }
         self.lay_down(id);
-        if let Err(e) = self.store.discard(id, now_ms()) {
+        let mut done = self.store.discard(id, now_ms());
+        // Windows moves nothing that is still open, and what worked on it may need a moment to stop.
+        let mut patience = if cfg!(windows) { 30 } else { 0 };
+        while done.is_err() && patience > 0 {
+            patience -= 1;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            done = self.store.discard(id, now_ms());
+        }
+        if let Err(e) = done {
             // It is still there, and so is what was to be done for it.
             if let Ok(m) = self.store.get(id) {
                 self.go_on(m);
@@ -1514,15 +1522,26 @@ impl Meetings {
         log::info!("meeting {}: waits to be read", m.id);
         let _ = self.store.change(&m.id, |m| (m.state, m.trouble) = (State::Transcribing, None));
         let (this, id) = (self.clone(), m.id.clone());
+        // It is gone as soon as nobody waits for the file any more, and reading it ends.
+        let waits = Arc::new(());
+        let wanted = Arc::downgrade(&waits);
         let read = move || {
             // Where it isn't known, the attempt to read it will tell.
             let Some(path) = m.source.filter(|p| p.try_exists().unwrap_or(true)) else {
                 bail!("OpenDictate was closed before it had read the whole file, and now the file isn’t where it was. Open it again.");
             };
-            this.read_sound(&m.id, |out| import::read(&path, out))
+            this.read_sound(&m.id, |out| {
+                import::read(&path, &mut |pcm| {
+                    if wanted.upgrade().is_none() {
+                        return Err(std::io::Error::other("nobody wants it any more"));
+                    }
+                    out(pcm)
+                })
+            })
         };
         let (this, key) = (self.clone(), id.clone());
         self.employ(&id, Doing::Transcribing, async move {
+            let _waits = waits;
             let _turn = this.queue.acquire().await;
             match tokio::task::spawn_blocking(read).await.map_err(Into::into).and_then(|r| r) {
                 Ok(length) => {

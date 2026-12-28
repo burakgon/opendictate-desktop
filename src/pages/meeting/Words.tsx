@@ -17,7 +17,7 @@ import { Who } from "./People";
 import { AnimatePresence, motion } from "motion/react";
 import { Button, Editable } from "../../components/ui";
 import { Close } from "../../components/icons";
-import { meetings } from "../../lib/api";
+import { api, meetings } from "../../lib/api";
 import { fixIn, isName, knows, learn, unlearn } from "../../lib/learn";
 import { failed, say } from "../../lib/say";
 import { useStore } from "../../lib/store";
@@ -150,9 +150,13 @@ function Fix({ m, fix, onClose }: { m: Meeting; fix: Fixed; onClose: () => void 
       setMore(0);
       say(`Corrected in ${n === 1 ? "one more place" : `${n} more places`}`);
     }, failed);
-  // It is learned at once where somebody wants that, and can be taken back.
+  // A name that was misheard is learned at once where somebody wants that, and can be taken back. Anything else is only offered.
+  const [sure, setSure] = useState(!settings.dictation.learns || !name || has);
   useEffect(() => {
-    if (settings.dictation.learns && name && !has) update((s) => learn(s, fix.to, fix.from));
+    if (sure) return;
+    api.wasMisheard(fix.from, fix.to).then((yes) => {
+      if (yes) update((s) => learn(s, fix.to, fix.from));
+    }, () => {}).finally(() => setSure(true));
   }, []);
   const [knew] = useState(has);
   return (
@@ -161,7 +165,7 @@ function Fix({ m, fix, onClose }: { m: Meeting; fix: Fixed; onClose: () => void 
         <span className="fixes-what">
           <s>{fix.from}</s> <b>{fix.to}</b>
         </span>
-        {name && !knew && (has ? (
+        {name && !knew && sure && (has ? (
           <span className="fixes-knows">
             <motion.svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <motion.path d="m3.4 8.5 3 3 6.2-6.800" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.28, delay: 0.18 }} />

@@ -196,7 +196,8 @@ impl History {
         let all: Vec<u64> = store.entries.iter().filter(|e| goes(e)).map(|e| e.id).collect();
         store.entries.retain(|e| !goes(e));
         self.persist(&store);
-        self.gone.lock().clear();
+        // Whatever else was deleted a moment ago can still come back.
+        self.gone.lock().retain(|e| !goes(e));
         for id in all {
             let _ = fs::remove_file(self.sound_path(id));
         }
@@ -251,8 +252,11 @@ impl History {
     /// Deletes the sounds that have been kept long enough, and those that belong to nothing.
     pub fn sweep(&self, days: u32, now: u64) -> bool {
         let mut store = self.store.lock();
+        let over = |e: &Entry| e.sound && e.ts + u64::from(days) * DAY <= now;
+        // Also of those that were deleted and could still come back.
+        self.gone.lock().iter_mut().filter(|e| over(e)).for_each(|e| e.sound = false);
         let mut changed = false;
-        for e in store.entries.iter_mut().filter(|e| e.sound && e.ts + u64::from(days) * DAY <= now) {
+        for e in store.entries.iter_mut().filter(|e| over(e)) {
             e.sound = false;
             changed = true;
         }
@@ -325,10 +329,17 @@ mod tests {
         // After its days are over only the text is left.
         assert!(h.sweep(7, now_ms() + 8 * DAY) && h.sound(b).is_err());
         assert_eq!((h.list().len(), fs::read_dir(h.sounds()).unwrap().count()), (2, 0));
-        let c = say("three");
+        // Those that are gone for good leave the others alone, and what was deleted keeps its sound no longer than the rest.
+        let (c, d) = (say("three"), say("four"));
+        h.delete(c);
+        h.forget(Some(&[d]));
+        assert!(h.sound(d).is_err() && fs::read_dir(h.sounds()).unwrap().count() == 1);
+        h.sweep(0, now_ms());
+        assert!(fs::read_dir(h.sounds()).unwrap().count() == 0 && h.restore(c) && h.sound(c).is_err());
+        let c = say("five");
         h.forget(None);
         assert!(h.list().is_empty() && !h.restore(c) && fs::read_dir(h.sounds()).unwrap().count() == 0);
-        assert_eq!(h.stats().dictations, 3);
+        assert_eq!(h.stats().dictations, 5);
         let _ = fs::remove_dir_all(dir);
     }
 }

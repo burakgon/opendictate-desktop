@@ -99,6 +99,9 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
   const [tongue, setTongue] = useState<Tongue | null>(null);
   const { settings } = useStore();
   const by = useModelName()("meeting_text", whoDoes(settings, "meeting_text"));
+  // Lines that were put right or written anew need another translation. Only what is new is asked for then.
+  const text = useMemo(() => m.lines.map((l) => l.text).join("\n"), [m.lines]);
+  useEffect(() => setTongue(null), [text]);
   const translate = async (name: string | null) => {
     setEdits(false);
     if (!name) return setTongue(null);

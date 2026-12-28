@@ -359,6 +359,7 @@ pub fn run() {
             commands::history_again,
             commands::history_version,
             commands::app_about,
+            commands::was_misheard,
             commands::show_file,
             commands::stats,
             commands::last_status,

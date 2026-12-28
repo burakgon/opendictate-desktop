@@ -515,6 +515,7 @@ export const api = {
   clearHistory: (ids?: number[]) => invoke<void>("history_clear", { ids }),
   /** What was said, as a WAV file. */
   historySound: (id: number) => invoke<ArrayBuffer>("history_sound", { id }),
+  wasMisheard: (was: string, now: string) => invoke<boolean>("was_misheard", { was, now }),
   appAbout: (ids: string[]) => invoke<AppAbout[]>("app_about", { ids }),
   /** Shows a file in its folder. */
   showFile: (path: string) => invoke<void>("show_file", { path }),
