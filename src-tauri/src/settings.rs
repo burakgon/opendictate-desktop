@@ -626,6 +626,7 @@ impl Settings {
     }
 
     /// From now on this name is spelled like that.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn learn(&mut self, word: &str, was: &str) {
         if !self.terms().iter().any(|t| t.to_lowercase() == word.to_lowercase()) {
             let list = self.dictation.vocabulary.trim().trim_end_matches([',', ';']);
@@ -635,6 +636,7 @@ impl Settings {
         self.dictation.learned.push(Learned { word: word.into(), was: was.into() });
     }
 
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn unlearn(&mut self, word: &str) {
         self.dictation.vocabulary = self.terms().into_iter().filter(|t| t != word).collect::<Vec<_>>().join(", ");
         self.dictation.learned.retain(|l| l.word != word);
