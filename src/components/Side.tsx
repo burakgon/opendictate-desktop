@@ -1,24 +1,20 @@
-// Beside the pages: everything there is, how to find it, and the button that records.
+// Beside the pages: the four places there are, and what is being written down right now.
 
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, type ReactNode } from "react";
-import maker from "../art/maker.png";
-import { api, type Brief } from "../lib/api";
+import type { Brief } from "../lib/api";
 import { useCell } from "../lib/cell";
 import { clock, day, length, time } from "../lib/format";
-import { sayKey } from "../lib/keys";
 import { useBriefs, useNow } from "../lib/live";
 import { quick } from "../lib/move";
-import { TABS, useNav, type Tab } from "../lib/nav";
+import { useNav, type Route } from "../lib/nav";
 import { isMac, keys } from "../lib/platform";
 import { player } from "../lib/player";
-import { useStore } from "../lib/store";
 import { Cover } from "./Cover";
-import { Back, Chip, Gear, Info, Logo, Mic, People, Plus, Search, Wand, Waves } from "./icons";
+import { BookSolid, GearSolid, HomeSolid, Logo, PeopleSolid, Search, StarSolid } from "./icons";
 import { News } from "./News";
-import { Swap, Tells } from "./parts";
-import { RecordButton, useRecording } from "./Recorder";
-import { openSearch } from "./Search";
+import { Swap } from "./parts";
+import { fromHere, openSearch } from "./Search";
 import { cx } from "./ui";
 
 /** What a meeting is called before it has a title. */
@@ -34,7 +30,7 @@ export function about(b: Brief): string {
     case "recording":
       return "Recording";
     case "transcribing":
-      return b.secs ? "Being written down…" : "The file is being read…";
+      return b.kind === "file" && !b.secs ? "Waits for its turn" : b.part ? `Being written down… ${Math.floor(b.part * 100)}%` : "Being written down…";
     case "summarizing":
       return "Being summed up…";
     case "failed":
@@ -56,7 +52,7 @@ const room = {
   transition: { type: "spring", stiffness: 420, damping: 40 },
 } as const;
 
-function Running() {
+export function Running() {
   const secs = useNow((n) => Math.floor(n?.secs ?? 0));
   const paused = useNow((n) => !!n?.paused);
   return <small className={cx(!paused && "is-live")}>{`${paused ? "Paused" : "Recording"} · ${clock(secs)}`}</small>;
@@ -65,118 +61,46 @@ function Running() {
 /** WebKit doesn't focus what is clicked. From here the arrow keys go on through the list. */
 const takes = (e: { currentTarget: HTMLElement }) => e.currentTarget.focus({ preventScroll: true });
 
+/** A meeting that is being recorded or worked on. */
 function Row({ b, here }: { b: Brief; here: boolean }) {
   const { go } = useNav();
   const is = useNow((n) => n?.id === b.id);
+  const secs = useNow((n) => (n?.id === b.id ? Math.floor(n.secs) : 0));
   const plays = useCell(player, (p) => p.id === b.id && p.playing);
   const box = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (here) box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [here]);
-  const title = titleOf(b);
+  // Before it has a name, what is being done tells more.
+  const title = b.title || is ? titleOf(b) : about(b);
   return (
-    <button ref={box} type="button" className={cx("row", here && "on")} aria-current={here || undefined} aria-label={plays ? `${title}, playing` : undefined} onClick={(e) => (takes(e), go({ page: "meeting", id: b.id }))}>
+    <button ref={box} type="button" className={cx("row", here && "on")} aria-current={here || undefined} aria-label={plays ? `${title}, playing` : undefined} title={`${title}\n${about(b)}`} onClick={(e) => (takes(e), go({ page: "meeting", id: b.id }))}>
       {here && <Glide />}
-      <Cover b={b} />
-      <span className="two">
-        <b>
-          <Swap text={title} />
-        </b>
-        {is ? <Running /> : <small>{about(b)}</small>}
-      </span>
+      <Cover b={b} size={18} />
+      <b>
+        <Swap text={title} />
+      </b>
+      {is && <small className="is-live">{clock(secs)}</small>}
     </button>
   );
 }
 
-function Meetings({ current }: { current: string | null }) {
-  const { route, go } = useNav();
-  const { open, busy } = useRecording();
-  const { settings } = useStore();
-  const briefs = useBriefs();
-  const words = route.page === "dictations";
-  return (
-    <>
-      <button type="button" className="find" onClick={() => openSearch()}>
-        <Search />
-        <span>Search or ask</span>
-        <kbd>{keys("K")}</kbd>
-      </button>
-      <button type="button" className={cx("way", words && "on")} aria-current={words || undefined} onClick={(e) => (takes(e), go({ page: "dictations" }))}>
-        {words && <Glide />}
-        <Mic />
-        <span>Dictation</span>
-        <kbd>{sayKey(settings.hotkeys.dictate)}</kbd>
-      </button>
-      <h2 className="over-list">
-        Meetings
-        <Tells text="Open a recording…" keys={keys("O")} at="end">
-          <button type="button" className="icon" aria-label="Open a recording…" disabled={busy} onClick={open}>
-            <Plus />
-          </button>
-        </Tells>
-      </h2>
-      <div className="list">
-        {briefs && (
-          <AnimatePresence initial={false}>
-            {briefs.map((b) => (
-              <motion.div key={b.id} {...room}>
-                <Row b={b} here={!words && current === b.id} />
-              </motion.div>
-            ))}
-            {!briefs.length && (
-              <motion.p key="none" className="quiet" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }}>
-                Record a call, or people around a table. Its summary appears here.
-              </motion.p>
-            )}
-          </AnimatePresence>
-        )}
-      </div>
-      <News />
-      <div className="foot">
-        <RecordButton />
-        <Tells text="Settings" keys={keys(",")} at="above">
-          <button type="button" className="icon" aria-label="Settings" onClick={() => go({ page: "settings", tab: "general" })}>
-            <Gear size={18} />
-          </button>
-        </Tells>
-      </div>
-    </>
-  );
-}
-
-const ICONS: Record<Tab, ReactNode> = { general: <Gear />, models: <Chip />, dictation: <Mic />, commands: <Wand />, meetings: <People />, microphone: <Waves />, about: <Info /> };
-function Pages({ tab }: { tab: Tab }) {
-  const { go, leave } = useNav();
-  return (
-    <>
-      <button type="button" className="way to-back" aria-label="Back" onClick={leave}>
-        <Back />
-        <span>Settings</span>
-        <kbd>esc</kbd>
-      </button>
-      <div className="list pages">
-        {TABS.map((x) => (
-          <button key={x.id} type="button" className={cx("way", tab === x.id && "on")} aria-current={tab === x.id || undefined} onClick={() => go({ page: "settings", tab: x.id })}>
-            {tab === x.id && <Glide id="tab-here" />}
-            {ICONS[x.id]}
-            <span>{x.name}</span>
-          </button>
-        ))}
-      </div>
-      <button type="button" className="made" onClick={() => api.openUrl("https://bgnresearch.com")}>
-        <img src={maker} width={28} height={28} alt="" draggable={false} />
-        <span>
-          Made by <b>BGN Research</b>
-        </span>
-      </button>
-    </>
-  );
-}
+const WAYS: { to: Route; name: string; icon: ReactNode }[] = [
+  { to: { page: "home" }, name: "Home", icon: <HomeSolid /> },
+  { to: { page: "meetings" }, name: "Meetings", icon: <PeopleSolid /> },
+  { to: { page: "commands" }, name: "Commands", icon: <StarSolid /> },
+  { to: { page: "words" }, name: "Words", icon: <BookSolid /> },
+];
+/** What is being recorded isn't listed: it is at the top of the page, and its bar is below. It comes into the lists once it is over. */
+export const over = (b: Brief) => b.state !== "recording";
+export const works = (b: Brief) => b.state === "transcribing" || b.state === "summarizing";
+/** So many at the same time. The others are on their page. */
+const MOST = 4;
 
 export function Side({ current }: { current: string | null }) {
-  const { route } = useNav();
-  const at = route.page === "settings";
-  const from = at ? 26 : -26;
+  const { route, go, sets } = useNav();
+  const briefs = useBriefs();
+  const shown = (briefs ?? []).filter(works).slice(0, MOST);
   return (
     <nav className="side" data-tauri-drag-region>
       <div className="lights" data-tauri-drag-region>
@@ -187,11 +111,37 @@ export function Side({ current }: { current: string | null }) {
           </span>
         )}
       </div>
-      <AnimatePresence mode="popLayout" initial={false}>
-        <motion.div key={String(at)} className="leaf" initial={{ opacity: 0, x: from }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -from, transition: { duration: 0.1 } }} transition={{ ...quick, opacity: { duration: 0.18, delay: 0.06 } }}>
-          {at ? <Pages tab={route.tab} /> : <Meetings current={current} />}
-        </motion.div>
-      </AnimatePresence>
+      <button type="button" className="find" onClick={(e) => (fromHere(e.currentTarget), openSearch())}>
+        <Search size={15} />
+        <span>Search</span>
+        <kbd>{keys("K")}</kbd>
+      </button>
+      {WAYS.map((w) => {
+        // Whoever is in a meeting that isn't shown below is among the meetings.
+        const here = route.page === w.to.page || (w.to.page === "meetings" && route.page === "meeting" && !shown.some((b) => b.id === current));
+        return (
+          <button key={w.name} type="button" data-way={w.to.page} className={cx("way", here && "on")} aria-current={here || undefined} onClick={(e) => (takes(e), go(w.to))}>
+            {here && <Glide />}
+            {w.icon}
+            <span>{w.name}</span>
+          </button>
+        );
+      })}
+      <div className="list">
+        <AnimatePresence initial={false}>
+          {shown.map((b) => (
+            <motion.div key={b.id} {...room}>
+              <Row b={b} here={route.page === "meeting" && current === b.id} />
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+      <News />
+      <button type="button" className={cx("way sets", sets && "lit")} data-way="settings" onClick={() => go({ page: "settings" })}>
+        <GearSolid />
+        <span>Settings</span>
+        <kbd>{keys(",")}</kbd>
+      </button>
     </nav>
   );
 }

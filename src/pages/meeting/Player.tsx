@@ -19,8 +19,9 @@ import { ease, every } from "../../lib/tick";
 
 const SPEEDS = [1, 1.25, 1.5, 2];
 const TALL = 34;
-/** How bright the sound is that was not heard yet, once some of it was, and what nobody points at. */
-const [LATER, ASIDE] = [0.38, 0.2];
+/** How bright the sound is that was not heard yet, once some of it was, what nobody points at, and all of it while nobody
+ *  wants to hear it. */
+const [LATER, ASIDE, RESTS] = [0.38, 0.2, 0.56];
 
 export function Player({ m, onShow }: { m: Meeting; /** To a line of the transcript. */ onShow: (line: number) => void }) {
   const p = player.use();
@@ -54,7 +55,7 @@ export function Player({ m, onShow }: { m: Meeting; /** To a line of the transcr
       const o = over.current;
       if (i < t) return Math.min(1, LATER + (1 - LATER) * (t - i));
       if (o !== null) return i <= o * n ? 0.75 : LATER;
-      return t > 0.01 || player.value.playing ? LATER : 0.94;
+      return t > 0.01 || player.value.playing ? LATER : o === null ? RESTS : 0.94;
     };
     const paint = () => {
       const w = box.current?.clientWidth ?? 0;

@@ -1,0 +1,271 @@
+/* Where the window opens, and the pages like it ------------------------------------------------------------------------------ */
+.home > .notice { margin-bottom: 14px; }
+
+/* The keyboard --------------------------------------------------------------------------------------------------------------- */
+
+.keyboard { position: relative; display: block; flex: none; }
+.keys-row { display: flex; justify-content: space-between; height: var(--u); }
+.cap { position: relative; display: block; height: calc(var(--u) * 0.9); border-radius: calc(var(--u) * 0.15); color: rgb(var(--ink) / 0.42); background: linear-gradient(var(--cap-top), var(--cap-low)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.09), 0 calc(var(--u) * 0.035) 0 var(--cap-side), 0 calc(var(--u) * 0.06) calc(var(--u) * 0.1) rgb(0 0 0 / 0.34); transition: translate 0.09s, box-shadow 0.18s, color 0.2s, background-color 0.2s; }
+.cap::before { content: ""; position: absolute; inset: 0; border-radius: inherit; opacity: 0; transition: opacity 0.22s; }
+.cap b { position: absolute; inset: 0; display: grid; place-items: center; font-size: calc(var(--u) * 0.27); line-height: 1; font-weight: var(--book); }
+.cap.says-what b { inset: calc(var(--u) * 0.13) calc(var(--u) * 0.15) auto auto; font-size: calc(var(--u) * 0.27); }
+.cap.says-what.right b { inset: calc(var(--u) * 0.13) auto auto calc(var(--u) * 0.15); }
+.cap small { position: absolute; right: calc(var(--u) * 0.13); bottom: calc(var(--u) * 0.12); font-size: calc(var(--u) * 0.18); line-height: 1; color: inherit; }
+.cap.right small { right: auto; left: calc(var(--u) * 0.15); }
+/* The one it listens to is lit from below, like the keys of a keyboard at night. */
+.cap.here { z-index: 1; color: var(--strong); }
+.cap.here::before { opacity: 1; background: linear-gradient(rgb(255 255 255 / 0.17), rgb(255 255 255 / 0.1)); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.2), 0 0 calc(var(--u) * 0.5) rgb(255 255 255 / 0.2); }
+.cap.second::before { background: linear-gradient(rgb(108 158 255 / 0.38), rgb(108 158 255 / 0.26)); box-shadow: inset 0 0 0 1px rgb(150 187 255 / 0.4), 0 0 calc(var(--u) * 0.45) rgb(91 143 240 / 0.3); }
+.cap.here > * { position: absolute; z-index: 1; }
+.cap.down { translate: 0 calc(var(--u) * 0.035); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0 0 var(--cap-side), 0 1px 2px rgb(0 0 0 / 0.3); }
+.cap.here.down::before, .cap.here.words::before { background: linear-gradient(#f6f6f6, #dedede); box-shadow: 0 0 calc(var(--u) * 0.62) rgb(255 255 255 / 0.42); }
+.cap.here.down, .cap.here.words { color: #161616; }
+.cap.here.command::before { background: linear-gradient(#7ba6f8, #5385ea); box-shadow: 0 0 calc(var(--u) * 0.62) rgb(91 143 240 / 0.62); }
+.cap.here.command { color: #fff; }
+.cap.calls:not(.down)::before { animation: calls 2.2s ease-in-out infinite; }
+@keyframes calls { 0%, 100% { opacity: 0.75; } 50% { opacity: 1; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.4), 0 0 calc(var(--u) * 0.7) rgb(255 255 255 / 0.36); } }
+[data-theme="light"] .cap { color: rgb(0 0 0 / 0.46); box-shadow: inset 0 1px 0 #fff, 0 0 0 0.5px rgb(0 0 0 / 0.1), 0 calc(var(--u) * 0.035) 0 var(--cap-side), 0 calc(var(--u) * 0.06) calc(var(--u) * 0.1) rgb(0 0 0 / 0.12); }
+[data-theme="light"] .cap.here:not(.down, .words, .command) { color: #000; }
+[data-theme="light"] .cap.here:not(.second, .down, .words, .command)::before { background: linear-gradient(#fff, #f1f1f1); box-shadow: inset 0 0 0 1.5px rgb(0 0 0 / 0.5), 0 0 calc(var(--u) * 0.4) rgb(0 0 0 / 0.16); }
+[data-theme="light"] :is(.cap.here.down, .cap.here.words) { color: #fff; }
+[data-theme="light"] .cap.here:is(.down, .words):not(.command)::before { background: linear-gradient(#4a4a4a, #303030); box-shadow: 0 0 calc(var(--u) * 0.5) rgb(0 0 0 / 0.3); }
+/* A part of it, fading out where it goes on */
+.crop { position: relative; display: block; flex: none; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 26%, #000 72%, transparent), linear-gradient(transparent, #000 34%, #000 78%, transparent); -webkit-mask-composite: source-in; mask-image: linear-gradient(90deg, transparent, #000 26%, #000 72%, transparent), linear-gradient(transparent, #000 34%, #000 78%, transparent); mask-composite: intersect; }
+.crop > .keyboard { position: absolute; left: 0; top: 0; }
+.crop .cap.here { cursor: pointer; }
+.crop .cap.here:hover::before { filter: brightness(1.25); }
+
+/* One key, and what it does ---------------------------------------------------------------------------------------------------- */
+
+.deck { position: relative; border-radius: 16px; background: var(--card); box-shadow: var(--box); overflow: hidden; }
+.deck b { font-size: 13.5px; line-height: 18px; font-weight: var(--semi); }
+/* It opens below. */
+/* What it is, with the same picture as beside the pages. Lit while it happens. */
+@keyframes hears { 0%, 60%, 100% { scale: 1; opacity: 0.45; } 12% { scale: 1.12; opacity: 1; } 26% { scale: 1; opacity: 0.6; } 40% { scale: 1.08; opacity: 0.9; } }
+/* The key does it, too. */
+.meets { position: relative; display: flex; align-items: center; gap: 4px; width: 292px; margin-right: 8px; padding: 0 10px 0 0; border-radius: 11px; transition: background-color 0.15s; }
+.meets::before { content: ""; position: absolute; left: -5px; top: 50%; width: 1px; height: 64px; margin-top: -32px; background: var(--hair); }
+.meets > .press { position: relative; padding: 0 11px 0 10px; }
+.records .dot { width: 9px; height: 9px; transition: scale 0.2s var(--out); }
+.records:hover .dot { scale: 1.2; }
+
+/* Where meetings are: how one begins. The one button in a colour is the one the page is there for. */
+.begins { overflow: hidden; }
+.begin { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 20px 26px 20px 26px; border-radius: 16px; background: var(--card); box-shadow: var(--box); }
+.begin { container: begin / inline-size; }
+.begin h2 { margin: 0; font-size: 19px; line-height: 25px; font-weight: var(--semi); letter-spacing: -0.013em; }
+.begin .tells { width: -moz-fit-content; width: fit-content; }
+.begin p { margin: 2px 0 17px; font-size: 13.5px; line-height: 20px; color: var(--t2); text-wrap: balance; }
+.to-record { --on-red: 220 54 57; display: inline-flex; align-items: center; justify-content: center; gap: 9px; flex: none; height: 38px; padding: 0 20px 0 16px; border-radius: 19px; font-size: 14.5px; font-weight: var(--semi); letter-spacing: 0; white-space: nowrap; color: #fff; background: rgb(var(--on-red)); box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.32), inset 0 1px 1px rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.3); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.to-record:hover:not(:disabled) { background: rgb(228 64 65); }
+.to-record .dot { width: 12px; height: 12px; background: #fff; box-shadow: none; transition: scale 0.45s var(--spring); }
+.to-record:hover .dot { scale: 1.18; }
+.to-record.within { gap: 7px; height: 29px; padding: 0 13px 0 11px; border-radius: 14.5px; font-size: 15px; }
+.to-record.within .dot { width: 9px; height: 9px; }
+.to-record.small { gap: 7px; height: 32px; padding: 0 15px 0 12px; border-radius: 16px; font-size: 13px; }
+.to-record.small .dot { width: 9px; height: 9px; }
+.becomes { position: absolute; z-index: 9; translate: -50% -50%; border-radius: 27px; background: rgb(220 54 57); box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.62), inset 0 2px 2px -1px rgb(255 255 255 / 0.3), inset 0 -9px 12px -9px rgb(255 172 168 / 0.5), 0 6px 22px rgb(220 54 57 / 0.36); pointer-events: none; }
+
+/* What one of them is like: a small screen, on which it happens ------------------------------------------------------------------ */
+
+.unfolds { overflow: hidden; }
+.deck.alone { padding-top: 6px; }
+.stage { position: relative; padding: 0 6px 6px; }
+.monitor { position: relative; height: 292px; border-radius: 11px; overflow: hidden; background: #191919 url("../art/wall-night.webp") 50% 30% / cover; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05); }
+[data-theme="light"] .monitor { background: #cfcfcf url("../art/wall-day.webp") 50% 30% / cover; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06); }
+.scene { position: absolute; inset: 0; }
+.other { position: absolute; left: 50%; top: 26px; bottom: -14px; width: min(560px, calc(100% - 44px)); translate: -50% 0; border-radius: 13px; background: #232323; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.6), inset 0 0 0 1px rgb(255 255 255 / 0.075), inset 0 1px 0 rgb(255 255 255 / 0.08), 0 16px 40px rgb(0 0 0 / 0.4); overflow: hidden; }
+.other header { position: relative; display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; }
+.other header i { width: 10px; height: 10px; border-radius: 50%; background: rgb(var(--ink) / 0.14); }
+.other header b { position: absolute; left: 0; right: 0; text-align: center; font-size: 12.5px; font-weight: var(--semi); color: var(--t2); pointer-events: none; }
+:root:not([data-os="mac"]) .other header { padding: 0 14px 0 18px; }
+:root:not([data-os="mac"]) .other header b { position: static; flex: 1; text-align: left; font-weight: var(--book); }
+:root:not([data-os="mac"]) .other header svg { width: 10px; height: 10px; margin-left: 11px; fill: none; stroke: var(--t3); }
+.to-whom { margin: 0 18px; padding: 5px 0 6px; border-bottom: 1px solid var(--hair); font-size: 12.5px; line-height: 18px; color: var(--t1); }
+.to-whom span { color: var(--t3); }
+.letter { padding: 13px 18px; font-size: 14.5px; line-height: 22px; color: var(--t1); }
+.letter > p { margin-bottom: 4px; }
+/* It is selected as a hand would do it: to the end of a line, then on in the next one. */
+.spot { white-space: pre-line; background: linear-gradient(var(--lit-mark), var(--lit-mark)) no-repeat 0 0 / 0 100%; }
+.spot.chosen { background-size: 100% 100%; transition: background-size 0.5s cubic-bezier(0.4, 0, 0.3, 1); }
+/* What is new in it can still be told for a moment. */
+.spot.changed { background: none; animation: settles 1.3s 0.2s ease-out both; }
+@keyframes settles { from { background-color: var(--lit-mark); } to { background-color: transparent; } }
+.caret { display: inline-block; width: 1.5px; height: 18px; margin: 0 0 -3.5px 1px; background: var(--strong); animation: blinks 1.06s steps(1) infinite; }
+@keyframes blinks { 0%, 55% { opacity: 1; } 56%, 100% { opacity: 0; } }
+.paper { min-height: 46px; outline: none; caret-color: var(--strong); white-space: pre-wrap; cursor: text; }
+.paper:focus-visible { outline: none; }
+.paper:has(+ .for-example) { min-height: 0; }
+.paper.bare::before { content: attr(data-hint); float: left; height: 0; color: var(--t3); pointer-events: none; }
+.glass { position: absolute; left: 50%; bottom: -15px; width: 616px; height: 168px; margin-left: -308px; pointer-events: none; }
+.stage-does { position: absolute; right: 7px; top: 7px; display: flex; gap: 2px; }
+.stage-does .icon { width: 26px; height: 26px; color: rgb(var(--ink) / 0.55); }
+.stage-does .icon:hover { color: var(--t1); }
+.for-example { margin-top: 10px; font-size: 13px; line-height: 18px; color: var(--t3); }
+/* What happens there, as it happens */
+.under { display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 52px; padding: 8px 6px 4px 12px; }
+.steps { counter-reset: step; display: flex; flex-wrap: wrap; gap: 4px 20px; list-style: none; font-size: 13px; line-height: 18px; color: var(--t3); }
+.steps li { counter-increment: step; display: flex; align-items: center; gap: 8px; transition: color 0.25s; }
+.steps li::before { content: counter(step); display: grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 50%; font-size: 11px; font-weight: var(--semi); font-variant-numeric: tabular-nums; background: rgb(var(--ink) / 0.08); transition: background-color 0.25s, color 0.25s; }
+.steps .was { color: var(--t2); }
+.steps .on { color: var(--strong); }
+.steps .on::before { color: var(--night); background: var(--strong); }
+.under > span { flex: none; }
+
+/* People who talk, and what came out of it. From above: a table, and at its end the screen with the others. */
+.gathering { --top: #242424; position: absolute; inset: 0; }
+.gathering:not(.of-few)::before { content: ""; position: absolute; inset: 0; background: #181818; transition: opacity 0.3s; }
+.gathering.is-over::before { opacity: 0; }
+.talk { position: absolute; inset: 0; }
+.at-table, .far-side { position: absolute; background: var(--top); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.06), inset 0 1px 0 rgb(var(--ink) / 0.06), 0 6px 20px rgb(0 0 0 / 0.26); }
+.at-table { left: 12%; top: 78px; width: 44%; height: 84px; border-radius: 42px; }
+.far-side { left: 63%; top: 54px; width: 26%; height: 132px; border-radius: 13px; padding: 7px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.far-side i { border-radius: 7px; background: rgb(var(--ink) / 0.055); }
+.talk small { position: absolute; top: 14px; translate: -50% 0; font-size: 12.5px; line-height: 17px; color: var(--t2); }
+.in-room { left: 34%; }
+.on-call { left: 76%; }
+.sits, .hears { position: absolute; display: grid; left: calc(var(--px) - var(--half)); top: calc(var(--py) - var(--half)); }
+.sits { --half: 23px; }
+.sits.n0 { --px: 24%; --py: 64px; }
+.sits.n1 { --px: 44%; --py: 64px; }
+.sits.n2 { --px: 34%; --py: 178px; }
+.sits.n3 { --px: calc(69.5% + 2px); --py: 120px; }
+.sits.n4 { --px: calc(82.5% - 2px); --py: 120px; }
+.hears { --half: 31px; --px: 34%; --py: 120px; z-index: 3; }
+.flies { position: absolute; z-index: 12; left: 0; top: -1.2px; height: 2.4px; border-radius: 2px; pointer-events: none; }
+.of-few .flies { top: -0.75px; height: 1.5px; }
+.gathering { --left: calc(50% - min(280px, 50% - 22px)); }
+.sits.was-there { left: calc(var(--left) + 104px + 18px * var(--n)); top: 94px; }
+.sits.was-there .face > span { box-shadow: 0 0 0 2px #232323; }
+.hears.was-there { left: calc(var(--left) + 22px); top: 70px; }
+.of-it { bottom: 26px; }
+.came { position: absolute; left: 0; right: 0; top: 34px; padding: 8px 22px 0 104px; }
+/* Beside the button */
+.gathering.of-few { position: relative; inset: auto; flex: none; width: 296px; height: 124px; }
+.of-few .at-table { left: 6px; top: 40px; width: 154px; height: 44px; border-radius: 22px; }
+.of-few .far-side { left: 184px; top: 29px; width: 108px; height: 66px; border-radius: 9px; padding: 5px; gap: 4px; }
+.of-few .far-side i { border-radius: 5px; }
+.of-few .sits { --half: 14px; }
+.of-few .sits.n0 { --px: 52px; --py: 27px; }
+.of-few .sits.n1 { --px: 114px; --py: 27px; }
+.of-few .sits.n2 { --px: 83px; --py: 98px; }
+.of-few .sits.n3 { --px: 213px; --py: 62px; }
+.of-few .sits.n4 { --px: 263px; --py: 62px; }
+.of-few .hears { --half: 19px; --px: 83px; --py: 62px; }
+.came b { display: block; font-size: 16px; line-height: 22px; letter-spacing: -0.01em; }
+.came div > small { display: block; margin: 4px 0 8px; padding-left: 106px; font-size: 12.5px; line-height: 24px; color: var(--t2); }
+.came p { font-size: 13.5px; line-height: 20px; color: var(--read); text-wrap: pretty; }
+.came ul { margin: 8px 0 0; }
+.came li { display: flex; align-items: center; gap: 9px; font-size: 13.5px; line-height: 25px; }
+.came li > i { width: 15px; height: 15px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--faint); }
+.came li small { font-size: 12.5px; color: var(--t2); }
+[data-theme="light"] .other { background: #fafafa; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.2), 0 16px 40px rgb(0 0 0 / 0.16); }
+[data-theme="light"] .sits.was-there .face > span { box-shadow: 0 0 0 2px #fafafa; }
+[data-theme="light"] .gathering { --top: #fbfbfb; }
+[data-theme="light"] .gathering:not(.of-few)::before { background: #dedede; }
+[data-theme="light"] :is(.at-table, .far-side) { box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.14), 0 5px 16px rgb(0 0 0 / 0.1); }
+
+/* What can be asked for ------------------------------------------------------------------------------------------------------------ */
+.its-key { position: absolute; right: 8px; bottom: 3px; display: block; pointer-events: none; }
+.its-key .cap.here { pointer-events: auto; }
+.asks .under { padding-right: 150px; min-height: 56px; }
+
+/* What was given a name */
+.day h2 > small { margin-left: 10px; font-size: 12.5px; font-weight: 400; color: var(--t3); }
+.saved { display: grid; grid-template-columns: repeat(auto-fill, minmax(216px, 1fr)); gap: 10px; }
+.edits { display: flex; align-items: center; gap: 11px; margin-top: 14px; }
+.edits .tint { --s: 34px; }
+.edits .put { height: 34px; font-size: 14px; }
+.signs { display: flex; flex-wrap: wrap; gap: 2px; margin: 10px -5px 12px; }
+.dialog .actions .apart { margin-right: auto; }
+
+/* What was said: where it went, what it is, and when -------------------------------------------------------------------------------- */
+
+.home .day { margin-top: 26px; }
+.home > div:first-child > .day:first-child { margin-top: 10px; }
+.home .day h2 { margin: 0 2px 5px; font-size: 14px; line-height: 18px; font-weight: var(--semi); }
+.home .day ul { margin: 0 -10px; }
+.took { position: relative; border-radius: 12px; transition: background-color 0.15s; }
+.took:hover { background: var(--hover); }
+.took.open { background: var(--card); box-shadow: var(--box); }
+.take { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; width: 100%; padding: 8px 12px 8px 10px; border-radius: 12px; }
+.take > .app-icon { margin: -1px 0 0 1px; }
+.take > .moon { margin-top: -2px; }
+.take > span { min-width: 0; }
+.typed { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; line-height: 21px; color: var(--t1); overflow-wrap: anywhere; text-wrap: pretty; white-space: pre-line; }
+.open .typed { display: block; }
+.take time { padding-left: 22px; font-size: 12px; line-height: 21px; color: var(--t3); font-variant-numeric: tabular-nums; transition: opacity 0.12s; }
+.took:is(:hover, .open, :focus-within):has(.near) .take > time { opacity: 0; }
+.took .near { position: absolute; right: 7px; top: 5px; display: flex; gap: 1px; }
+.wish { display: flex; align-items: center; gap: 6px; margin-bottom: 1px; font-size: 12.5px; line-height: 18px; color: var(--t2); }
+.wish svg { color: var(--lit-text); }
+.wish span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.met b { display: block; font-size: 14px; line-height: 21px; font-weight: var(--medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.met .typed { -webkit-line-clamp: 1; font-size: 13px; line-height: 19px; color: var(--t2); }
+.met small { display: flex; align-items: center; gap: 7px; margin-top: 2px; font-size: 12.5px; line-height: 17px; color: var(--t3); }
+.ends-at { display: grid; justify-items: end; align-content: space-between; padding-left: 18px; }
+.ends-at time { padding: 0; }
+.to-do { padding: 0 8px; border-radius: 10px; font-size: 12px; line-height: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--t1); background: rgb(var(--ink) / 0.09); }
+.take.big { grid-template-columns: 58px minmax(0, 1fr) auto; padding: 12px 14px 12px 12px; }
+.take.big > .moon { margin: 0; }
+.take.big b { font-size: 14.5px; }
+.take.big .typed { -webkit-line-clamp: 2; }
+.take.big small { margin-top: 5px; }
+.app-icon { display: grid; place-items: center; flex: none; border-radius: 6px; overflow: hidden; font-size: 13px; font-weight: 600; color: var(--t2); background: rgb(var(--ink) / 0.09); }
+.app-icon.drawn { position: relative; isolation: isolate; border-radius: 0; background: none; overflow: visible; }
+/* The computer's dark icons are as dark as the page. A little light keeps their shape. */
+:root:not([data-theme="light"]) .app-icon.drawn::after { content: ""; position: absolute; inset: 0; border-radius: 25%; background: linear-gradient(#2e2e2e, #1f1f1f); mix-blend-mode: lighten; }
+.app-icon :is(svg, img) { display: block; }
+.app-icon.own { color: #ededed; background: linear-gradient(#2c2c2c, #131313); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1); }
+.nothing { margin-top: 26px; text-align: center; text-wrap: balance; }
+.ends-with { display: flex; align-items: center; justify-content: space-between; margin: 24px 0 0 2px; font-size: 12.5px; line-height: 18px; color: var(--t3); }
+.ends-with .text-button { font-size: 12.5px; font-weight: 400; color: var(--t3); }
+.goes-on { display: block; height: 1px; }
+/* How it was said */
+.turned.how-said { padding: 1px 14px 12px 48px; }
+.how-said .acts { grid-column: 1 / -1; justify-content: flex-start; margin-top: 6px; }
+
+/* Words ------------------------------------------------------------------------------------------------------------------------------ */
+
+.words-of section { position: relative; margin-top: 8px; border-radius: 14px; }
+.words-of section + section { margin-top: 30px; }
+.terms { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 56px; padding: 12px; cursor: text; }
+.offers { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin: 12px 0 0; font-size: 12.5px; line-height: 17px; color: var(--t3); }
+.offers > span { margin-right: 6px; }
+.offers button { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px 0 7px; border-radius: 13px; font-size: 13px; color: var(--t2); transition: color 0.15s, background-color 0.15s; }
+.offers button:hover { color: var(--t1); background: var(--hover); }
+.chip { display: inline-flex; align-items: center; gap: 3px; height: 30px; padding: 0 5px 0 12px; border-radius: 15px; font-size: 13.5px; font-weight: var(--medium); background: var(--key); box-shadow: var(--lift); }
+.chip button { position: relative; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: var(--t3); }
+.chip button:hover { background: rgb(var(--ink) / 0.14); color: var(--t1); }
+.chip button::before { content: ""; position: absolute; inset: -4px; }
+.one-swap { overflow: hidden; border-radius: 10px; }
+.one-swap > div { position: relative; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 6px 0 0; border-radius: 10px; transition: background-color 0.15s; }
+.one-swap:not(.open) > div:hover q { color: var(--strong); }
+.one-swap.open > div { gap: 9px; padding: 0 8px; }
+.one-swap > div > button { display: grid; grid-template-columns: minmax(0, 200px) auto minmax(0, 1fr); align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 40px; padding: 0 12px 0 0; border-radius: 10px; font-size: 13.5px; }
+.one-swap :is(q, span) { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.one-swap q { font-weight: var(--medium); }
+.one-swap q::before { content: "“"; }
+.one-swap q::after { content: "”"; }
+.one-swap > div > button > span { color: var(--t2); }
+.one-swap svg { color: var(--t3); }
+.one-swap .icon { width: 26px; height: 26px; opacity: 0; }
+.one-swap:hover .icon, .one-swap .icon:focus-visible { opacity: 1; }
+.one-swap .put:not(.wide) { width: 190px; }
+
+.deck { container: deck / inline-size; }
+@container deck (max-width: 745px) {
+  .meets { width: calc(100% - 16px); max-width: none; margin: 4px 8px 0; }
+  .meets::before { left: 6px; right: 6px; top: -3px; width: auto; height: 1px; margin: 0; }
+  .steps { gap: 4px 14px; }
+}
+@media (max-width: 860px) {
+  .begin { gap: 14px; padding-right: 20px; }
+}
+/* So that what is said beside it stays on one line. */
+@container begin (max-width: 592px) {
+  .of-few { scale: 0.7; transform-origin: 100% 50%; margin-left: -89px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .caret, .cap.calls::before { animation: none !important; }
+}

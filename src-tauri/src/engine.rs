@@ -36,7 +36,9 @@ use crate::{
     output::{InsertOutcome, Output},
     overlay,
     providers::{self, msg, ChatOptions, Endpoint, Reasoning, SttRequest},
-    settings::{HotkeyMode, ModelRef, SelectionMethod, Settings},
+    history::Version,
+    live,
+    settings::{HotkeyMode, ModelRef, SelectionMethod, Settings, Tone},
     tray,
     words::{self, Word},
 };
@@ -181,6 +183,9 @@ pub struct Status {
     pub hint: Option<String>,
     /// While processing: what was said, and what is typed for it.
     pub words: Vec<Word>,
+    /// While recording: what was understood so far. The last of them can still change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -193,6 +198,9 @@ pub enum Act {
     Show(String),
     /// Transcribes the recording that was kept.
     Retry,
+    /// A name that was learned is forgotten again.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Unlearn(String),
     /// Ends what is being recorded, and types nothing.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Cancel,
@@ -405,6 +413,7 @@ impl Engine {
             act: None,
             hint: None,
             words: vec![],
+            live: None,
         }
     }
 
@@ -719,6 +728,8 @@ impl Engine {
         };
         *self.phase.lock() = Phase::Recording(session);
         self.leave_out_of_meeting(true);
+        #[cfg(target_os = "macos")]
+        crate::macos::corrections::stop();
         log::info!("recording started (session {id}, {mode:?})");
 
         if delay_feedback {
@@ -750,6 +761,35 @@ impl Engine {
             });
         }
         self.spawn_ear(id);
+        self.spawn_reader(id, settings);
+    }
+
+    /// Shows the words while they are being said.
+    fn spawn_reader(self: &Arc<Self>, id: u64, settings: Settings) {
+        let Some(reader) = live::Reader::of(&settings).filter(|_| settings.general.show_overlay && overlay::available()) else { return };
+        let engine = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let goes_on = || engine.recording_id() == Some(id);
+            let tell = |words: Vec<String>| {
+                let mode = match &*engine.phase.lock() {
+                    Phase::Recording(s) if s.id == id && s.feedback => s.mode,
+                    _ => return,
+                };
+                let mut st = engine.listening(id, mode);
+                st.live = Some(words);
+                engine.emit_status(st);
+            };
+            let over = async {
+                while goes_on() {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            };
+            tokio::select! {
+                () = live::read_along(engine.clone(), reader, settings, goes_on, tell) => {}
+                // What the model is doing for this isn't wanted any more: now it is needed for the text.
+                () = over => {}
+            }
+        });
     }
 
     fn show_recording_feedback(&self, id: u64, mode: Mode) {
@@ -766,6 +806,8 @@ impl Engine {
     fn spawn_ear(self: &Arc<Self>, id: u64) {
         let engine = self.clone();
         let mut heard = self.recorder.ear.count();
+        // The light in the window follows the voice as well.
+        let watched = self.app.get_webview_window(tray::MAIN_WINDOW).is_some_and(|w| w.is_visible().unwrap_or(false));
         tauri::async_runtime::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_millis(33)).await;
@@ -776,6 +818,9 @@ impl Engine {
                 let (n, steps) = engine.recorder.ear.since(heard);
                 heard = n;
                 overlay::hear(&engine.app, &steps);
+                if watched {
+                    let _ = engine.app.emit_to(tray::MAIN_WINDOW, "od://voice", engine.recorder.current_level());
+                }
             }
         });
     }
@@ -1005,23 +1050,7 @@ impl Engine {
     async fn transcribe(&self, settings: &Settings, wav: Arc<Vec<u8>>, secs: f32, mode: Mode) -> Result<String> {
         let d = &settings.dictation;
         let started = Instant::now();
-        let result = async {
-            let ep = Endpoint::resolve(&settings.providers, &d.stt.provider)?;
-            let terms = settings.terms();
-            providers::transcribe(
-                &self.llm.http,
-                &ep,
-                SttRequest {
-                    model: &d.stt.model,
-                    wav: wav.as_ref().clone(),
-                    language: settings.language(false),
-                    terms: &terms,
-                },
-            )
-            .await
-        }
-        .await;
-        match result {
+        match self.write_down(settings, &d.stt, wav.as_ref().clone()).await {
             Ok(text) => {
                 log::info!("transcribed {:.1}s of audio in {} ms", secs, started.elapsed().as_millis());
                 *self.failed.lock() = None;
@@ -1032,6 +1061,99 @@ impl Engine {
                 Err(e)
             }
         }
+    }
+
+    async fn write_down(&self, settings: &Settings, by: &ModelRef, wav: Vec<u8>) -> Result<String> {
+        let ep = Endpoint::resolve(&settings.providers, &by.provider)?;
+        let request = SttRequest { model: &by.model, wav, language: settings.language(false), terms: &settings.terms() };
+        providers::transcribe(&self.llm.http, &ep, request).await
+    }
+
+    /// Tidies up what was said, the way it is written in `app`. Also returns the model that did it, and what went wrong.
+    /// This is a refinement: if it's slow or fails, the text is what was said.
+    async fn tidy_up(&self, settings: &Settings, text: &str, app: Option<&str>) -> (String, Option<String>, Option<String>) {
+        let d = &settings.dictation;
+        let budget = Duration::from_secs(6 + history::count_words(text) as u64 / 40);
+        let prompt = settings.polish_prompt_in(app);
+        let polish = self.ask(settings, &d.polish_model, d.polish_reasoning, &prompt, format!("<transcript>\n{text}\n</transcript>"), 0.0);
+        match tokio::time::timeout(budget, polish).await {
+            Ok(Ok(t)) if !t.trim().is_empty() => (t, Some(d.polish_model.model.clone()), None),
+            Ok(Ok(_)) => (text.into(), None, None),
+            Ok(Err(e)) => {
+                log::warn!("formatting failed, inserting the raw transcript: {e:#}");
+                (text.into(), None, Some(format!("{e:#}")))
+            }
+            Err(_) => {
+                log::warn!("formatting took longer than {}s, inserting the raw transcript", budget.as_secs());
+                (text.into(), None, Some(format!("{} took too long this time.", d.polish_model.model)))
+            }
+        }
+    }
+
+    /// Whether dictations are tidied up at the moment.
+    fn tidies(&self, settings: &Settings) -> bool {
+        let d = &settings.dictation;
+        d.polish && !d.polish_model.is_nobody() && !(d.polish_model.provider == chatgpt::PROVIDER && self.llm.chatgpt.used_up())
+    }
+
+    /// Has the sound of an old dictation written down by another model. Both texts are kept, and the new one counts until
+    /// somebody chooses.
+    pub async fn write_again(&self, id: u64, by: ModelRef) -> Result<Entry> {
+        let settings = self.settings.read().clone();
+        let entry = self.history.get(id).ok_or_else(|| anyhow!("This dictation is no longer there."))?;
+        let history = self.history.clone();
+        let wav = tokio::task::spawn_blocking(move || history.sound(id)).await??;
+        let raw = self.write_down(&settings, &by, wav).await?;
+        if raw.trim().is_empty() {
+            return Err(anyhow!("The model made out no words."));
+        }
+        let (text, llm_model, _) = if self.tidies(&settings) { self.tidy_up(&settings, &raw, entry.app.as_deref()).await } else { (raw.clone(), None, None) };
+        let text = apply_replacements(text.trim(), &settings.dictation.replacements);
+        let new = Version { provider: by.provider, model: by.model, text, transcript: raw };
+        self.history
+            .change(id, |e| {
+                if e.versions.is_empty() {
+                    let provider = if e.stt_provider.is_empty() { settings.dictation.stt.provider.clone() } else { e.stt_provider.clone() };
+                    e.versions.push(Version { provider, model: e.stt_model.clone(), text: e.text.clone(), transcript: e.transcript.clone() });
+                }
+                // Once more by the same one replaces what it made of it before, but never what was typed.
+                match e.versions.iter().skip(1).position(|v| (&v.provider, &v.model) == (&new.provider, &new.model)) {
+                    Some(at) => e.versions[at + 1] = new.clone(),
+                    None => e.versions.push(new.clone()),
+                }
+                choose(e, &new);
+                if llm_model.is_some() {
+                    e.llm_model = llm_model;
+                }
+            })
+            .ok_or_else(|| anyhow!("This dictation is no longer there."))
+    }
+
+    /// Which of the texts of a dictation counts.
+    pub fn choose_version(&self, id: u64, index: usize) -> Option<Entry> {
+        self.history.change(id, |e| {
+            if let Some(v) = e.versions.get(index).cloned() {
+                choose(e, &v);
+            }
+        })
+    }
+
+    /// Somebody has put a word right that was typed for them: it is remembered, and they are told.
+    #[cfg(target_os = "macos")]
+    fn learned(self: &Arc<Self>, was: String, word: String) {
+        // Names, and no ordinary words: those are right somewhere else.
+        if !word.chars().any(char::is_uppercase) || self.settings.read().terms().contains(&word) {
+            return;
+        }
+        if let Err(e) = crate::commands::change_settings(&self.app, |s| s.learn(&word, &was)) {
+            log::warn!("a name could not be remembered: {e:#}");
+        }
+        self.notify(Notice {
+            text: format!("Learned “{word}”"),
+            detail: Some("It is spelled right from now on.".into()),
+            act: Some(Act::Unlearn(word)),
+            ..Default::default()
+        });
     }
 
     async fn ask(&self, settings: &Settings, model: &ModelRef, reasoning: Reasoning, system: &str, user: String, temperature: f32) -> Result<String> {
@@ -1109,7 +1231,13 @@ impl Engine {
         }
 
         // Dictation.
-        let raw = self.transcribe(&settings, wav, secs, mode).await?;
+        let tidies = self.tidies(&settings);
+        // Where it goes says how it is written.
+        let place = async {
+            if tidies && settings.dictation.tones.iter().any(|t| t.tone != Tone::Natural) { active_app::active_app().await } else { None }
+        };
+        let (raw, place) = tokio::join!(self.transcribe(&settings, wav.clone(), secs, mode), place);
+        let raw = raw?;
         if settings.command.enabled {
             if let Some(instruction) = strip_trigger_word(&raw, &settings.command.trigger_word) {
                 // "Jarvis, make this formal": the dictation turns into a command.
@@ -1122,29 +1250,11 @@ impl Engine {
         let mut text = raw.clone();
         let mut llm_model = None;
         let mut problem = None;
-        let polish = d.polish && !d.polish_model.is_nobody();
-        if polish && d.polish_model.provider == chatgpt::PROVIDER && self.llm.chatgpt.used_up() {
-            log::info!("the ChatGPT plan is used up for now, inserting the raw transcript");
-        } else if polish && !text.trim().is_empty() {
+        if tidies && !text.trim().is_empty() {
             self.step(id, mode, "polishing", None, words::said(&raw));
-            // Formatting is a refinement: if it's slow or fails, insert the raw transcript.
-            let budget = Duration::from_secs(6 + history::count_words(&text) as u64 / 40);
-            let polish = self.ask(&settings, &d.polish_model, d.polish_reasoning, settings.polish_prompt(), format!("<transcript>\n{text}\n</transcript>"), 0.0);
-            match tokio::time::timeout(budget, polish).await {
-                Ok(Ok(t)) if !t.trim().is_empty() => {
-                    text = t;
-                    llm_model = Some(d.polish_model.model.clone());
-                    self.unpolished.store(false, Ordering::Relaxed);
-                }
-                Ok(Ok(_)) => {}
-                Ok(Err(e)) => {
-                    log::warn!("formatting failed, inserting the raw transcript: {e:#}");
-                    problem = Some(format!("{e:#}"));
-                }
-                Err(_) => {
-                    log::warn!("formatting took longer than {}s, inserting the raw transcript", budget.as_secs());
-                    problem = Some(format!("{} took too long this time.", d.polish_model.model));
-                }
+            (text, llm_model, problem) = self.tidy_up(&settings, &raw, place.as_deref()).await;
+            if llm_model.is_some() {
+                self.unpolished.store(false, Ordering::Relaxed);
             }
         }
         // Said once, not after every sentence.
@@ -1158,18 +1268,26 @@ impl Engine {
         }
         self.step(id, mode, "inserting", None, words::typed(&raw, &text));
         let (copied_only, app) = self.insert(id, &text, &settings, &turn).await?;
-        self.record(Entry {
+        #[cfg(target_os = "macos")]
+        if d.learns && !copied_only {
+            let engine = self.clone();
+            crate::macos::corrections::watch(text.trim_end().to_string(), move |was, now| engine.learned(was, now));
+        }
+        let days = d.keep_sound_days;
+        let entry = Entry {
             kind: "dictation".into(),
             text: text.trim_end().to_string(),
             transcript: raw,
             audio_secs: secs,
             latency_ms: started.elapsed().as_millis() as u64,
             stt_model: d.stt.model.clone(),
+            stt_provider: d.stt.provider.clone(),
             llm_model,
             inserted: !copied_only,
             app,
             ..Default::default()
-        });
+        };
+        self.record(entry, (days > 0).then(|| wav.as_slice()));
         Ok(Outcome::Done { preview: preview(&text), copied_only, problem })
     }
 
@@ -1215,13 +1333,19 @@ impl Engine {
             inserted: !copied_only,
             app,
             ..Default::default()
-        });
+        }, None);
         Ok(Outcome::Done { preview: preview(&result), copied_only, problem: None })
     }
 
-    fn record(&self, entry: Entry) {
+    /// Puts it into the list, with its sound if that is to be kept.
+    fn record(&self, entry: Entry, wav: Option<&[u8]>) {
         let g = self.settings.read().general.clone();
-        let saved = self.history.add(entry, g.history_enabled, g.history_limit);
+        let wav = wav.filter(|_| g.history_enabled);
+        let mut saved = self.history.add(Entry { sound: wav.is_some(), ..entry }, g.history_enabled, g.history_limit);
+        if let Some(Err(e)) = wav.map(|wav| self.history.keep_sound(saved.id, wav)) {
+            log::warn!("the sound of a dictation could not be kept: {e:#}");
+            saved = self.history.change(saved.id, |e| e.sound = false).unwrap_or(saved);
+        }
         let _ = self.app.emit("od://history", &saved);
     }
 
@@ -1284,7 +1408,7 @@ impl Engine {
                 inserted: !copied_only,
                 app,
                 ..Default::default()
-            });
+            }, None);
             Ok(Outcome::Done { preview: preview(&result), copied_only, problem: None })
         });
     }
@@ -1310,6 +1434,11 @@ fn preview(text: &str) -> String {
         p.push('…');
     }
     p
+}
+
+fn choose(e: &mut Entry, v: &Version) {
+    (e.text, e.transcript) = (v.text.clone(), v.transcript.clone());
+    (e.stt_provider, e.stt_model) = (v.provider.clone(), v.model.clone());
 }
 
 pub fn apply_replacements(text: &str, replacements: &[crate::settings::Replacement]) -> String {
@@ -1380,7 +1509,7 @@ pub fn strip_trigger_word(text: &str, word: &str) -> Option<String> {
 }
 
 /// Whisper-style models invent these on near-silent audio.
-fn is_hallucination(text: &str, secs: f32) -> bool {
+pub fn is_hallucination(text: &str, secs: f32) -> bool {
     if secs > 3.0 {
         return false;
     }

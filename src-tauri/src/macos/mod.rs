@@ -7,6 +7,8 @@
 //! background footprint small.
 
 pub mod caret;
+#[allow(dead_code)]
+pub mod corrections;
 pub mod ffi;
 pub mod keys;
 pub mod login;

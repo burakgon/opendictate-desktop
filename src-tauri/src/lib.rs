@@ -1,16 +1,19 @@
 //! OpenDictate - voice dictation and voice commands for the desktop.
 
 mod active_app;
+mod apps;
 #[cfg(any(target_os = "linux", test))]
 mod appimage;
 mod audio;
 mod chatgpt;
+mod corrections;
 mod commands;
 mod ear;
 mod engine;
 mod files;
 mod history;
 mod hotkeys;
+mod live;
 mod llm;
 mod local;
 mod login;
@@ -64,8 +67,9 @@ Commands (sent to the running instance; it is started if needed):
   action <id>          Apply a quick action to the selected text (e.g. `action fix`)
   meeting [what]       Record a meeting, or end it: start, stop, pause, resume, mute, unmute;
                        room records only the microphone
-  show [page]          Open the main window (meetings, dictations, settings, shortcuts, microphone,
-                       dictation, commands, meeting-settings, models, general, about)
+  show [page]          Open the main window (home, meetings, commands, words, settings, shortcuts,
+                       accounts, about; how it is done: models, microphone, meeting-settings,
+                       command-settings)
   update               Install the newest version now, and restart
   quit                 Quit OpenDictate
 
@@ -279,9 +283,15 @@ pub fn run() {
         {
             let handle = handle.clone();
             tauri::async_runtime::spawn(async move {
+                let mut round = 0u32;
                 loop {
+                    // What was kept long enough goes every few hours.
+                    if round % 720 == 0 {
+                        commands::sweep_sounds(&handle, &handle.state::<Arc<Engine>>());
+                    }
                     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
                     settle(&handle);
+                    round = round.wrapping_add(1);
                 }
             });
         }
@@ -344,6 +354,12 @@ pub fn run() {
             commands::history_list,
             commands::history_delete,
             commands::history_clear,
+            commands::history_restore,
+            commands::history_sound,
+            commands::history_again,
+            commands::history_version,
+            commands::app_about,
+            commands::show_file,
             commands::stats,
             commands::last_status,
             overlay::cut_strip,
@@ -391,6 +407,15 @@ pub fn run() {
             meetings::commands::meeting_discard,
             meetings::commands::meeting_get,
             meetings::commands::meeting_delete,
+            meetings::commands::meetings_deleted,
+            meetings::commands::meeting_restore,
+            meetings::commands::meeting_forget,
+            meetings::commands::meeting_line,
+            meetings::commands::meeting_translate,
+            meetings::commands::meetings_choose,
+            meetings::commands::meetings_take,
+            meetings::commands::meeting_kinds,
+            meetings::commands::meetings_save_as,
             meetings::commands::meeting_rename,
             meetings::commands::meeting_notes,
             meetings::commands::meeting_action,
@@ -406,11 +431,9 @@ pub fn run() {
             meetings::commands::meetings_ask,
             meetings::commands::meeting_forget_answer,
             meetings::commands::meeting_copy,
-            meetings::commands::meeting_save,
             meetings::commands::meeting_delete_sound,
             meetings::commands::meeting_sound_path,
             meetings::commands::meeting_sound,
-            meetings::commands::meeting_import,
             meetings::commands::meeting_hearing,
             meetings::commands::pick_folder,
         ])

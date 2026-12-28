@@ -1,6 +1,6 @@
 # Models, and what they cost
 
-Two kinds of work are done by models: turning **speech into text**, and working with the **text** (tidying up, commands, summaries). You choose for each under *Settings, Speech and AI*.
+Two kinds of work are done by models: turning **speech into text**, and working with the **text** (tidying up, commands, summaries). You choose for each where it is done: the models stand on *Home*, *Meetings* and *Commands*, and a click changes them. Keys and sign-ins are under *Settings, Accounts*.
 
 **Speech can stay on your computer.** Choose *On this Mac* (or *On this computer*) and a model: it is downloaded once, tried out, and from then on dictations and meetings are written down without an account, a key or the internet. That can be all: without a model for the text, what you say is typed as you said it, and meetings aren't summed up. [More about these models](#speech-models-on-your-computer)
 
@@ -44,7 +44,7 @@ The models use the graphics chip through Metal on Macs with Apple silicon, and t
 
 ## The text on your own computer, too
 
-Under *Settings, Speech and AI*, choose *Add address* beside *Your own server*, and enter the address of anything that implements the OpenAI API:
+Under *Settings, Accounts*, choose *Add address* beside *Your own server*, and enter the address of anything that implements the OpenAI API:
 
 - for text, anything with `POST /v1/chat/completions`, such as Ollama (`http://localhost:11434/v1`), LM Studio (`http://localhost:1234/v1`), llama.cpp or vLLM;
 - for speech, if you would rather use a server than what OpenDictate brings along, anything with `POST /v1/audio/transcriptions`, such as [speaches](https://github.com/speaches-ai/speaches) (faster-whisper), LocalAI or a whisper.cpp server.

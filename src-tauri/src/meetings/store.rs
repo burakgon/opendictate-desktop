@@ -12,7 +12,7 @@ use anyhow::{anyhow, Context, Result};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use super::{capture::Track, summary::Summary, transcribe::Transcript};
+use super::{capture::Track, summary::Summary, transcribe::Transcript, translate::Translations};
 use crate::{files, history::now_ms};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,6 +115,8 @@ pub struct Meeting {
     pub file_digest: String,
     /// The recording it is made from, for as long as that has not been read to the end.
     pub source: Option<PathBuf>,
+    /// When it was deleted, in Unix milliseconds. 0: it wasn't.
+    pub deleted: u64,
 }
 
 /// What a meeting is before it is written down once more.
@@ -131,6 +133,8 @@ pub struct Hit {
     pub passage: String,
     /// Its line in the transcript, when it was said rather than written.
     pub line: Option<u32>,
+    /// Who said it.
+    pub who: Option<String>,
 }
 
 pub struct Store {
@@ -141,26 +145,36 @@ pub struct Store {
     transcripts: Mutex<Vec<(String, Arc<Transcript>)>>,
     /// Meetings with changes that could not be written to the disk. Lock this after `meetings`.
     unsaved: Mutex<HashSet<String>>,
+    /// Those that were deleted and can still be brought back, the last one first. Lock this after `meetings`.
+    deleted: Mutex<Vec<Meeting>>,
 }
 
 const DETAILS: &str = "meeting.json";
 const TRANSCRIPT: &str = "transcript.json";
 const BEFORE: &str = "before.json";
+const TRANSLATED: &str = "translated.json";
 pub const SOUND: &str = "audio.flac";
 const REMEMBERED: usize = 6;
 
 impl Store {
     pub fn load(root: PathBuf) -> Self {
-        let folders = fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path());
-        let mut meetings: Vec<Meeting> = folders
-            .filter_map(|dir| {
-                let mut m: Meeting = files::read_json(&dir.join(DETAILS))?;
-                m.id = dir.file_name()?.to_str()?.to_string();
-                Some(m)
-            })
-            .collect();
+        let read = |root: &PathBuf| -> Vec<Meeting> {
+            let folders = fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path());
+            folders
+                .filter_map(|dir| {
+                    let mut m: Meeting = files::read_json(&dir.join(DETAILS))?;
+                    m.id = dir.file_name()?.to_str()?.to_string();
+                    Some(m)
+                })
+                .collect()
+        };
+        let mut meetings = read(&root);
         meetings.sort_by_key(|m| std::cmp::Reverse(m.started));
-        Self { root, meetings: Mutex::new(meetings), transcripts: Mutex::default(), unsaved: Mutex::default() }
+        // Deleting one was interrupted before it had gone to the others: it is still there.
+        meetings.iter_mut().for_each(|m| m.deleted = 0);
+        let mut deleted = read(&bin(&root));
+        deleted.sort_by_key(|m| std::cmp::Reverse(m.deleted));
+        Self { root, meetings: Mutex::new(meetings), transcripts: Mutex::default(), unsaved: Mutex::default(), deleted: Mutex::new(deleted) }
     }
 
     pub fn dir(&self, id: &str) -> PathBuf {
@@ -244,6 +258,80 @@ impl Store {
         open.retain(|(i, _)| i != id);
         self.unsaved.lock().remove(id);
         Ok(())
+    }
+
+    /// Puts a meeting where the deleted ones are. Everything of it stays as it is.
+    pub fn discard(&self, id: &str, now: u64) -> Result<()> {
+        let (mut open, mut all) = (self.transcripts.lock(), self.meetings.lock());
+        let at = all.iter().position(|m| m.id == id).ok_or_else(gone)?;
+        let to = bin(&self.root);
+        fs::create_dir_all(&to)?;
+        let m = Meeting { deleted: now, ..all[at].clone() };
+        files::write_json(&self.dir(id).join(DETAILS), &m).context("It could not be deleted")?;
+        // Whatever has the same name there was deleted before, brought back and is this one, or has nothing in it.
+        let _ = fs::remove_dir_all(to.join(id));
+        files::replace(&self.dir(id), &to.join(id)).context("It could not be deleted")?;
+        all.remove(at);
+        open.retain(|(i, _)| i != id);
+        self.unsaved.lock().remove(id);
+        self.deleted.lock().insert(0, m);
+        Ok(())
+    }
+
+    pub fn deleted(&self) -> Vec<Meeting> {
+        self.deleted.lock().clone()
+    }
+
+    /// Brings a deleted meeting back.
+    pub fn restore(&self, id: &str) -> Result<Meeting> {
+        let mut all = self.meetings.lock();
+        let mut deleted = self.deleted.lock();
+        let at = deleted.iter().position(|m| m.id == id).ok_or_else(gone)?;
+        if self.dir(id).exists() {
+            return Err(anyhow!("There is another meeting in its place."));
+        }
+        fs::create_dir_all(&self.root)?;
+        files::replace(&bin(&self.root).join(id), &self.dir(id)).context("It could not be brought back")?;
+        let m = Meeting { deleted: 0, ..deleted.remove(at) };
+        let _ = self.save(&m).inspect_err(|e| log::warn!("meeting {id}: {e:#}"));
+        let at = all.partition_point(|x| x.started > m.started);
+        all.insert(at, m.clone());
+        Ok(m)
+    }
+
+    /// Deletes one of the deleted meetings for good, or all of those for which `goes` says so.
+    pub fn forget(&self, goes: impl Fn(&Meeting) -> bool) -> Result<()> {
+        let mut deleted = self.deleted.lock();
+        let mut kept = vec![];
+        let mut wrong = None;
+        for m in deleted.drain(..) {
+            if goes(&m) {
+                match fs::remove_dir_all(bin(&self.root).join(&m.id)) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => wrong = Some(e),
+                    _ => continue,
+                }
+            }
+            kept.push(m);
+        }
+        *deleted = kept;
+        wrong.map_or(Ok(()), |e| Err(e).context("It could not be deleted"))
+    }
+
+    /// The sound of a deleted meeting is kept no longer than that of the others.
+    pub fn drop_deleted_sound(&self, goes: impl Fn(&Meeting) -> bool) {
+        for m in self.deleted.lock().iter().filter(|m| goes(m)) {
+            let _ = fs::remove_file(bin(&self.root).join(&m.id).join(SOUND));
+        }
+    }
+
+    pub fn translations(&self, id: &str) -> Translations {
+        files::read_json(&self.dir(id).join(TRANSLATED)).unwrap_or_default()
+    }
+
+    pub fn keep_translations(&self, id: &str, all: &Translations) -> Result<()> {
+        // Not if it was deleted meanwhile.
+        self.get(id)?;
+        Ok(files::write_json(&self.dir(id).join(TRANSLATED), all)?)
     }
 
     fn open(&self, open: &mut Vec<(String, Arc<Transcript>)>, id: &str) -> Arc<Transcript> {
@@ -356,10 +444,12 @@ impl Store {
         for text in m.summary.iter().flat_map(Summary::passages).chain(m.notes.lines()) {
             look(text, None, true);
         }
-        for (i, l) in self.unremembered(&m.id).lines.iter().enumerate() {
+        let said = self.unremembered(&m.id);
+        for (i, l) in said.lines.iter().enumerate() {
             look(&l.text, Some(i as u32), true);
         }
-        missing.is_empty().then(|| Hit { id: m.id.clone(), passage: excerpt(&best.1, words), line: best.2 })
+        let who = |line: u32| Some(said.person(said.lines[line as usize].speaker?)?).map(|p| if p.me { "Me".into() } else { p.label() });
+        missing.is_empty().then(|| Hit { id: m.id.clone(), passage: excerpt(&best.1, words), line: best.2, who: best.2.and_then(who) })
     }
 
     /// For looking at all of them, one after the other.
@@ -380,6 +470,13 @@ impl Store {
         names.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         names.into_iter().map(|(n, _)| n).take(200).collect()
     }
+}
+
+/// Where the deleted ones are: beside the others, so that moving one there takes no time.
+fn bin(root: &std::path::Path) -> PathBuf {
+    let mut name = root.file_name().unwrap_or_default().to_os_string();
+    name.push("-deleted");
+    root.with_file_name(name)
 }
 
 fn gone() -> anyhow::Error {
@@ -457,6 +554,34 @@ mod tests {
         assert!(s.rewrite(&old.id, |t| t.lines.push(line(1, "Ghost"))).is_err() && !s.dir(&old.id).exists());
         assert!(s.remove("../elsewhere").is_err());
         let _ = fs::remove_dir_all(&s.root);
+    }
+
+    #[test]
+    fn brings_deleted_meetings_back() {
+        let s = store("bin");
+        let _ = fs::remove_dir_all(bin(&s.root));
+        let add = |started, title: &str| s.add(Meeting { started, title: title.into(), ..Default::default() }).unwrap().id;
+        let (a, b, c) = (add(1_000_000, "a"), add(5_000_000, "b"), add(9_000_000, "c"));
+        s.rewrite(&b, |t| t.lines.push(line(1, "Hello."))).unwrap();
+        s.discard(&b, 77).unwrap();
+        assert!(s.get(&b).is_err() && s.search("hello").is_empty() && s.discard(&b, 78).is_err() && s.discard("../x", 1).is_err());
+        assert!(s.rewrite(&b, |t| t.lines.push(line(1, "Ghost"))).is_err() && !s.dir(&b).exists());
+        // Also after a restart, and in its place.
+        let s = Store::load(s.root.clone());
+        assert_eq!((s.all().len(), s.deleted().len(), s.deleted()[0].deleted), (2, 1, 77));
+        assert_eq!(s.restore(&b).unwrap().deleted, 0);
+        assert!(s.restore(&b).is_err() && s.deleted().is_empty());
+        assert_eq!(s.all().iter().map(|m| m.id.clone()).collect::<Vec<_>>(), [c.clone(), b.clone(), a.clone()]);
+        assert_eq!(s.transcript(&b).lines.len(), 1);
+        assert_eq!(Store::load(s.root.clone()).get(&b).unwrap().deleted, 0);
+        // For good.
+        s.discard(&a, 10).unwrap();
+        s.discard(&b, 20).unwrap();
+        s.forget(|m| m.deleted < 15).unwrap();
+        assert!(s.deleted().len() == 1 && s.restore(&a).is_err() && !bin(&s.root).join(&a).exists());
+        s.forget(|_| true).unwrap();
+        assert!(Store::load(s.root.clone()).deleted().is_empty() && s.all().len() == 1);
+        let _ = (fs::remove_dir_all(bin(&s.root)), fs::remove_dir_all(&s.root));
     }
 
     #[test]

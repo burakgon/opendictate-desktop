@@ -176,6 +176,38 @@ pub fn abilities(model: &str) -> Abilities {
 }
 
 /// Gets a model for dictation ready, while the user is still speaking.
+/// The rough text of a few seconds, for somebody who is still speaking. Nothing is listened to twice, and whoever stops
+/// waiting for it stops it.
+pub async fn glance(model: &str, samples: &[f32], language: Option<&str>, terms: &[String]) -> Result<String> {
+    let local = local()?;
+    let model = local.usable(model, language)?;
+    let terms = if model.terms { terms } else { &[] };
+    let text = local.quick.hear(local.path(model), &to_i16(samples), language, terms, false, Duration::from_secs(20)).await;
+    Ok(text.map_err(|e| plainly(model, e))?.text)
+}
+
+/// The model that can keep up with somebody who speaks: `own`, the one that writes dictations, if it is quick enough.
+/// Otherwise another one that is here.
+pub fn quickest(own: Option<&str>, language: Option<&str>) -> Option<String> {
+    /// Seconds it may take for eight seconds of sound.
+    const ENOUGH: f32 = 1.4;
+    let local = local().ok()?;
+    let all = local.overview().models;
+    let secs = |id: &str| all.iter().find(|m| m.id == id && m.state == State::Here).map(|m| m.secs);
+    if let Some(own) = own {
+        // It is open anyway. Where nobody has measured it, trying it tells.
+        return secs(own).filter(|s| s.is_none_or(|s| s <= ENOUGH)).map(|_| own.into());
+    }
+    let mut fits: Vec<(f32, &str)> = all
+        .iter()
+        .filter(|m| m.kind == Kind::Speech && m.state == State::Here && local.usable(m.id, language).is_ok())
+        .filter_map(|m| Some((m.secs.filter(|s| *s <= ENOUGH)?, m.id)))
+        .collect();
+    // A better one is worth a moment.
+    fits.sort_by(|a, b| (a.0 > 0.7).cmp(&(b.0 > 0.7)).then(b.0.total_cmp(&a.0)));
+    fits.first().map(|(_, id)| id.to_string())
+}
+
 pub async fn warm_up(model: &str) {
     let Ok(local) = local() else { return };
     let Ok(model) = local.usable(model, None) else { return };

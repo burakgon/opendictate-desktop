@@ -5,9 +5,8 @@
 :root:not([data-os="mac"]) { --book: 400; --medium: 500; --semi: 600; --bold: 600; }
 
 :root:not([data-os="mac"]) .lights { height: 40px; }
-:root:not([data-os="mac"]) .pane { margin-top: 40px; }
-:root:not([data-os="mac"]) .plain > .page { padding-top: 40px; }
-:root:not([data-os="mac"]) .to-before { left: 8px; }
+:root:not([data-os="mac"]) .pane:not(.whole) { margin-top: 34px; }
+:root:not([data-os="mac"]) .to-before { left: 8px; top: 8px; }
 .wb { position: absolute; z-index: 21; top: 0; right: 0; display: flex; color: var(--t2); }
 
 /* Windows */
@@ -16,6 +15,9 @@
 [data-os="windows"] .wb button:last-child:hover { color: #fff; background: #c42b1c; }
 
 /* Linux: the page also draws the corners of its window. */
+/* Glass costs a web view on Linux most of its pictures per second: what lies above something is solid there. */
+[data-os="linux"] { --blur: none; --soft: none; --sheet: #262626; --float: #343434; --clear: #2b2b2b; --clear-over: #353535; }
+[data-os="linux"][data-theme="light"] { --sheet: #f9f9f9; --float: #fdfdfd; --clear: #fafafa; --clear-over: #fff; }
 [data-os="linux"] .wb { gap: 4px; padding: 6px 8px; }
 [data-os="linux"] .wb button { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 14px; transition: color 0.15s, background-color 0.15s; }
 [data-os="linux"] .wb button:hover { color: var(--t1); background: rgb(var(--ink) / 0.1); }
@@ -24,16 +26,16 @@
 [data-os="linux"][data-window][data-theme="light"]:not(.maximized) .win::after { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.14); }
 
 /* Scrollbars: src/main.tsx tells whether those of the system lie over the page, and come and go. */
-.list, .roll, .pop, .results, .says-so, .step { scrollbar-width: none; }
-:is(.list, .roll, .pop, .results, .says-so, .step)::-webkit-scrollbar { display: none; }
-[data-bars="thin"] :is(.scroll, .list:not(.pages), .results) { scrollbar-width: auto; overflow-y: scroll; }
-[data-bars="thin"] :is(.scroll, .list, .results)::-webkit-scrollbar { display: block; width: 12px; }
-[data-bars="thin"] :is(.scroll, .list, .results)::-webkit-scrollbar-thumb { border: 4px solid transparent; border-radius: 6px; background: rgb(var(--ink) / 0.22) padding-box; }
-[data-bars="thin"] :is(.scroll, .list, .results)::-webkit-scrollbar-thumb:hover { background: rgb(var(--ink) / 0.4) padding-box; }
+.list, .roll, .pop, .results, .says-so, .step, .how-body { scrollbar-width: none; }
+:is(.list, .roll, .pop, .results, .says-so, .step, .how-body)::-webkit-scrollbar { display: none; }
+[data-bars="thin"] :is(.scroll, .results) { scrollbar-width: auto; overflow-y: scroll; }
+[data-bars="thin"] :is(.scroll, .results)::-webkit-scrollbar { display: block; width: 12px; }
+[data-bars="thin"] :is(.scroll, .results)::-webkit-scrollbar-thumb { border: 4px solid transparent; border-radius: 6px; background: rgb(var(--ink) / 0.22) padding-box; }
+[data-bars="thin"] :is(.scroll, .results)::-webkit-scrollbar-thumb:hover { background: rgb(var(--ink) / 0.4) padding-box; }
 /* What is in the middle stays in the middle. */
-[data-bars="thin"] .scroll { padding-left: 12px; }
-[data-bars="thin"] :is(.list:not(.pages), .results) { padding-right: 0; }
+[data-bars="thin"] .scroll { padding-right: 16px; }
+[data-bars="thin"] .bar { margin-right: -16px; padding-right: max(16px, calc(50% - var(--col) / 2 + 16px)); }
+[data-bars="thin"] .bar.of-one { padding-right: 0; }
+[data-bars="thin"] .results { padding-right: 0; }
 /* As narrow as the margin it lies in, so that the rows are as wide as what is above and below them. */
-[data-bars="thin"] .list::-webkit-scrollbar { width: 10px; }
-[data-bars="thin"] .list::-webkit-scrollbar-thumb { border-width: 3px; }
 [data-bars="thin"] .pane::after { right: 12px; }

@@ -25,7 +25,7 @@ struct Frame {
                  // their middle
   float4 aura;   // the light of the star: how much of it, how far its wave has come, how strong that is. How much less
                  // room there is for the voice in one of several lines
-  float4 stars;  // how large the two small ones are
+  float4 stars;  // how large the two small ones are. To which side the voice runs: 1 is to the left, -1 to the right
   float4 arms[4]; // how far each line of the moon goes to both sides. They are a moon or a star
   float4 lit[4];
   float4 bright[4];
@@ -102,7 +102,7 @@ fragment float4 moon_f(Full in [[stage_in]], constant Frame &f [[buffer(0)]]) {
   for (int i = 0; i < N; i++) {
     float s = row(i), half_ = f.arms[i >> 2][i & 3];
     float lit = f.lit[i >> 2][i & 3];
-    float y = f.moon.y + s * r + hums(f.moon.x - at.x, s, t, loud);
+    float y = f.moon.y + s * r + hums((f.moon.x - at.x) * f.stars.z, s, t, loud);
     float off = broken * 5. * sin(float(i) * 2.7 + 1.) * step(.2, fract(float(i) * .41));
     float a = f.moon.x - half_ + off, b = f.moon.x + half_ + off, e = mix(a, b, lit);
     float q = length(float2(max(max(a - at.x, at.x - b), 0.), at.y - y)) - THICK;
@@ -157,7 +157,7 @@ fragment float4 voice_f(Ribbon in [[stage_in]], constant Frame &f [[buffer(0)]],
   float px = f.cell.w, r = f.ink.w, t = f.near.w, letters = f.shade.w, slim = f.aura.w;
   // Beyond 1, letters fall flat and are a thread again.
   float q = min(in.b.x, 1.), falls = smoothstep(0., 1., in.b.x - 1.), loud = in.b.y, hiss = in.b.z;
-  float X = in.a.x, dx = f.moon.x - at.x;
+  float X = in.a.x, dx = (f.moon.x - at.x) * f.stars.z;
   float still = 1. - smoothstep(0., .62, q), ends = 1. - smoothstep(.25, .85, q);
   // As wide as the moon where it leaves it, then as wide as the voice was, and as high as the letters in the end.
   float way = mix(smoothstep(r * .98, r * 3., dx), 1., f.shade.z), body = (2.6 + 19.5 * loud) * slim;
@@ -198,8 +198,8 @@ fragment float4 voice_f(Ribbon in [[stage_in]], constant Frame &f [[buffer(0)]],
   float light = ((threads + glow * .022) * power * ends + word * .94) * min(1.25, in.b.w) + blur * max(0., in.b.w - 1.) * .5 * smoothstep(.3, .9, q);
   light *= 1. - in.a.w;
   // What is long ago goes into the dark.
-  float left = f.box_at.x - f.box.x;
-  light *= smooth(px, -px, edge(at, f)) * mix(1., smoothstep(left + f.fade.z, left + f.fade.z + f.fade.y, at.x), f.fade.x);
+  float left = (at.x - f.box_at.x) * f.stars.z + f.box.x;
+  light *= smooth(px, -px, edge(at, f)) * mix(1., smoothstep(f.fade.z, f.fade.z + f.fade.y, left), f.fade.x);
   float w = min(1., (1. - exp(-light * 1.5)) * 1.2);
   float3 strand = tone / max(pattern, 1e-3);
   float3 c = mix(mix(strand, float3(1.), .25 * smoothstep(.7, 1., w)), mix(f.ink.xyz, float3(1.), .86), clamp(word * 1.4 + (1. - ends), 0., 1.)) * w;

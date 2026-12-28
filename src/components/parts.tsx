@@ -2,7 +2,7 @@
 // button without a word does.
 
 import { AnimatePresence, motion, PresenceContext, useIsPresent } from "motion/react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { hazy, quick } from "../lib/move";
 import { calm } from "../lib/tick";
 import { Copy } from "./icons";
@@ -70,6 +70,20 @@ export function Fits({ children }: { children: ReactNode }) {
   );
 }
 
+/** Whether something has less room than that. */
+export function useLess(ref: RefObject<HTMLElement | null>, px: number): boolean {
+  const [less, set] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const look = () => set(el.clientWidth < px);
+    look();
+    const seen = new ResizeObserver(look);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [ref, px]);
+  return less;
+}
+
 /** Two sheets, or another sign, that become a tick. */
 export function Copied({ is, children = <Copy /> }: { is: boolean; children?: ReactNode }) {
   return (
@@ -106,7 +120,7 @@ export function useMoment(ms = 1600): [boolean, () => void] {
 /** What a button without a word does. It waits a moment; once one was seen, the next one comes at
  *  once. */
 let seenAt = -1e9;
-export function Tells({ text, keys, at, children }: { text: string; keys?: string; at?: "above" | "end"; children: ReactNode }) {
+export function Tells({ text, keys, at, children }: { text: string; keys?: string; at?: "above" | "end" | "wide"; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const wait = useRef<number | undefined>(undefined);
   const hide = () => {

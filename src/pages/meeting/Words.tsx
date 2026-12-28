@@ -1,8 +1,9 @@
 // Every word. While it plays, what is being said stands out and the rest steps back.
 
-import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Avatar } from "../../components/Avatar";
 import { Marked, wordsOf } from "../../components/Find";
+import { Pen } from "../../components/icons";
 import { Swap } from "../../components/parts";
 import type { Line, Meeting } from "../../lib/api";
 import { useCell } from "../../lib/cell";
@@ -13,6 +14,14 @@ import { castIn } from "../../lib/sound";
 import { turnsOf, type Turn } from "../../lib/turns";
 import { cx } from "../../components/ui";
 import { Who } from "./People";
+import { AnimatePresence, motion } from "motion/react";
+import { Button, Editable } from "../../components/ui";
+import { Close } from "../../components/icons";
+import { meetings } from "../../lib/api";
+import { fixIn, isName, knows, learn, unlearn } from "../../lib/learn";
+import { failed, say } from "../../lib/say";
+import { useStore } from "../../lib/store";
+import type { Tongue } from "./Tongue";
 
 /** The line that is being said right now: its words light up one after the other. */
 function Now({ l }: { l: Line }) {
@@ -59,31 +68,43 @@ interface GoProps {
   past: boolean;
   query: string;
   shown: number | null;
+  /** It can be put right. */
+  edits: boolean;
+  onEdit: (on: boolean) => void;
+  onLine: (n: number, text: string) => void;
+  /** In another language, and which of the two is read. */
+  tongue: Tongue | null;
+  /** The how manyth of those that are seen: one comes after the other. */
+  nth: number;
 }
 const loud = () => voiceNow().v;
-const Go = memo(function Go({ m, t, who, n, same, now, past, query, shown }: GoProps) {
+const Go = memo(function Go({ m, t, who, n, same, now, past, query, shown, edits, onEdit, onLine, tongue, nth }: GoProps) {
   const words = wordsOf(query);
   const here = now >= 0;
   const start = m.lines[t.from].start;
+  const other = !edits && tongue && tongue.shows !== "own" ? tongue : null;
   const label = who.hue === "someone" && !/\d$/.test(who.name) ? "Someone" : who.name;
   return (
-    <div className={cx("go", here && "here", same && "same")}>
+    <div className={cx("go", here && "here", same && "same", edits && "to-edit", other && !other.lines && "translates")} style={{ "--nth": nth } as React.CSSProperties}>
       {same ? <span className="no-face" /> : <Avatar who={who} size={28} voice={here && loud} />}
       <div>
         <div className="name">
-          <Who m={m} who={n} part={[t.from, t.to]} className="called" title={who.known ? undefined : "Who is this?"}>
+          <Who m={m} who={n} part={[t.from, t.to]} className="called" title={who.known ? "Change the name" : "Who is this?"}>
             <b style={{ color: inkOf(who.hue) }}>
               <Swap text={label} />
             </b>
+            <Pen size={12} />
           </Who>
           <button type="button" className="when-of" disabled={!m.sound} aria-label={`Play from ${clock(start)}`} onClick={() => seek(start, true)}>
             {clock(start)}
           </button>
         </div>
-        <p className="text selectable">
+        <p className="text selectable" key={other?.lines ? `${other.name}` : "own"} data-tongue={other?.lines ? true : undefined}>
           {m.lines.slice(t.from, t.to).map((l, i) => {
             const at = t.from + i;
-            const hit = words.length > 0 && words.some((w) => l.text.toLowerCase().includes(w.toLowerCase()));
+            if (edits) return <Editable key={at} className={cx("line", at === shown && "shown")} label={`What ${label} said`} value={l.text} onChange={(text) => onLine(at, text)} />;
+            const says = other?.lines?.[at] ?? l.text;
+            const hit = words.length > 0 && words.some((w) => says.toLowerCase().includes(w.toLowerCase()));
             return (
               <span
                 key={at}
@@ -91,20 +112,81 @@ const Go = memo(function Go({ m, t, who, n, same, now, past, query, shown }: GoP
                 data-hit={hit || undefined}
                 className={cx("line", at === now ? "is-now" : (past || (here && at < now)) && "past", at === shown && "shown")}
                 // A click plays from here. Whoever only marks something to copy it is left alone.
+                onDoubleClick={() => !other && !m.work && onEdit(true)}
                 onClick={() => m.sound && !window.getSelection()?.toString() && seek(l.start, true)}
               >
-                {at === now && !words.length ? <Now l={l} /> : words.length ? <Marked text={l.text} words={words} /> : l.text}{" "}
+                {at === now && !words.length ? <Now l={says === l.text ? l : { ...l, text: says }} /> : words.length ? <Marked text={says} words={words} /> : says}{" "}
               </span>
             );
           })}
         </p>
+        <AnimatePresence initial={false}>
+          {other?.lines && other.shows === "both" && (
+            <motion.p className="really-said selectable" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ type: "spring", stiffness: 380, damping: 38, opacity: { duration: 0.18 } }}>
+              {m.lines.slice(t.from, t.to).map((l) => l.text).join(" ")}
+            </motion.p>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );
 });
 
+interface Fixed {
+  from: string;
+  to: string;
+  line: number;
+  /** In how many other places it stands. */
+  more: number;
+}
+/** What follows from it: the same mistake is somewhere else, too, and it would be made again. */
+function Fix({ m, fix, onClose }: { m: Meeting; fix: Fixed; onClose: () => void }) {
+  const { settings, update } = useStore();
+  const [more, setMore] = useState(fix.more);
+  const name = isName(fix.to);
+  const has = knows(settings, fix.to);
+  const everywhere = () =>
+    meetings.replace(m.id, fix.from, fix.to).then((n) => {
+      setMore(0);
+      say(`Corrected in ${n === 1 ? "one more place" : `${n} more places`}`);
+    }, failed);
+  // It is learned at once where somebody wants that, and can be taken back.
+  useEffect(() => {
+    if (settings.dictation.learns && name && !has) update((s) => learn(s, fix.to, fix.from));
+  }, []);
+  const [knew] = useState(has);
+  return (
+    <motion.div className="fixes" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ type: "spring", stiffness: 420, damping: 38, opacity: { duration: 0.16 } }}>
+      <div>
+        <span className="fixes-what">
+          <s>{fix.from}</s> <b>{fix.to}</b>
+        </span>
+        {name && !knew && (has ? (
+          <span className="fixes-knows">
+            <motion.svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <motion.path d="m3.4 8.5 3 3 6.2-6.800" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.28, delay: 0.18 }} />
+            </motion.svg>
+            Learned. It is spelled right from now on.
+            <button type="button" className="link" onClick={() => update((s) => unlearn(s, fix.to))}>
+              Undo
+            </button>
+          </span>
+        ) : (
+          <Button quiet onClick={() => update((s) => learn(s, fix.to, fix.from))}>
+            Remember this name
+          </Button>
+        ))}
+        {more > 0 && <Button onClick={everywhere}>{more === 1 ? "Correct 1 more" : `Correct ${more} more`}</Button>}
+        <button type="button" className="icon" aria-label="Close" onClick={onClose}>
+          <Close size={14} />
+        </button>
+      </div>
+    </motion.div>
+  );
+}
+
 /** `show`: a line somebody was looking for. `more`: the rest is still being written down. */
-export function Words({ m, scroll, query = "", show, more }: { m: Meeting; scroll: RefObject<HTMLDivElement | null>; query?: string; show?: { line: number }; more?: boolean }) {
+export function Words({ m, scroll, query = "", show, more, edits = false, onEdit, tongue = null }: { m: Meeting; scroll: RefObject<HTMLDivElement | null>; query?: string; show?: { line: number }; more?: boolean; edits?: boolean; onEdit?: (on: boolean) => void; tongue?: Tongue | null }) {
   const playing = useCell(player, (p) => p.id === m.id && p.playing);
   const line = useCell(player, (p) => (p.id === m.id && p.playing ? p.line : -1));
   const box = useRef<HTMLDivElement>(null);
@@ -113,6 +195,34 @@ export function Words({ m, scroll, query = "", show, more }: { m: Meeting; scrol
   const all = useMemo(() => turnsOf(m.lines), [m.lines]);
   const cast = useMemo(() => castIn(m), [m.speakers]);
   const place = useMemo(() => new Map(m.speakers.map((s, i) => [s.id, i])), [m.speakers]);
+
+  /** What was put right just now, and in which line. */
+  const [fix, setFix] = useState<Fixed | null>(null);
+  const line_ = useRef<(n: number, text: string) => void>(() => {});
+  line_.current = async (n, text) => {
+    const was = m.lines[n].text;
+    await meetings.line(m.id, n, text).catch(failed);
+    const one = fixIn(was, text);
+    if (!one) return setFix(null);
+    const more = await meetings.places(m.id, one.from).catch(() => 0);
+    setFix(more || isName(one.to) ? { ...one, line: n, more } : null);
+  };
+  const [onLine] = useState(() => (n: number, text: string) => line_.current(n, text));
+  const [turns] = useState(() => (on: boolean) => onEdit?.(on));
+  useEffect(() => {
+    const el = box.current;
+    if (!edits || !el) return;
+    // Somebody clicked a word twice: the cursor goes on where it was.
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !(e.target as HTMLElement).closest?.(".editable, dialog, .sheet") && onEdit?.(false);
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [edits]);
+  // The first of them that is seen, so that those one looks at change at once.
+  const seen = useMemo(() => {
+    const top = scroll.current?.getBoundingClientRect().top ?? 0;
+    const all = [...(box.current?.querySelectorAll(".go") ?? [])];
+    return Math.max(0, all.findIndex((el) => el.getBoundingClientRect().bottom > top));
+  }, [tongue?.name, tongue?.lines, tongue?.shows]);
 
   useEffect(() => {
     if (!show) return;
@@ -146,10 +256,11 @@ export function Words({ m, scroll, query = "", show, more }: { m: Meeting; scrol
   return (
     <div ref={box} className={cx("words", playing && "playing")}>
       {all.map((t, i) => {
+        const fixed = fix && fix.line >= t.from && fix.line < t.to ? fix : null;
         const n = t.speaker === null ? -1 : (place.get(t.speaker) ?? -1);
         return (
+          <Fragment key={t.from}>
           <Go
-            key={t.from}
             m={m}
             t={t}
             who={cast[n] ?? SOMEONE}
@@ -159,7 +270,14 @@ export function Words({ m, scroll, query = "", show, more }: { m: Meeting; scrol
             past={line >= t.to}
             query={query}
             shown={shown !== null && shown >= t.from && shown < t.to ? shown : null}
+            edits={edits}
+            onEdit={turns}
+            onLine={onLine}
+            tongue={tongue}
+            nth={Math.max(0, Math.min(12, i - seen))}
           />
+          <AnimatePresence initial={false}>{fixed && <Fix key={`${fixed.from}${fixed.to}`} m={m} fix={fixed} onClose={() => setFix(null)} />}</AnimatePresence>
+          </Fragment>
         );
       })}
       {more && (

@@ -1,4 +1,4 @@
-// Everybody has a colour of their own, and keeps it: on their picture, at their name, in the sound.
+// Everybody has a colour of their own, and keeps it: on their picture, at their name, in the sound, in every meeting.
 // They are colours of warm light. Red is not among them, because red means that something is being
 // recorded. A voice that has no name yet has no colour either.
 
@@ -40,16 +40,35 @@ export interface Cast {
 
 const sum = (name: string) => [...name.toLowerCase()].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
 
+const called = (name: string) => name.trim().toLowerCase();
+/** The colours that were given out. */
+const given = new Map<string, Hue>();
+/** One that is free. Where to begin depends on the name. */
+function pick(name: string, taken: Set<Hue | undefined>): Hue {
+  const at = sum(name);
+  const free = (list: Hue[], from: number) => list.map((_, i) => list[(from + i) % list.length]).find((h) => !taken.has(h));
+  return free(FIRST, at % FIRST.length) ?? free(ALL, 4) ?? ALL[at % ALL.length];
+}
+/** Who was in which meeting, the oldest first. Those who meet get different colours, as far as there are enough. */
+export function introduce(meetings: string[][]) {
+  const groups = meetings.map((g) => g.filter((x) => x !== "Me" && !/^Speaker \d+$/.test(x)).map(called));
+  for (const name of groups.flat()) {
+    if (given.has(name)) continue;
+    const near = groups.filter((g) => g.includes(name)).flat();
+    given.set(name, pick(name, new Set(near.map((x) => given.get(x)))));
+  }
+}
+
 /** Who is who, in the order they were heard. The same name gets the same colour everywhere, unless
  *  somebody else in the meeting has it already. */
 export function castOf(people: { label: string; known: boolean; me: boolean }[]): Cast[] {
   const taken = new Set<Hue>();
-  const free = (list: Hue[], from: number) => list.map((_, i) => list[(from + i) % list.length]).find((h) => !taken.has(h));
   return people.map(({ label, known, me }) => {
     if (me) return { name: "You", hue: "you", me, known: true };
     if (!known) return { name: label, hue: "someone", me, known };
-    const at = sum(label);
-    const hue = free(FIRST, at % FIRST.length) ?? free(ALL, 4) ?? ALL[at % ALL.length];
+    const own = given.get(called(label));
+    const hue = own && !taken.has(own) ? own : pick(called(label), taken);
+    if (!own) given.set(called(label), hue);
     taken.add(hue);
     return { name: label, hue, me, known };
   });

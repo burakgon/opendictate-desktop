@@ -20,4 +20,4 @@ On a Mac every command is also a URL, for Shortcuts, Raycast and the like: `open
 | --- | --- |
 | `<id>` | `fix`, `formal`, `shorter`, `english`, `bullets`, `explain`, and your own |
 | `[what]` | `start`, `stop`, `pause`, `resume`, `mute`, `unmute`, and `room` to record nothing but the microphone |
-| `[page]` | `meetings`, `dictations`, `settings`, and of the settings `general`, `models`, `dictation`, `commands`, `meeting-settings`, `microphone`, `about` |
+| `[page]` | `home`, `meetings`, `commands`, `words`, `settings`, of the settings `general`, `keys`, `accounts`, `about`, and `models`, `meeting-settings`, `command-settings`, `microphone` for how each kind of work is done |

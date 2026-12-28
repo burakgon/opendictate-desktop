@@ -1,7 +1,7 @@
 // Giving a service its work.
 
 import { api, type Account, type ProviderConfig, type Settings } from "./api";
-import { firstModel, fitModels } from "./catalog";
+import { assign, doing, firstModel, fitModels, SPEECH, type Job } from "./catalog";
 import { useLocal } from "./live";
 import type { Kind } from "./services";
 import { useStore, useUsable } from "./store";
@@ -42,6 +42,24 @@ export function useGive() {
       if (own) s.providers[id] = own;
       give(s);
       // Whatever had nobody to do it is done from now on.
+      fitModels(s, (m) => m.provider === id || usable(m), local);
+    });
+  };
+}
+
+/** The same for one job alone: whoever chooses who tidies up doesn't choose who sums up meetings. */
+export function useGiveOne() {
+  const { settings, update } = useStore();
+  const usable = useUsable();
+  const local = useLocal();
+  return async (id: Account, job: Job, own?: ProviderConfig) => {
+    const give = await (SPEECH.includes(job) ? hearWith : writeWith)(id, own ?? (id === "chatgpt" ? undefined : settings.providers[id]));
+    update((s) => {
+      if (own) s.providers[id] = own;
+      const all = structuredClone(s);
+      give(all);
+      assign(s, job, doing(all, job));
+      if (job === "polish") s.dictation.polish = true;
       fitModels(s, (m) => m.provider === id || usable(m), local);
     });
   };

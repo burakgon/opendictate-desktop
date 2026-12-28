@@ -1,17 +1,21 @@
 /*
- * Night and moon, without any tint, and flat: nothing shines and nothing is embossed. What is chosen is lighter than what
- * isn't. Colour is only where it says something:
- *   warm: who it is
- *   red:  what is being recorded, and what went wrong
- *   blue: what is switched on
+ * Night and moon, without any tint. The window is black, the page lies on it as a sheet that is a little lighter, and
+ * what one takes hold of is glass (glass.css). Colour is only where it says something:
+ *   white: dictating
+ *   blue:  a command, what is selected, what is switched on
+ *   red:   what is being recorded, and what went wrong
+ *   warm:  who it is
  */
 :root {
   color-scheme: dark;
   --ink: 255 255 255;
   --night: #0c0c0c;
   --pane: #141414;
-  --sheet: #1f1f1f;
-  --float: #292929;
+  --sheet: rgb(38 38 38 / 0.76);
+  --sheet-dense: #232323;
+  --float: rgb(52 52 52 / 0.82);
+  /* The window with the settings: it lies above the other one. */
+  --sets: #191919;
   --t1: #ececec;
   --t2: #a3a3a3;
   --t3: #8a8a8a;
@@ -26,14 +30,13 @@
   --card: rgb(255 255 255 / 0.035);
   --well: rgb(255 255 255 / 0.045);
   --edge: rgb(255 255 255 / 0.1);
-  --key: rgb(255 255 255 / 0.085);
-  --key-over: rgb(255 255 255 / 0.13);
-  --push: rgb(255 255 255 / 0.14);
-  --push-over: rgb(255 255 255 / 0.19);
-  --push-text: #ededed;
-  --s2: 0 12px 32px rgb(0 0 0 / 0.42), 0 2px 8px rgb(0 0 0 / 0.24);
-  --s3: 0 24px 72px rgb(0 0 0 / 0.55);
-  --veil: rgb(0 0 0 / 0.5);
+  --box: inset 0 0 0 1px rgb(255 255 255 / 0.05);
+  --s2: 0 14px 40px rgb(0 0 0 / 0.5), 0 3px 10px rgb(0 0 0 / 0.3);
+  --s3: 0 30px 90px rgb(0 0 0 / 0.64), 0 8px 24px rgb(0 0 0 / 0.36);
+  --veil: rgb(0 0 0 / 0.42);
+  --cap-top: #3e3e3e;
+  --cap-low: #292929;
+  --cap-side: #161616;
   --you: #f2f2f2;
   --someone: #b4b4b4;
   --coral: #fe9b8d;
@@ -45,50 +48,51 @@
   --cream: #f1e4c3;
   --mauve: #b49ac0;
   --red: #ff6b66;
-  --bad: rgb(255 95 91 / 0.16);
-  --bad-over: rgb(255 95 91 / 0.24);
-  --bad-text: #ffa9a5;
+  --bad: rgb(255 95 91 / 0.17);
+  --bad-over: rgb(255 95 91 / 0.25);
+  --bad-text: #ffaca8;
   --live: var(--red);
   --lit: #5a93f2;
   --lit-text: #88b3fa;
-  --lit-mark: rgb(108 158 255 / 0.3);
-  --focus: rgb(255 255 255 / 0.6);
+  --lit-mark: rgb(108 158 255 / 0.32);
+  --focus: rgb(255 255 255 / 0.62);
   --out: cubic-bezier(0.2, 0.8, 0.2, 1);
   /* The fonts of Windows and Linux know fewer weights: src/styles/systems.css. */
   --book: 450;
-  --medium: 510;
-  --semi: 590;
-  --bold: 640;
+  --medium: 500;
+  --semi: 600;
+  --bold: 650;
 }
 :root[data-theme="light"] {
   color-scheme: light;
   --ink: 0 0 0;
-  --night: #dedede;
+  --night: #dcdcdc;
   --pane: #f0f0f0;
-  --sheet: #f8f8f8;
-  --float: #fbfbfb;
+  --sheet: rgb(250 250 250 / 0.8);
+  --sheet-dense: #f7f7f7;
+  --float: rgb(254 254 254 / 0.88);
+  --sets: #ededed;
   --t1: #1f1f1f;
   --t2: #535353;
   --t3: #636363;
   --strong: #000;
   --side: #333;
-  --read: #333;
-  --waits: #6a6a6a;
-  --faint: #a2a2a2;
-  --hair: rgb(0 0 0 / 0.075);
+  --read: #313131;
+  --waits: #6e6e6e;
+  --faint: #a6a6a6;
+  --hair: rgb(0 0 0 / 0.08);
   --hover: rgb(0 0 0 / 0.04);
   --on: rgb(0 0 0 / 0.075);
   --card: rgb(255 255 255 / 0.55);
-  --well: rgb(0 0 0 / 0.04);
+  --well: rgb(0 0 0 / 0.045);
   --edge: rgb(0 0 0 / 0.1);
-  --key: rgb(0 0 0 / 0.065);
-  --key-over: rgb(0 0 0 / 0.1);
-  --push: #333;
-  --push-over: #414141;
-  --push-text: #fafafa;
-  --s2: 0 12px 32px rgb(0 0 0 / 0.16), 0 2px 8px rgb(0 0 0 / 0.07);
-  --s3: 0 24px 72px rgb(0 0 0 / 0.24);
-  --veil: rgb(60 60 60 / 0.24);
+  --box: inset 0 0 0 1px rgb(0 0 0 / 0.045);
+  --s2: 0 14px 40px rgb(0 0 0 / 0.18), 0 3px 10px rgb(0 0 0 / 0.09);
+  --s3: 0 30px 90px rgb(0 0 0 / 0.28), 0 8px 24px rgb(0 0 0 / 0.12);
+  --veil: rgb(60 60 60 / 0.2);
+  --cap-top: #fdfdfd;
+  --cap-low: #ededed;
+  --cap-side: #bcbcbc;
   --you: #3a3a3a;
   --someone: #636363;
   --coral: #963a2e;
@@ -100,16 +104,16 @@
   --cream: #625832;
   --mauve: #654c74;
   --red: #c22a26;
-  --bad: rgb(214 48 44 / 0.11);
-  --bad-over: rgb(214 48 44 / 0.18);
+  --bad: rgb(214 48 44 / 0.12);
+  --bad-over: rgb(214 48 44 / 0.19);
   --bad-text: #971a16;
   --live: #a01c18;
   --lit: #3a7be8;
   --lit-text: #1c55b2;
-  --lit-mark: rgb(60 126 240 / 0.2);
+  --lit-mark: rgb(60 126 240 / 0.22);
   --focus: rgb(0 0 0 / 0.6);
 }
 @media (prefers-contrast: more) {
-  :root { --t2: #c9c9c9; --t3: #bcbcbc; --waits: #bcbcbc; --hair: rgb(255 255 255 / 0.22); --edge: rgb(255 255 255 / 0.3); --card: rgb(255 255 255 / 0.06); --focus: #fff; }
+  :root { --t2: #c9c9c9; --t3: #bcbcbc; --waits: #bcbcbc; --hair: rgb(255 255 255 / 0.22); --edge: rgb(255 255 255 / 0.3); --focus: #fff; }
   :root[data-theme="light"] { --t2: #333; --t3: #3f3f3f; --waits: #444; --hair: rgb(0 0 0 / 0.26); --edge: rgb(0 0 0 / 0.36); --focus: #000; }
 }

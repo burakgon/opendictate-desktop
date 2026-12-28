@@ -3,13 +3,13 @@ import { api, errorText, type LocalModel, type LocalTask, type ModelInfo, type M
 import { assign, doing, levelOf, localNote, modelName, setLevel, size, suggestions, type Job } from "../lib/catalog";
 import { isEnter } from "../lib/keys";
 import { useChatGpt, useLocal } from "../lib/live";
-import { useNav } from "../lib/nav";
+import { openHow } from "../lib/how";
 import { computer } from "../lib/platform";
 import { serviceOf } from "../lib/services";
 import { useStore, useUsable } from "../lib/store";
 import { Segments } from "./controls";
 import { Search, Tick, UpDown } from "./icons";
-import { Mark } from "./logos";
+import { makerOf, Mark } from "./logos";
 import { full, Moon } from "./Moon";
 import { Swap } from "./parts";
 import { cx, Popover } from "./ui";
@@ -23,6 +23,8 @@ export function useModelName(): (job: Job, model: ModelRef) => string {
   return (job, { provider, model }) => (!provider ? (job === "meeting_text" ? "Nobody" : "") : provider === "local" ? (local.find(model)?.name ?? model) : modelName(job, provider, model));
 }
 
+/** With which step it is chosen (src/pages/how). */
+export const STEP: Record<Job, string> = { dictation: "writes", polish: "tidies", command: "does", meeting_speech: "writes", meeting_text: "sums" };
 export const taskOf = (job: Job): LocalTask | null => (job === "dictation" ? "dictation" : job === "meeting_speech" ? "meetings" : null);
 
 /** Chooses a model for a job. One that isn't on this computer yet is downloaded first; what does
@@ -39,7 +41,7 @@ export function useChoose(): (job: Job, model: ModelRef) => void {
 }
 
 /** Whose model it is. */
-const Whose = ({ id }: { id: ProviderId }) => (id === "local" ? <Moon size={14} rows={5} goal={full()} dark={0} /> : <Mark of={id} size={14} />);
+export const Whose = ({ id }: { id: string }) => (id === "local" ? <Moon size={14} rows={5} goal={full()} dark={0} /> : <Mark of={id} size={14} />);
 
 /** Who does a job: a model, where it runs, and how much it thinks. `only`: of this service. */
 export function ModelPicker({ jobs, label, only }: { jobs: Job[]; label: string; only?: ProviderId }) {
@@ -56,7 +58,7 @@ export function ModelPicker({ jobs, label, only }: { jobs: Job[]; label: string;
       className="models"
       button={(props) => (
         <button type="button" className={cx("pick", props["aria-expanded"] && "on")} aria-haspopup="menu" aria-label={[`${label}: ${name || "nothing chosen"}`, thinking && `thinking: ${thinking}`].filter(Boolean).join(", ")} {...props}>
-          {value.provider && !only && <Whose id={value.provider} />}
+          {value.provider && !only && <Whose id={makerOf(value)} />}
           <Swap text={name || "Choose…"} />
           {thinking && (
             <small>
@@ -114,22 +116,15 @@ function useLists(able: ProviderId[], speech: boolean) {
   return { of: (id: ProviderId) => seen.get(keyOf(id)), problems };
 }
 
-function Models({ job, value, only, choose, close }: { job: Job; value: ModelRef; only?: ProviderId; choose: (m: ModelRef) => void; close: () => void }) {
+/** Everything there is to choose from for a job. `only`: of this service. */
+export function useChoices(job: Job, query: string, only?: ProviderId) {
   const { providers, settings } = useStore();
-  const { go } = useNav();
   const usable = useUsable();
   const local = useLocal();
+  const value = doing(settings, job);
   const speech = !!taskOf(job);
   const able = providers.filter((p) => (speech ? p.stt !== "none" : p.llm) && (only ? p.id === only : p.id === "local" || usable({ provider: p.id }))).map((p) => p.id);
   const lists = useLists(able, speech);
-  const [query, setQuery] = useState("");
-  const list = useRef<HTMLDivElement>(null);
-  const field = useRef<HTMLInputElement>(null);
-  // Once it is where it belongs: a field that takes the focus before would scroll the page.
-  useEffect(() => {
-    field.current?.focus({ preventScroll: true });
-  }, []);
-
   const words = query.trim().toLowerCase();
   const fits = (...texts: string[]) => !words || texts.some((t) => t.toLowerCase().includes(words));
   const groups = able.map((id) => {
@@ -148,6 +143,19 @@ function Models({ job, value, only, choose, close }: { job: Job; value: ModelRef
   // A model none of the lists knows can still be named.
   const typed = words && !exact ? able.filter((id) => id !== "local" && id !== "chatgpt") : [];
   const spoken = (job === "meeting_speech" && settings.meetings.language) || settings.dictation.language;
+
+  return { value, speech, words, able, groups, here, typed, spoken, problems: lists.problems, more: (id: ProviderId) => (lists.of(id)?.length ?? 0) > suggestions(job, id).length };
+}
+
+function Models({ job, value, only, choose, close }: { job: Job; value: ModelRef; only?: ProviderId; choose: (m: ModelRef) => void; close: () => void }) {
+  const [query, setQuery] = useState("");
+  const { speech, words, able, groups, here, typed, spoken, problems } = useChoices(job, query, only);
+  const list = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  // Once it is where it belongs: a field that takes the focus before would scroll the page.
+  useEffect(() => {
+    field.current?.focus({ preventScroll: true });
+  }, []);
 
   const row = (provider: ProviderId | "", id: string, name: string, note?: ReactNode, extra?: string) => {
     const on = value.provider === provider && value.model === id;
@@ -193,7 +201,7 @@ function Models({ job, value, only, choose, close }: { job: Job; value: ModelRef
       {groups.map(
         ({ id, rows }) =>
           id !== "local" &&
-          (rows.length > 0 || lists.problems[id]) && (
+          (rows.length > 0 || problems[id]) && (
             <div key={id}>
               {!only && (
                 <p className="group-of">
@@ -201,7 +209,7 @@ function Models({ job, value, only, choose, close }: { job: Job; value: ModelRef
                 </p>
               )}
               {rows.map((r) => row(id, r.id, r.name, r.note))}
-              {lists.problems[id] && <p className="nothing">Its other models can’t be listed: {lists.problems[id]}</p>}
+              {problems[id] && <p className="nothing">Its other models can’t be listed: {problems[id]}</p>}
             </div>
           ),
       )}
@@ -221,7 +229,7 @@ function Models({ job, value, only, choose, close }: { job: Job; value: ModelRef
             role="menuitem"
             onClick={() => {
               close();
-              go({ page: "settings", tab: "models", find: speech ? "speech" : "services" });
+              openHow(job === "command" ? "commands" : taskOf(job) === "dictation" || job === "polish" ? "home" : "meetings", { step: STEP[job] });
             }}
           >
             Connect another service…
@@ -233,11 +241,11 @@ function Models({ job, value, only, choose, close }: { job: Job; value: ModelRef
 }
 
 /** What there is to say about a model of this computer, for somebody who speaks `spoken`. */
-function aboutLocal(m: LocalModel, spoken: string): string {
+export function aboutLocal(m: LocalModel, spoken: string, best?: LocalModel): string {
   if (m.state === "coming") return `On its way, ${percent(m)} of ${size(m.size)}`;
   if (m.state === "trying") return "Being tried out";
   const strange = spoken && spoken !== "auto" && !m.languages.includes(spoken);
-  return strange ? "Doesn’t know the language you speak" : localNote(m);
+  return strange ? "Doesn’t know the language you speak" : localNote(m, best);
 }
 export const percent = (m: LocalModel) => `${Math.floor((m.done / m.size) * 100)}%`;
 
@@ -245,14 +253,14 @@ export const percent = (m: LocalModel) => `${Math.floor((m.done / m.size) * 100)
 // How much a model thinks
 // ---------------------------------------------------------------------------------------------
 
-const LEVELS: { value: Reasoning; name: string; hint: string }[] = [
+export const LEVELS: { value: Reasoning; name: string; hint: string }[] = [
   { value: "off", name: "None", hint: "Answers at once" },
   { value: "low", name: "Low", hint: "Thinks briefly" },
   { value: "medium", name: "Medium", hint: "Takes its time" },
   { value: "high", name: "High", hint: "Takes longest, uses most" },
   { value: "default", name: "Auto", hint: "As the model likes" },
 ];
-const called = (level: Reasoning) => (level === "off" ? "No thinking" : LEVELS.find((l) => l.value === level)!.name);
+export const called = (level: Reasoning) => (level === "off" ? "No thinking" : LEVELS.find((l) => l.value === level)!.name);
 
 /** OpenDictate can tell the models of these three how much to think. Those of the others decide by
  *  themselves. */

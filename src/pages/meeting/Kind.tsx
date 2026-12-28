@@ -4,12 +4,11 @@ import { Down, Tick } from "../../components/icons";
 import { Swap } from "../../components/parts";
 import { cx, MenuItem, MenuLine, Popover } from "../../components/ui";
 import { api, meetings, type Meeting, type Template } from "../../lib/api";
-import { useNav } from "../../lib/nav";
+import { openHow } from "../../lib/how";
 import { failed } from "../../lib/say";
 import { useTemplates } from "../../lib/store";
 
 export function Kind({ m }: { m: Meeting }) {
-  const { go } = useNav();
   const all = useTemplates();
   const now = all.find((t) => t.id === m.summary?.template);
   if (!m.summary || !all.length) return null;
@@ -44,7 +43,7 @@ export function Kind({ m }: { m: Meeting }) {
                 </button>
               ))}
             <MenuLine />
-            <MenuItem icon={<span className="ticks" />} onClick={() => (close(), go({ page: "settings", tab: "meetings", find: "templates" }))}>
+            <MenuItem icon={<span className="ticks" />} onClick={() => (close(), openHow("meetings", { step: "summary", find: "templates", from: document.querySelector<HTMLElement>(".kind") ?? undefined }))}>
               Add your own…
             </MenuItem>
           </>

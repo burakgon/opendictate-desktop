@@ -1,17 +1,20 @@
 //! Meetings and the rest of the app: what the window can ask for, and what is said when nobody is
 //! looking at it.
 
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 use super::{
-    across, import,
+    across, export, import,
     store::{Hit, Kind, Trouble},
     summary::{Summary, Template},
-    trouble, Brief, Meetings, News, Now, View, Why,
+    trouble, Brief, Gone, How, Meetings, News, Now, View, Why,
 };
 use crate::{
     engine::{Act, Engine, Notice},
@@ -300,6 +303,36 @@ pub async fn meeting_delete(meetings: Shared<'_>, id: String) -> R<()> {
     meetings.delete(&id).await.map_err(say)
 }
 
+/// Those that were deleted and can still be brought back.
+#[tauri::command]
+pub fn meetings_deleted(meetings: Shared) -> Vec<Gone> {
+    meetings.deleted()
+}
+
+#[tauri::command]
+pub fn meeting_restore(meetings: Shared, id: String) -> R<()> {
+    meetings.restore(&id).map_err(say)
+}
+
+/// Deletes one of them for good, or all.
+#[tauri::command]
+pub async fn meeting_forget(meetings: Shared<'_>, id: Option<String>) -> R<()> {
+    let m = meetings.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || m.forget(id.as_deref())).await.map_err(say)?.map_err(say)
+}
+
+/// What a line of the transcript says.
+#[tauri::command]
+pub fn meeting_line(meetings: Shared, id: String, line: usize, text: String) -> R<()> {
+    meetings.set_line(&id, line, &text).map_err(say)
+}
+
+/// Every line in another language.
+#[tauri::command]
+pub async fn meeting_translate(meetings: Shared<'_>, id: String, language: String) -> R<Vec<String>> {
+    meetings.translate(&id, &language).await.map_err(say)
+}
+
 #[tauri::command]
 pub fn meeting_rename(meetings: Shared, id: String, title: String) -> R<()> {
     meetings.rename(&id, &title).map_err(say)
@@ -382,17 +415,39 @@ pub fn meeting_copy(engine: State<'_, Arc<Engine>>, meetings: Shared, id: String
     done.map_err(say)
 }
 
-/// Asks where to save a meeting as a Markdown file. Returns the path, or nothing if the user
-/// thought better of it.
+/// The kinds of sound files this computer can write.
 #[tauri::command]
-pub async fn meeting_save(app: AppHandle, meetings: Shared<'_>, id: String) -> R<Option<String>> {
-    let (name, (markdown, _)) = (meetings.file_name(&id).map_err(say)?, meetings.documents(&id, true).map_err(say)?);
+pub fn meeting_kinds() -> Vec<&'static str> {
+    export::sounds().into_iter().map(export::End::ext).collect()
+}
+
+/// Asks where to save one or more meetings, and does. Returns the path of the first file and how many there are, or
+/// nothing if the user thought better of it.
+#[tauri::command]
+pub async fn meetings_save_as(app: AppHandle, meetings: Shared<'_>, ids: Vec<String>, how: How) -> R<Option<(String, usize)>> {
     let (chosen, choice) = tokio::sync::oneshot::channel();
-    app.dialog().file().set_file_name(name).add_filter("Markdown", &["md"]).save_file(move |p| drop(chosen.send(p)));
+    let one = match &ids[..] {
+        [] => return Ok(None),
+        [id] => {
+            let end = how.end.ext();
+            let name = meetings.file_name(id, how.end).map_err(say)?;
+            app.dialog().file().set_file_name(name).add_filter(end.to_uppercase(), &[end]).save_file(move |p| drop(chosen.send(p)));
+            Some(id.clone())
+        }
+        _ => {
+            app.dialog().file().pick_folder(move |p| drop(chosen.send(p)));
+            None
+        }
+    };
     let Some(path) = choice.await.ok().flatten() else { return Ok(None) };
     let path = path.into_path().map_err(say)?;
-    std::fs::write(&path, markdown).map_err(say)?;
-    Ok(Some(path.display().to_string()))
+    let m = meetings.inner().clone();
+    let done = tauri::async_runtime::spawn_blocking(move || match one {
+        Some(id) => m.save_as(&id, &how, &path).map(|()| vec![path]),
+        None => m.save_all(&ids, &how, &path),
+    });
+    let paths = done.await.map_err(say)?.map_err(say)?;
+    Ok(paths.first().map(|p| (p.display().to_string(), paths.len())))
 }
 
 #[tauri::command]
@@ -416,20 +471,25 @@ pub async fn meeting_sound(meetings: Shared<'_>, id: String) -> R<tauri::ipc::Re
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// Reads a recording from a file, or asks for one. Returns the new meeting's id.
+/// Asks for recordings on this computer.
 #[tauri::command]
-pub async fn meeting_import(app: AppHandle, meetings: Shared<'_>, path: Option<String>) -> R<Option<String>> {
-    let path = match path {
-        Some(p) => std::path::PathBuf::from(p),
-        None => {
-            let (chosen, choice) = tokio::sync::oneshot::channel();
-            app.dialog().file().add_filter("Recordings", import::EXTENSIONS).pick_file(move |p| drop(chosen.send(p)));
-            let Some(path) = choice.await.ok().flatten() else { return Ok(None) };
-            path.into_path().map_err(say)?
-        }
-    };
+pub async fn meetings_choose(app: AppHandle) -> R<Vec<String>> {
+    let (chosen, choice) = tokio::sync::oneshot::channel();
+    app.dialog().file().add_filter("Recordings", import::EXTENSIONS).pick_files(move |p| drop(chosen.send(p)));
+    let paths = choice.await.ok().flatten().unwrap_or_default();
+    paths.into_iter().map(|p| Ok(p.into_path().map_err(say)?.display().to_string())).collect()
+}
+
+/// Writes down recordings that were made with something else. Returns the ids of the new meetings.
+#[tauri::command]
+pub async fn meetings_take(meetings: Shared<'_>, paths: Vec<PathBuf>) -> R<Vec<String>> {
     let m = meetings.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || m.import(&path)).await.map_err(say)?.map(Some).map_err(say)
+    let fits = |p: &PathBuf| p.is_file() && p.extension().is_some_and(|e| import::EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)));
+    let paths: Vec<PathBuf> = paths.into_iter().filter(fits).collect();
+    if paths.is_empty() {
+        return Err(problem("OpenDictate can’t read this. Save it as M4A, MP3 or WAV first.", None));
+    }
+    tauri::async_runtime::spawn_blocking(move || m.take(paths)).await.map_err(say)?.map_err(say)
 }
 
 #[tauri::command]

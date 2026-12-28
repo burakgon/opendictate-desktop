@@ -34,8 +34,8 @@ const ROOM: isize = 24;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-struct Range {
-    start: isize,
+pub(super) struct Range {
+    pub(super) start: isize,
     long: isize,
 }
 
@@ -60,7 +60,7 @@ fn is_line(r: &CGRect) -> bool {
 }
 
 /// What the user types into.
-fn focused() -> Option<Cf> {
+pub(super) fn focused() -> Option<Cf> {
     // SAFETY: the elements are ours, and `Cf` releases them.
     let of = |element: ffi::AXUIElementRef| unsafe {
         let element = Cf(element);
@@ -77,7 +77,7 @@ fn focused() -> Option<Cf> {
     Some(found)
 }
 
-fn cursor(field: &Cf) -> Option<Range> {
+pub(super) fn cursor(field: &Cf) -> Option<Range> {
     value(&copy_attribute(field.0, "AXSelectedTextRange")?, ffi::kAXValueTypeCFRange)
 }
 
@@ -183,7 +183,7 @@ fn bounds(field: &Cf, start: isize, long: isize) -> Option<CGRect> {
     value(&about(field, "AXBoundsForRange", start, long)?, ffi::kAXValueTypeCGRect).filter(is_line)
 }
 
-fn string(field: &Cf, start: isize, long: isize) -> Option<String> {
+pub(super) fn string(field: &Cf, start: isize, long: isize) -> Option<String> {
     let found = about(field, "AXStringForRange", start, long)?;
     // SAFETY: a CFString is an NSString, and it is looked at before it is one.
     unsafe { (ffi::CFGetTypeID(found.0) == ffi::CFStringGetTypeID()).then(|| (*found.0.cast::<NSString>()).to_string()) }

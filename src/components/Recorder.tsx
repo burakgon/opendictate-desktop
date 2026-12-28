@@ -1,11 +1,11 @@
 import { motion } from "motion/react";
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { asTrouble, meetings, type Trouble } from "../lib/api";
-import { useBriefs, useNow } from "../lib/live";
+import { useNow } from "../lib/live";
 import { quick } from "../lib/move";
 import { useNav } from "../lib/nav";
 import { computer, keys } from "../lib/platform";
-import { say } from "../lib/say";
+import { taking } from "./Takes";
 import { Fix } from "./Fix";
 import { Swap, Tells } from "./parts";
 import { Button, cx, Dialog } from "./ui";
@@ -23,7 +23,6 @@ const Ctx = createContext<Recording | null>(null);
 
 export function RecordingProvider({ children }: { children: ReactNode }) {
   const { go } = useNav();
-  const last = useBriefs();
   const [busy, setBusy] = useState(false);
   const [trouble, setTrouble] = useState<Trouble | null>(null);
 
@@ -43,8 +42,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
     record: () => attempt(() => meetings.start()),
     stop: () => attempt(() => meetings.stop()),
     open: async () => {
-      if (last) say("Choose a file. Long recordings take a moment to open.");
-      await attempt(() => meetings.import(null));
+      taking.set(true);
     },
     busy,
   };
@@ -62,7 +60,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
               </Button>
               {trouble.fix && (
                 <span className="does" onClick={() => setTrouble(null)}>
-                  <Fix trouble={trouble} primary />
+                  <Fix trouble={trouble} primary away />
                 </span>
               )}
             </>

@@ -36,7 +36,7 @@ export function Cover({ b, size = 38, opens, part }: { b: Brief; size?: number; 
   const works = b.state === "transcribing" || b.state === "summarizing";
   const plays = p.id === b.id && p.playing;
   const big = size > 60;
-  const rows = big ? 15 : 9;
+  const rows = big ? 15 : size < 24 ? 7 : 9;
   // Turning from red into the colours of the people may take its time. Opening one from the list may
   // not.
   const fresh = useRef(false);
@@ -66,7 +66,7 @@ export function Cover({ b, size = 38, opens, part }: { b: Brief; size?: number; 
   }, [is, secs, plays, still, works, loads, big, rows, day]);
   return (
     <Moon
-      tile
+      tile={size > 20}
       size={size}
       rows={rows}
       goal={goal}

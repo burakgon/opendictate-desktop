@@ -1,9 +1,9 @@
 import { motion } from "motion/react";
-import { useEffect, useState, type ReactNode } from "react";
-import { arrows, Toggle } from "../../components/controls";
-import { Keys, Mic, Tick, Typing } from "../../components/icons";
+import { useEffect, useRef, useState } from "react";
+import { arrows, Slide } from "../../components/controls";
+import { Tick } from "../../components/icons";
 import { Button, cx } from "../../components/ui";
-import { api, type Theme } from "../../lib/api";
+import { api, type OverlayPosition, type Theme } from "../../lib/api";
 import { fitModels } from "../../lib/catalog";
 import { askAtLogin, atLogin, useLocal } from "../../lib/live";
 import { quick } from "../../lib/move";
@@ -11,20 +11,23 @@ import { isLinux, isMac, trayName } from "../../lib/platform";
 import { failed, say } from "../../lib/say";
 import { useStore, useUsable } from "../../lib/store";
 import { setTheme } from "../../lib/theme";
-import { useWorld, type PageOf } from "./parts";
+import { Unfolds, useWorld, type PageOf, type World } from "./parts";
+import { Work } from "./Work";
 
 /** A window in small. */
 const Mini = ({ look }: { look: "dark" | "light" }) => (
   <span className={cx("mini", look)}>
-    <i className="mini-side">
-      <i />
-      <i />
-      <i />
-    </i>
-    <i className="mini-pane">
-      <i />
-      <i />
-      <i />
+    <i className="mini-win">
+      <i className="mini-side">
+        <i />
+        <i />
+        <i />
+      </i>
+      <i className="mini-pane">
+        <i />
+        <i />
+        <i />
+      </i>
     </i>
   </span>
 );
@@ -62,23 +65,6 @@ function Looks() {
       ))}
     </div>
   );
-}
-
-function AtLogin() {
-  const on = atLogin.use();
-  useEffect(() => {
-    askAtLogin();
-    addEventListener("focus", askAtLogin);
-    return () => removeEventListener("focus", askAtLogin);
-  }, []);
-  const set = (v: boolean) => {
-    atLogin.set(v);
-    api.setAtLogin(v).catch((e) => {
-      atLogin.set(!v);
-      failed(e);
-    });
-  };
-  return <Toggle name="Open at login" hint="In the background, ready for you to speak." on={!!on} disabled={on === null} set={set} />;
 }
 
 /** Without an icon there is no other way out. */
@@ -158,64 +144,196 @@ function Reset() {
     }
   };
   return (
-    <Button quiet className="reset" onClick={reset}>
-      Reset all settings…
-    </Button>
+    <Button onClick={reset}>Reset…</Button>
   );
 }
 
-const glyph = (icon: ReactNode) => <span className="glyph">{icon}</span>;
+/** What the system allows, in one line. What is missing is listed. */
+function Permissions() {
+  const { system } = useWorld();
+  const env = system?.environment;
+  if (!env) return null;
+  const all = isMac
+    ? [
+        { id: "microphone", name: "Microphone", ok: env.microphone === "granted", hint: env.microphone === "undetermined" ? "macOS asks the first time you speak." : "So it can hear you.", does: <MacPermission what="microphone" /> },
+        {
+          id: "typing",
+          name: "Typing in other apps",
+          ok: env.accessibility,
+          hint: "Under Accessibility. If it is switched on and still doesn’t work, macOS has kept an old entry: remove OpenDictate from the list with the minus button, and allow it again.",
+          does: <MacPermission what="accessibility" />,
+        },
+      ]
+    : [
+        { id: "keys", name: "Shortcuts with a single key", ok: env.input_access, hint: "Such as Right Ctrl.", does: <LinuxPermission ok={env.input_access} /> },
+        { id: "typing", name: "Typing in other apps", ok: env.uinput_access && !!system.injection_ok, hint: (!system.injection_ok && system.injection_error) || "So your words appear where your cursor is.", does: <LinuxPermission ok={env.uinput_access && !!system.injection_ok} /> },
+      ];
+  const missing = all.filter((p) => !p.ok);
+  return (
+    <>
+      <div className="line-of">
+        <span className="says">
+          <b>Permissions</b>
+        </span>
+        <div className="does">{missing.length ? <span className="wrong">{missing.length === 1 ? "One is missing" : `${missing.length} are missing`}</span> : <Fine>All allowed</Fine>}</div>
+      </div>
+      <Unfolds open={missing.length > 0}>
+        <div className="missing">
+          {missing.map((p) => (
+            <div key={p.id} className="line-of">
+              <span className="says">
+                <b>{p.name}</b>
+                <span className="p">{p.hint}</span>
+              </span>
+              <div className="does">{p.does}</div>
+            </div>
+          ))}
+        </div>
+      </Unfolds>
+    </>
+  );
+}
+
+/** Whether it opens by itself is known to the system, not to the settings. */
+function useAtLogin() {
+  const on = atLogin.use();
+  useEffect(() => {
+    askAtLogin();
+    addEventListener("focus", askAtLogin);
+    return () => removeEventListener("focus", askAtLogin);
+  }, []);
+  return on;
+}
+function AtLogin() {
+  const on = useAtLogin();
+  const set = (v: boolean) => {
+    atLogin.set(v);
+    api.setAtLogin(v).catch((e) => {
+      atLogin.set(!v);
+      failed(e);
+    });
+  };
+  return (
+    <button type="button" role="switch" aria-checked={!!on} disabled={on === null} className="line-of turn" onClick={() => set(!on)}>
+      <span className="says">
+        <b>Open at login</b>
+      </span>
+      <span className={cx("switch", on && "on")}>
+        <i />
+      </span>
+    </button>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// While somebody speaks
+// ---------------------------------------------------------------------------------------------
+
+const overlay = (w: World) => w.system?.environment.overlay_available ?? true;
+const strip = (w: World): OverlayPosition | "no" => (w.settings.general.show_overlay && overlay(w) ? w.settings.general.overlay_position : "no");
+const PLACES: { value: OverlayPosition | "no"; name: string }[] = [
+  { value: "bottom", name: "At the bottom" },
+  { value: "top", name: "At the top" },
+  { value: "no", name: "Hidden" },
+];
+function Places() {
+  const w = useWorld();
+  const now = strip(w);
+  if (!overlay(w))
+    return (
+      <div className="line-of">
+        <span className="says">
+          <b>Nothing is shown while you dictate</b>
+          <span className="p">Your desktop can’t keep a small window above the others without taking the keyboard away from them. There are sounds{w.settings.general.show_tray_icon ? ", and the icon in the system tray" : ""}.</span>
+        </span>
+      </div>
+    );
+  return (
+    <div className="looks" role="radiogroup" aria-label="Where it is shown that OpenDictate listens" onKeyDown={arrows}>
+      {PLACES.map((l) => (
+        <button
+          key={l.value}
+          type="button"
+          role="radio"
+          aria-checked={now === l.value}
+          tabIndex={now === l.value ? 0 : -1}
+          className={cx(now === l.value && "on")}
+          onClick={() =>
+            w.update((s) => {
+              s.general.show_overlay = l.value !== "no";
+              if (l.value !== "no") s.general.overlay_position = l.value;
+            })
+          }
+        >
+          <span className={cx("shows screen", l.value)}>
+            <i />
+            {now === l.value && <motion.span layoutId="place" className="picked" transition={quick} />}
+          </span>
+          {l.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** How loud the sounds are. All the way down there are none. */
+function Sounds() {
+  const { settings, update } = useWorld();
+  const { sounds, sound_volume } = settings.audio;
+  const value = sounds ? Math.round(sound_volume * 100) : 0;
+  const wait = useRef<number | undefined>(undefined);
+  const set = (v: number) => {
+    update((s) => {
+      s.audio.sounds = v > 0;
+      if (v) s.audio.sound_volume = v / 100;
+    });
+    // To be heard once it is saved.
+    window.clearTimeout(wait.current);
+    if (v) wait.current = window.setTimeout(() => api.playSound("start"), 500);
+  };
+  return <Slide label="Sounds" value={value} shown={value ? `${value}%` : "Off"} set={set} />;
+}
+
 
 export const General: PageOf = {
   tab: "general",
   cards: [
+    { rows: { work: { below: () => <Work /> } } },
     { title: "Appearance", rows: { theme: { title: "Appearance", below: () => <Looks />, words: "theme dark light mode night day automatic system" } } },
+    {
+      title: "While you dictate",
+      rows: {
+        strip: { title: "Where the moon appears", below: () => <Places />, words: "overlay strip position window top bottom pop-up moon" },
+        sounds: { name: "Sounds", control: () => <Sounds />, words: "volume beep quiet mute" },
+      },
+    },
     {
       rows: {
         login: { title: "Open at login", below: () => <AtLogin />, words: "autostart startup boot background" },
-        hidden: {
-          name: "Start without this window",
-          hint: "Open OpenDictate a second time to see it.",
-          on: ({ settings: s }) => s.general.start_hidden,
-          turn: ({ update }, v) => update((s) => void (s.general.start_hidden = v)),
-          words: "minimized background hidden",
-        },
         tray: {
           name: `Show in the ${trayName}`,
-          hint: ({ settings: s }) => (s.general.show_tray_icon ? "The icon turns red while you’re recording." : `To get back to this window, ${isMac ? "open OpenDictate from Spotlight or the Finder" : "start OpenDictate again"}. While a meeting is recorded, the icon is there anyway.`),
+          hint: ({ settings: s }) => !s.general.show_tray_icon && `To get back to this window, ${isMac ? "open OpenDictate from Spotlight or the Finder" : "start OpenDictate again"}. While a meeting is recorded, the icon is there anyway.`,
           on: ({ settings: s }) => s.general.show_tray_icon,
           turn: ({ update }, v) => update((s) => void (s.general.show_tray_icon = v)),
           below: ({ settings: s }) => !isMac && !s.general.show_tray_icon && <Quits />,
           words: "menu bar tray icon quit",
         },
+        permissions: { title: "Permissions", when: () => isMac || isLinux, below: () => <Permissions />, words: "permission privacy accessibility microphone input group uinput typing" },
       },
     },
+  ],
+  rare: [
     {
-      title: "Permissions",
       rows: {
-        hearing: {
-          name: isMac ? "Microphone" : "Shortcuts with a single key",
-          before: glyph(isMac ? <Mic /> : <Keys />),
-          when: () => isMac || isLinux,
-          hint: ({ system }) => (isLinux ? "Such as Right Ctrl." : system?.environment.microphone === "undetermined" ? "macOS asks the first time you speak." : "So it can hear you."),
-          control: ({ system }) => (isMac ? <MacPermission what="microphone" /> : system && <LinuxPermission ok={system.environment.input_access} />),
-          words: "permission privacy input group",
+        hidden: {
+          name: "Start without a window",
+          why: "Open OpenDictate a second time to see it.",
+          on: ({ settings: s }) => s.general.start_hidden,
+          turn: ({ update }, v) => update((s) => void (s.general.start_hidden = v)),
+          words: "minimized background hidden",
         },
-        typing: {
-          name: "Typing in other apps",
-          before: glyph(<Typing />),
-          when: () => isMac || isLinux,
-          hint: ({ system }) => {
-            if (isLinux) return (!system?.injection_ok && system?.injection_error) || "So your words appear where your cursor is.";
-            return system?.environment.accessibility
-              ? "So your words appear where your cursor is."
-              : "Under Accessibility. If it is switched on and still doesn’t work, macOS has kept an old entry: remove OpenDictate from the list with the minus button, and allow it again.";
-          },
-          control: ({ system }) => (isMac ? <MacPermission what="accessibility" /> : system && <LinuxPermission ok={system.environment.uinput_access && system.injection_ok} />),
-          words: "permission accessibility uinput",
-        },
+        reset: { name: "Reset all settings", control: () => <Reset />, words: "reset defaults start over" },
       },
     },
-    { bare: true, rows: { reset: { title: "Reset all settings", below: () => <Reset />, words: "reset defaults start over" } } },
   ],
 };

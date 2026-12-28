@@ -96,6 +96,9 @@ src-tauri/src/
   bin/opendictate-engine.rs   the program that runs them
   audio.rs             the microphone, resampling, silence, WAV
   output.rs            the clipboard, reading the selection, pressing keys
+  active_app.rs        which app has the focus
+  apps.rs              what an app is called, its icon, and whether it is for e-mail or for chatting
+  corrections.rs       whether a word was put right after it was typed (macos/corrections.rs looks)
   ear.rs, words.rs     what the strip shows: how loud it is, and which word became which
   hotkeys/             evdev, XDG portal, native shortcuts, macOS event tap
   macos/               strip, window, pasteboard, keys, permissions, the computer's sound

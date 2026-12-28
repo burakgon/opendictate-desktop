@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import { Safe } from "./components/Safe";
 import type { Theme } from "./lib/api";
+import { glaze } from "./lib/glass";
 import { watchLeaving } from "./lib/leaving";
 import { follow } from "./lib/live";
 import { isMac, os, twelve } from "./lib/platform";
@@ -34,6 +35,7 @@ const pretend = import.meta.env.DEV && !("__TAURI_INTERNALS__" in window) ? impo
 pretend.then(() => {
   follow();
   watchLeaving();
+  glaze();
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <Safe className="pane" whole>

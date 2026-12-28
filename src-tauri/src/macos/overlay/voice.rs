@@ -256,6 +256,8 @@ pub struct Scene {
     pub reach: f32,
     /// How far the voice has come loose from the moon.
     pub apart: f32,
+    /// 1: it runs to the left, -1: to the right.
+    pub side: f32,
     pub columns: Vec<Column>,
     /// Which of the columns belong together: the voice, or a word.
     pub strips: Vec<(usize, usize)>,
@@ -280,6 +282,10 @@ pub struct Voice {
     pub x: Spring,
     /// 1: the moon is at the right end, 0: at the left one.
     seat: Spring,
+    /// What is said is read from right to left. So the moon is at the left end, and the voice runs to the
+    /// right. 1 or -1, and in between it turns round.
+    turned: bool,
+    side: Spring,
     y: Spring,
     phase: Spring,
     tick: Spring,
@@ -353,6 +359,8 @@ impl Voice {
             h: Spring::new(H, 260.0, 1.0),
             x: Spring::new(0.0, 190.0, 0.95),
             seat: Spring::new(1.0, 170.0, 0.95),
+            turned: false,
+            side: Spring::new(1.0, 170.0, 1.0),
             y: Spring::new(42.0, 150.0, 0.74),
             phase: Spring::new(1.0, 26.0, 1.0),
             tick: Spring::new(0.0, 260.0, 1.0),
@@ -519,10 +527,28 @@ impl Voice {
         self.seen.jump(1.0);
         self.broken.to = 0.0;
         self.tick.to = 0.0;
-        if fresh {
-            self.seat.jump(1.0);
+        self.sits(fresh);
+    }
+
+    /// Whether what is said is read from right to left. It stays so for the next time.
+    pub fn turn(&mut self, left: bool) {
+        if self.turned != left {
+            self.turned = left;
+            self.sits(false);
         }
-        self.seat.to = 1.0;
+    }
+
+    pub fn turned(&self) -> bool {
+        self.turned
+    }
+
+    /// The moon goes to the end where it listens and writes.
+    fn sits(&mut self, now: bool) {
+        (self.seat.to, self.side.to) = if self.turned { (0.0, -1.0) } else { (1.0, 1.0) };
+        if now || self.calm {
+            self.seat.jump(self.seat.to);
+            self.side.jump(self.side.to);
+        }
     }
 
     /// Nobody talks any more. What was said is written down. Or it is written down once more, or
@@ -537,10 +563,7 @@ impl Voice {
             self.w.to = H;
         }
         self.comes();
-        if fresh {
-            self.seat.jump(1.0);
-        }
-        self.seat.to = 1.0;
+        self.sits(fresh);
         self.h.to = H;
         self.seen.to = 1.0;
         self.broken.to = 0.0;
@@ -615,6 +638,8 @@ impl Voice {
             (self.small, self.lines) = (true, (line + 1).min(MOST));
             self.open.to = 1.0;
         }
+        // Words that are read from right to left never come here.
+        self.turn(false);
         self.quickly = quick;
         self.pulled = 0.0;
         self.read = self.t + 0.7;
@@ -774,6 +799,7 @@ impl Voice {
             &mut self.born,
             &mut self.y,
             &mut self.seat,
+            &mut self.side,
             &mut self.broken,
             &mut self.seen,
             &mut self.face,
@@ -959,12 +985,14 @@ impl Voice {
             _ => 1.0,
         };
         let dim = 1.0 - self.seen.x.clamp(0.0, 1.0);
+        let side = if self.side.x < 0.0 { -1.0 } else { 1.0 };
+        let round = self.side.x.abs().min(1.0);
         // A place at `dx`, at that height in the strip, with its own light and its own voice if it has
         // one.
-        let seen = |dx: f32, gone: f32| 1.0 - (1.0 - gone) * (1.0 - dim) * soft(dx / 5.0);
+        let seen = |dx: f32, gone: f32| 1.0 - (1.0 - gone) * (1.0 - dim) * round * soft(dx / 5.0);
         let put = |dx: f32, along: f32, gone: f32, set: f32| {
             let h = heard(dx);
-            Column { x: moon - dx, along, gone: seen(dx, gone), set, level: h.level, hiss: h.hiss, bright: lights(1.0 - (dx - near) / span), ..Default::default() }
+            Column { x: moon - dx * side, along, gone: seen(dx, gone), set, level: h.level, hiss: h.hiss, bright: lights(1.0 - (dx - near) / span), ..Default::default() }
         };
         let sets = |dx: f32, line: usize| match d {
             Doing::Listen | Doing::Write | Doing::Done => 0.0,
@@ -1122,5 +1150,6 @@ impl Voice {
         out.deep = if live { 0.35 } else { mix(0.35, 0.1, k) };
         out.reach = long;
         out.apart = self.apart;
+        out.side = side;
     }
 }
