@@ -855,7 +855,7 @@ mod tests {
         let icons = [f.0.join("icons")];
         let themes = themes(Some("Mine".into()), &icons);
         assert_eq!(themes[..3], ["Mine", "Theirs", "hicolor"]);
-        let file = |name: &str| icon_file(name, &icons, &themes).map(|p| p.strip_prefix(&f.0).unwrap().to_str().unwrap().to_string());
+        let file = |name: &str| icon_file(name, &icons, &themes).map(|p| p.strip_prefix(&f.0).unwrap().to_str().unwrap().replace('\\', "/"));
         assert_eq!(file("a").as_deref(), Some("icons/hicolor/128x128/apps/a.png"));
         assert_eq!(file("b.png").as_deref(), Some("icons/hicolor/32x32@2/apps/b.png"));
         assert_eq!(file("c").as_deref(), Some("icons/Theirs/apps/48/c.svg"));
