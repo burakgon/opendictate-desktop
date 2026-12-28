@@ -12,7 +12,7 @@ pub mod capture;
 pub mod commands;
 mod echo;
 pub mod export;
-mod flac;
+pub(crate) mod flac;
 pub mod import;
 #[cfg(test)]
 mod rehearsal;
@@ -24,6 +24,7 @@ pub mod summary;
 #[cfg(test)]
 mod tests;
 pub mod transcribe;
+pub mod translate;
 
 use std::{
     collections::HashMap,
@@ -138,6 +139,30 @@ pub struct Brief {
     /// Who speaks when, see [`Transcript::print`], and how loud it is there, see [`sound::keep`].
     pub voices: String,
     pub levels: String,
+    /// How far it is written down, 0 to 1. Nothing while it waits for others.
+    pub part: Option<f32>,
+}
+
+/// A meeting that was deleted, and for how many days it can still be brought back.
+#[derive(Debug, Clone, Serialize)]
+pub struct Gone {
+    pub brief: Brief,
+    pub days: u64,
+}
+
+/// What goes into the files somebody saves meetings as.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct How {
+    pub end: export::End,
+    pub parts: export::Parts,
+    /// The transcript in this language, if it was translated.
+    pub language: Option<String>,
+}
+impl How {
+    fn is_sound(&self) -> bool {
+        use export::End;
+        matches!(self.end, End::Wav | End::Mp3 | End::Flac | End::M4a)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -206,6 +231,8 @@ pub struct Meetings {
     notebook: Notebook,
     /// Questions that are being answered.
     asking: AtomicUsize,
+    /// Files are read and written down one after the other.
+    queue: tokio::sync::Semaphore,
 }
 
 /// Is counted for as long as it lives.
@@ -226,6 +253,9 @@ impl Drop for Counted<'_> {
 
 /// Nobody meets for longer; somebody forgot about it.
 const LONGEST: f32 = 8.0 * 3600.0;
+/// So long a deleted meeting can be brought back.
+const DAYS: u64 = 30;
+const DAY: u64 = 24 * 3600 * 1000;
 /// Recordings shorter than this without a word in them were started by mistake.
 const MISTAKE: f32 = 10.0;
 
@@ -242,6 +272,7 @@ impl Meetings {
             next: AtomicU64::new(1),
             notebook: Notebook::default(),
             asking: AtomicUsize::new(0),
+            queue: tokio::sync::Semaphore::new(1),
         })
     }
 
@@ -414,7 +445,9 @@ impl Meetings {
     /// Ends the recording and forgets it.
     pub async fn discard(self: &Arc<Self>) -> Option<String> {
         let id = self.stop().await?;
-        let _ = self.delete(&id).await;
+        self.lay_down(&id);
+        let _ = self.store.remove(&id);
+        self.tell(News::Changed(id.clone()));
         Some(id)
     }
 
@@ -840,37 +873,7 @@ impl Meetings {
     /// Goes on with whatever was interrupted when the app ended. Call once, at the start.
     pub fn recover(self: &Arc<Self>) {
         for m in self.store.all() {
-            let (this, id, dir) = (self.clone(), m.id.clone(), self.store.dir(&m.id));
-            let length = m.kind.tracks().iter().map(|t| t.len(&dir)).min().unwrap_or(0);
-            let written = !matches!(m.state, State::Ready | State::Failed) && !self.store.transcript(&id).lines.is_empty();
-            if m.state == State::Ready {
-                // Nothing had been changed yet, or it was already what it had been before.
-                self.store.let_go(&id);
-            }
-            match m.state {
-                State::Transcribing if unread(&m) => self.read_again(m),
-                State::Recording | State::Transcribing if length > 0 => {
-                    log::info!("meeting {id}: going on with it");
-                    // A recording that ended by itself may be shorter than its files.
-                    let length = if m.state == State::Transcribing { length.min(samples(m.secs) as u64) } else { length };
-                    self.resume(&id, length);
-                }
-                // It was being written down once more, and there is nothing left to go on with.
-                State::Transcribing | State::Failed if self.store.is_aside(&id) => {
-                    let closed = || Trouble { text: "OpenDictate was closed in the middle of it.".into(), ..Default::default() };
-                    self.go_back(&id, &m.trouble.unwrap_or_else(closed));
-                }
-                State::Recording | State::Transcribing | State::Summarizing if written => {
-                    self.employ(&id.clone(), Doing::Writing, async move { drop(this.sum_up(&id).await) });
-                }
-                State::Recording | State::Transcribing | State::Summarizing => {
-                    let _ = self.store.remove(&id);
-                }
-                State::Ready if length > 0 => {
-                    tauri::async_runtime::spawn(async move { this.keep_sound(&id).await });
-                }
-                State::Ready | State::Failed => {}
-            }
+            self.go_on(m);
         }
         let older = self.clone();
         tauri::async_runtime::spawn_blocking(move || older.draw_older());
@@ -884,8 +887,51 @@ impl Meetings {
         });
     }
 
+    /// Takes up the work on a meeting where it was interrupted.
+    fn go_on(self: &Arc<Self>, m: Meeting) {
+        let (this, id, dir) = (self.clone(), m.id.clone(), self.store.dir(&m.id));
+        let length = m.kind.tracks().iter().map(|t| t.len(&dir)).min().unwrap_or(0);
+        let written = !matches!(m.state, State::Ready | State::Failed) && !self.store.transcript(&id).lines.is_empty();
+        if m.state == State::Ready {
+            // Nothing had been changed yet, or it was already what it had been before.
+            self.store.let_go(&id);
+        }
+        match m.state {
+            State::Transcribing if unread(&m) => self.read_again(m),
+            State::Recording | State::Transcribing if length > 0 => {
+                log::info!("meeting {id}: going on with it");
+                // A recording that ended by itself may be shorter than its files.
+                let length = if m.state == State::Transcribing { length.min(samples(m.secs) as u64) } else { length };
+                self.resume(&id, length);
+            }
+            // It was being written down once more, and there is nothing left to go on with.
+            State::Transcribing | State::Failed if self.store.is_aside(&id) => {
+                let closed = || Trouble { text: "OpenDictate was closed in the middle of it.".into(), ..Default::default() };
+                self.go_back(&id, &m.trouble.unwrap_or_else(closed));
+            }
+            State::Recording | State::Transcribing | State::Summarizing if written => {
+                self.employ(&id.clone(), Doing::Writing, async move { drop(this.sum_up(&id).await) });
+            }
+            State::Recording | State::Transcribing | State::Summarizing => {
+                let _ = self.store.remove(&id);
+            }
+            State::Ready if length > 0 => {
+                tauri::async_runtime::spawn(async move { this.keep_sound(&id).await });
+            }
+            State::Ready | State::Failed => {}
+        }
+    }
+
     /// Writes down a recording that is over.
     fn resume(self: &Arc<Self>, id: &str, length: u64) {
+        self.begin(id, length);
+        let (this, key) = (self.clone(), id.to_string());
+        self.employ(id, Doing::Transcribing, async move { this.accompany(&key, None, watch::channel(Some(length)).1).await });
+        self.tell(News::Changed(id.into()));
+    }
+
+    /// The recording is there. Now it can be written down.
+    fn begin(&self, id: &str, length: u64) {
         // If nothing was made out the last time, another model may do better.
         let _ = self.store.rewrite(id, |t| {
             if t.lines.is_empty() {
@@ -896,18 +942,21 @@ impl Meetings {
             m.secs = secs(length as usize);
             (m.state, m.trouble, m.source) = (State::Transcribing, None, None);
         });
-        let (this, key) = (self.clone(), id.to_string());
-        self.employ(id, Doing::Transcribing, async move { this.accompany(&key, None, watch::channel(Some(length)).1).await });
-        self.tell(News::Changed(id.into()));
     }
 
-    /// Deletes sounds that have been kept long enough.
+    /// Deletes meetings that were deleted a while ago for good, and sounds that have been kept long enough.
     fn sweep(&self, now: u64) {
+        if let Err(e) = self.store.forget(|m| m.deleted + DAYS * DAY <= now) {
+            log::warn!("{e:#}");
+        }
         let Some(days) = self.settings.read().meetings.keep_audio_days else { return };
-        let age = u64::from(days) * 24 * 3600 * 1000;
-        for m in self.store.all() {
+        let old = |m: &Meeting| {
             let since = if m.added > 0 { m.added } else { m.started };
-            if m.state == State::Ready && since + (m.secs * 1000.0) as u64 + age < now {
+            m.state == State::Ready && since + (m.secs * 1000.0) as u64 + u64::from(days) * DAY < now
+        };
+        self.store.drop_deleted_sound(old);
+        for m in self.store.all() {
+            if old(&m) {
                 if let Some(path) = self.store.sound(&m.id) {
                     log::info!("meeting {}: deleting the sound", m.id);
                     let _ = std::fs::remove_file(path);
@@ -921,8 +970,9 @@ impl Meetings {
     // What the user does with a meeting
     // -----------------------------------------------------------------------------------------
 
-    pub fn list(&self) -> Vec<Brief> {
-        let brief = |m: Meeting| Brief {
+    fn brief(m: Meeting, part: Option<f32>) -> Brief {
+        Brief {
+            part,
             open: m.summary.as_ref().map_or(0, |s| s.actions.iter().filter(|a| !a.done).count()),
             overview: m.summary.map(|s| s.overview).unwrap_or_default(),
             trouble: m.trouble.is_some(),
@@ -935,8 +985,36 @@ impl Meetings {
             people: m.people,
             levels: sound::coarser(&m.levels, m.voices.len()),
             voices: m.voices,
-        };
-        self.store.all().into_iter().map(brief).collect()
+        }
+    }
+
+    pub fn list(&self) -> Vec<Brief> {
+        let work = self.work.lock();
+        // Before its sound is read, it waits for others.
+        let part = |m: &Meeting| (m.state == State::Transcribing && m.secs > 0.0).then(|| work.get(&m.id).and_then(|w| w.progress.done).unwrap_or(0.0));
+        self.store.all().into_iter().map(|m| (part(&m), m)).map(|(part, m)| Self::brief(m, part)).collect()
+    }
+
+    /// Those that can still be brought back.
+    pub fn deleted(&self) -> Vec<Gone> {
+        let now = now_ms();
+        let days = |m: &Meeting| (m.deleted + DAYS * DAY).saturating_sub(now).div_ceil(DAY).max(1);
+        self.store.deleted().into_iter().map(|m| Gone { days: days(&m), brief: Self::brief(m, None) }).collect()
+    }
+
+    pub fn restore(self: &Arc<Self>, id: &str) -> Result<()> {
+        let m = self.store.restore(id)?;
+        // What was being done when it was deleted is done now.
+        self.go_on(m);
+        self.tell(News::Changed(id.into()));
+        Ok(())
+    }
+
+    /// Deletes one of them for good, or all.
+    pub fn forget(&self, id: Option<&str>) -> Result<()> {
+        self.store.forget(|m| id.is_none_or(|id| m.id == id))?;
+        self.tell(News::Changed(id.unwrap_or_default().into()));
+        Ok(())
     }
 
     pub fn view(&self, id: &str) -> Result<View> {
@@ -967,12 +1045,23 @@ impl Meetings {
         if self.session.lock().as_ref().is_some_and(|s| s.id == id) {
             self.stop().await;
         }
+        self.lay_down(id);
+        if let Err(e) = self.store.discard(id, now_ms()) {
+            // It is still there, and so is what was to be done for it.
+            if let Ok(m) = self.store.get(id) {
+                self.go_on(m);
+            }
+            return Err(e);
+        }
+        self.tell(News::Changed(id.into()));
+        Ok(())
+    }
+
+    /// Nobody works on it any more.
+    fn lay_down(&self, id: &str) {
         if let Some(w) = self.work.lock().remove(id) {
             w.task.abort();
         }
-        self.store.remove(id)?;
-        self.tell(News::Changed(id.into()));
-        Ok(())
     }
 
     pub fn delete_sound(&self, id: &str) -> Result<()> {
@@ -1152,6 +1241,43 @@ impl Meetings {
             }
         })?;
         self.edit(id, |_| ())
+    }
+
+    /// What a line of the transcript says. Without a word in it, it stays as it was.
+    pub fn set_line(&self, id: &str, line: usize, text: &str) -> Result<()> {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        self.store.rewrite(id, |t| match t.lines.get_mut(line) {
+            Some(l) if !text.is_empty() => l.text = text,
+            _ => {}
+        })?;
+        self.edit(id, |_| ())
+    }
+
+    /// Every line of the transcript in another language. What was translated once is kept.
+    pub async fn translate(&self, id: &str, language: &str) -> Result<Vec<String>> {
+        let _asking = Counted::among(&self.asking);
+        let (settings, t) = (self.settings(), self.store.transcript(id));
+        self.store.get(id)?;
+        let texts: Vec<String> = t.lines.iter().map(|l| l.text.clone()).collect();
+        let mut known = self.store.translations(id);
+        let labels = t.labels();
+        let who = |l: &Line| l.speaker.and_then(|s| t.person(s)).and_then(|p| labels.get(&p.id).cloned()).unwrap_or_default();
+        let missing: Vec<(String, String)> = known.of(language, &texts).iter().zip(&t.lines).filter(|(k, _)| k.is_none()).map(|(_, l)| (who(l), l.text.clone())).collect();
+        if !missing.is_empty() {
+            if settings.meetings.llm.is_nobody() {
+                return Err(translate::nobody());
+            }
+            let found = Mutex::new(Vec::new());
+            let translator = translate::Translator { llm: &self.llm, providers: &settings.providers, model: &settings.meetings.llm };
+            let done = translator
+                .translate(language, &missing, |part, texts| found.lock().extend(part.iter().map(|(_, own)| own.clone()).zip(texts.iter().cloned())))
+                .await;
+            // What came before something went wrong has been paid for.
+            known.languages.entry(language.into()).or_default().extend(found.into_inner());
+            let _ = self.store.keep_translations(id, &known).inspect_err(|e| log::warn!("meeting {id}: {e:#}"));
+            done?;
+        }
+        Ok(known.of(language, &texts).into_iter().zip(texts).map(|(k, own)| k.unwrap_or(own)).collect())
     }
 
     /// In how many places of the transcript and the record a word stands.
@@ -1339,17 +1465,27 @@ impl Meetings {
         })
     }
 
-    /// Brings in a recording made with something else. Takes a while.
-    pub fn import(self: &Arc<Self>, path: &Path) -> Result<String> {
-        let (title, started) = import::about(path);
-        self.take_in(Meeting { started, title, source: Some(path.into()), ..Default::default() }, |out| import::read(path, out))
+    /// Brings in recordings made with something else. They are written down one after the other.
+    pub fn take(self: &Arc<Self>, paths: Vec<PathBuf>) -> Result<Vec<String>> {
+        let add = |path: PathBuf| {
+            let (title, started) = import::about(&path);
+            let m = self.store.add(Meeting { kind: Kind::File, state: State::Transcribing, started, title, source: Some(path), ..Default::default() })?;
+            let id = m.id.clone();
+            self.read_again(m);
+            Ok(id)
+        };
+        paths.into_iter().map(add).collect()
     }
 
     /// `source` writes the sound as 16 kHz samples to the function it gets.
+    #[cfg(test)]
     fn take_in(self: &Arc<Self>, meeting: Meeting, source: impl FnOnce(import::Out) -> Result<()>) -> Result<String> {
         let id = self.store.add(Meeting { kind: Kind::File, state: State::Transcribing, ..meeting })?.id;
         match self.read_sound(&id, source) {
-            Ok(()) => Ok(id),
+            Ok(length) => {
+                self.resume(&id, length);
+                Ok(id)
+            }
             Err(e) => {
                 let _ = self.store.remove(&id);
                 Err(e)
@@ -1357,7 +1493,8 @@ impl Meetings {
         }
     }
 
-    fn read_sound(self: &Arc<Self>, id: &str, source: impl FnOnce(import::Out) -> Result<()>) -> Result<()> {
+    /// Returns its length.
+    fn read_sound(&self, id: &str, source: impl FnOnce(import::Out) -> Result<()>) -> Result<u64> {
         let mut length = 0;
         let mut file = std::io::BufWriter::new(files::private(&Track::Mic.path(&self.store.dir(id)))?);
         source(&mut |pcm: &[f32]| {
@@ -1368,14 +1505,13 @@ impl Meetings {
         if length < samples(1.0) {
             bail!("There is no sound in this file.");
         }
-        self.resume(id, length as u64);
-        Ok(())
+        Ok(length as u64)
     }
 
-    /// OpenDictate ended while it was still reading a file. What is there of it would pass for
-    /// the whole, so it begins again.
+    /// Reads the file a meeting is made from, when it is its turn, and writes it down. Should OpenDictate end meanwhile, it
+    /// begins again: what is there of it would pass for the whole.
     fn read_again(self: &Arc<Self>, m: Meeting) {
-        log::info!("meeting {}: reading the file again", m.id);
+        log::info!("meeting {}: waits to be read", m.id);
         let _ = self.store.change(&m.id, |m| (m.state, m.trouble) = (State::Transcribing, None));
         let (this, id) = (self.clone(), m.id.clone());
         let read = move || {
@@ -1387,9 +1523,17 @@ impl Meetings {
         };
         let (this, key) = (self.clone(), id.clone());
         self.employ(&id, Doing::Transcribing, async move {
-            if let Err(e) = tokio::task::spawn_blocking(read).await.map_err(Into::into).and_then(|r| r) {
-                log::error!("meeting {key}: {e:#}");
-                this.leave(&key, State::Failed, trouble(&e));
+            let _turn = this.queue.acquire().await;
+            match tokio::task::spawn_blocking(read).await.map_err(Into::into).and_then(|r| r) {
+                Ok(length) => {
+                    this.begin(&key, length);
+                    this.tell(News::Changed(key.clone()));
+                    this.clone().accompany(&key, None, watch::channel(Some(length)).1).await;
+                }
+                Err(e) => {
+                    log::error!("meeting {key}: {e:#}");
+                    this.leave(&key, State::Failed, trouble(&e));
+                }
             }
         });
         self.tell(News::Changed(id));
@@ -1400,6 +1544,7 @@ impl Meetings {
     // -----------------------------------------------------------------------------------------
 
     fn document<R>(&self, m: &Meeting, t: &Transcript, everything: bool, f: impl FnOnce(&Document) -> R) -> R {
+        let me = self.settings.read().meetings.my_name.trim().to_string();
         f(&Document {
             title: if m.title.is_empty() { "Meeting" } else { &m.title },
             started: m.started,
@@ -1408,7 +1553,59 @@ impl Meetings {
             notes: if everything { &m.notes } else { "" },
             transcript: everything.then_some(t),
             people: t.people().iter().map(|p| p.label()).collect(),
+            me: &me,
+            translated: None,
         })
+    }
+
+    /// A meeting as a file, except for its sound.
+    pub fn file(&self, id: &str, how: &How) -> Result<Vec<u8>> {
+        let (m, t) = (self.store.get(id)?, self.store.transcript(id));
+        let texts: Vec<String> = t.lines.iter().map(|l| l.text.clone()).collect();
+        let translated: Option<Vec<String>> = how.language.as_ref().map(|language| {
+            // Lines that were changed since then are in their own language.
+            self.store.translations(id).of(language, &texts).into_iter().zip(&texts).map(|(k, own)| k.unwrap_or_else(|| own.clone())).collect()
+        });
+        let me = self.settings.read().meetings.my_name.trim().to_string();
+        Document {
+            title: if m.title.is_empty() { "Meeting" } else { &m.title },
+            started: m.started,
+            secs: m.secs,
+            summary: m.summary.as_ref(),
+            notes: &m.notes,
+            transcript: Some(&t),
+            people: t.people().iter().map(|p| p.label()).collect(),
+            me: &me,
+            translated: translated.as_deref(),
+        }
+        .file(how.end, how.parts)
+    }
+
+    /// Writes a meeting to `path`.
+    pub fn save_as(&self, id: &str, how: &How, path: &Path) -> Result<()> {
+        if how.is_sound() {
+            let sound = self.store.sound(id).ok_or_else(|| anyhow!("The sound of this meeting was deleted."))?;
+            return export::sound(&sound, path, how.end);
+        }
+        Ok(files::write_shared(path, &self.file(id, how)?)?)
+    }
+
+    /// Writes several meetings to a folder, and returns their paths.
+    pub fn save_all(&self, ids: &[String], how: &How, folder: &Path) -> Result<Vec<PathBuf>> {
+        let mut out = vec![];
+        for id in ids {
+            // One without its sound doesn't keep the others from being saved.
+            if how.is_sound() && self.store.sound(id).is_none() {
+                continue;
+            }
+            let path = free_path(folder, &self.file_name(id, how.end)?);
+            self.save_as(id, how, &path)?;
+            out.push(path);
+        }
+        if out.is_empty() {
+            bail!("The sound of these meetings was deleted.");
+        }
+        Ok(out)
     }
 
     /// The record as Markdown and HTML; with `everything` also the notes and the transcript.
@@ -1424,9 +1621,9 @@ impl Meetings {
         Ok(self.document(&bare, &t, true, |d| d.markdown()))
     }
 
-    pub fn file_name(&self, id: &str) -> Result<String> {
+    pub fn file_name(&self, id: &str, end: export::End) -> Result<String> {
         let m = self.store.get(id)?;
-        Ok(export::file_name(if m.title.is_empty() { "Meeting" } else { &m.title }, m.started) + ".md")
+        Ok(export::file_name(if m.title.is_empty() { "Meeting" } else { &m.title }, m.started) + "." + end.ext())
     }
 
     /// Keeps the Markdown file up to date, if the user wants one. `new`: there is a new record,
@@ -1442,7 +1639,7 @@ impl Meetings {
             let ours = |p: &&PathBuf| std::fs::read(p).is_ok_and(|text| files::digest(&text) == m.file_digest);
             let path = match m.file.as_ref().filter(ours) {
                 Some(p) => p.clone(),
-                None if new => free_path(Path::new(&folder), &self.file_name(id)?),
+                None if new => free_path(Path::new(&folder), &self.file_name(id, export::End::Md)?),
                 None => return Ok(()),
             };
             let (markdown, _) = self.documents(id, true)?;

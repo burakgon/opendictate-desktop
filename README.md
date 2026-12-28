@@ -35,8 +35,10 @@ Tap <kbd>Right ⌘</kbd>, speak, and tap it again. A second or so later your wor
 
 - **In every app.** Mail, chat, editor or terminal: the text is simply pasted, and what was on your clipboard comes back afterwards.
 - **Tidied up, if you like.** Punctuation is added, "um"s and false starts are left out, and "new paragraph", "as a list" or "scratch that" is done instead of written.
-- **With your words.** Names and terms you use a lot are spelled the way you wrote them down.
-- **Never lost.** If writing it down fails, the recording is kept and can be tried again.
+- **You see it coming.** The words appear in the strip while you speak, if you have a speech model on your computer.
+- **Right for where you type.** Proper in an e-mail, relaxed in a chat, and as you like it in any other app.
+- **With your words.** Names and terms you use a lot are spelled the way you wrote them down. Correct a name once, and it is remembered.
+- **Never lost.** If writing it down fails, the recording is kept and can be tried again. You can also go back to an older dictation, hear it, and have it written by another model.
 
 ## Commands
 
@@ -79,8 +81,8 @@ Press **Record meeting**. There is nothing to choose: OpenDictate finds out by i
 - **No bot joins the call.** Zoom, Meet, Teams or a browser tab: your microphone is recorded, and whatever your computer plays. Around a table, one microphone is enough.
 - **Every point leads to where it was said.** Click the time next to it to read the passage, and to hear it.
 - **Every voice has a colour.** Give it its name once, and it is right everywhere.
-- **Ask your meetings.** Press <kbd>⌘</kbd><kbd>K</kbd> (<kbd>Ctrl</kbd>+<kbd>K</kbd>): "What did we decide about the price, and when?" The answer comes from all of them, and says where it was said.
-- **Yours to change.** Click a sentence to edit it, and tick off what is done. Nothing you changed is overwritten without asking.
+- **Ask your meetings.** On the page *Meetings*: "What did we decide about the price, and when?" The answer comes from all of them, and says where it was said.
+- **Yours to change.** Click a sentence to edit it, correct what was misheard, and tick off what is done. Nothing you changed is overwritten without asking.
 
 <details>
 <summary><b>More about meetings</b></summary>
@@ -89,9 +91,10 @@ Press **Record meeting**. There is nothing to choose: OpenDictate finds out by i
 - **The summary is written in two passes.** The second one compares the first with the transcript and corrects what is wrong, missing, or more certain than it was in the meeting. A point for which the model can't name a passage says so.
 - **It suits the meeting.** OpenDictate recognises a stand-up, a one-on-one, a client call, an interview or a talk, and says so below the title, where you can change it. You can add types of your own.
 - **Voices** are told apart and stay the same person from the first minute to the last. If colleagues sit next to you during a call, say so in the menu of the meeting, and they are told apart too. If the others also come out of your loudspeakers and back into the microphone, that echo is recognised and left out.
-- **A recording you already have,** sound or video, can be opened with the **+** above the list.
-- **Any language.** The summary can be in another one than the meeting.
-- **Share it.** Copy a summary, save it as Markdown, or let OpenDictate keep a folder of Markdown files up to date, for Obsidian and the like.
+- **Recordings you already have,** sound or video, can be dropped anywhere on the window, as many as you like.
+- **Any language.** The summary can be in another one than the meeting, and the transcript can be translated, line by line.
+- **Share it.** Copy a summary, save it as PDF, Word, text, Markdown or subtitles, save the sound, or let OpenDictate keep a folder of Markdown files up to date, for Obsidian and the like.
+- **Deleted by mistake?** Deleted meetings can be brought back for 30 days.
 - **If something goes wrong:** when the connection drops, the recording goes on and the rest is caught up on later. When the computer crashes, the recording is still there the next time OpenDictate starts.
 
 </details>
@@ -128,7 +131,7 @@ You choose where speech becomes text. **On your computer** it is free, private, 
 
 - Sound and text go to the services you chose, and to nobody else. There is no telemetry.
 - With a speech model on your computer, the sound doesn't leave it at all.
-- Meetings, dictations, settings and keys are files on your computer that only you can read. The sound of a meeting is deleted after 30 days, or whenever you say.
+- Meetings, dictations, settings and keys are files on your computer that only you can read. The sound of a meeting is deleted after 30 days, that of a dictation after 7, or whenever you say.
 - What passes through the clipboard is marked so that clipboard managers don't keep it.
 - Once a day OpenDictate looks on GitHub whether there is a new version, and installs it if it carries the right signature. You can turn that off.
 

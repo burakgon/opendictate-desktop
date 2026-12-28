@@ -435,6 +435,31 @@ fn time_format() -> String {
     String::from_utf16_lossy(&format[..length.max(0) as usize])
 }
 
+/// Whether people print on US Letter here, and not on A4.
+pub fn letter_paper() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        // What replaces it came with macOS 14.
+        #[allow(deprecated)]
+        let country = objc2_foundation::NSLocale::currentLocale().countryCode().map(|c| c.to_string());
+        matches!(country.as_deref(), Some("US" | "CA"))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Globalization::{GetLocaleInfoEx, LOCALE_IPAPERSIZE};
+        let mut size = [0u16; 8];
+        // SAFETY: the buffer is as long as it says. Without a name it is about the user's own settings.
+        let length = unsafe { GetLocaleInfoEx(std::ptr::null(), LOCALE_IPAPERSIZE, size.as_mut_ptr(), size.len() as i32) };
+        // The number of a paper size: 9 would be A4.
+        length == 2 && size[0] == u16::from(b'1')
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let name = ["LC_ALL", "LC_PAPER", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|name| !name.is_empty()));
+        name.and_then(|n| country(&n)).is_some_and(|c| c.ends_with("-US") || c.ends_with("-CA"))
+    }
+}
+
 /// Whether the hours in `h:mm tt` go up to twelve. What is in quotation marks is only text: `HH 'h' mm`.
 #[cfg(any(not(target_os = "linux"), test))]
 fn to_twelve(format: &str) -> bool {

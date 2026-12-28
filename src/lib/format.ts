@@ -11,6 +11,7 @@ const THIS_YEAR = as({ weekday: "short", day: "numeric", month: "short" });
 const OTHER_YEAR = as({ day: "numeric", month: "short", year: "numeric" });
 const LONG = as({ weekday: "short", day: "numeric", month: "long" });
 const LONG_YEAR = as({ day: "numeric", month: "long", year: "numeric" });
+const SOME_DAY = as({ day: "numeric", month: "long" });
 const TIME = as({ hour: "numeric", minute: "2-digit" }, twelve ? "en-US" : "en-GB");
 
 function midnight(ms: number): number {
@@ -25,6 +26,18 @@ export function day(ms: number, now = Date.now()): string {
   if (ago === 1) return "Yesterday";
   if (ago > 1 && ago < 7) return WEEKDAY.format(d);
   return d.getFullYear() === new Date(now).getFullYear() ? THIS_YEAR.format(d).replace(",", "") : OTHER_YEAR.format(d);
+}
+
+/** When something has to be done. The day somebody named moves closer: "today", "Friday". What is further away stays as it
+ *  was said, unless that was a long sentence. */
+export function until(date: string | null, said: string | null, now = Date.now()): string {
+  if (!date) return said ?? "";
+  const d = new Date(`${date}T12:00`);
+  const days = Math.round((midnight(d.getTime()) - midnight(now)) / DAY);
+  if (days === 0) return "today";
+  if (Math.abs(days) === 1) return days > 0 ? "tomorrow" : "yesterday";
+  if (days > 1 && days < 7) return WEEKDAY.format(d);
+  return days > 0 && said && said.length < 17 ? said : (Math.abs(days) < 300 ? SOME_DAY : OTHER_YEAR).format(d);
 }
 
 /** For a page about that day: "Mon 14 December", "14 December 2025". */

@@ -280,7 +280,7 @@ impl Light {
                 [far, close, s.apart, if s.small { 6.1 } else { 7.4 }]
             },
             aura: [s.aura[0], s.aura[1], s.aura[2], s.slim],
-            stars: [s.sparks[0], s.sparks[1], 0.0, 0.0],
+            stars: [s.sparks[0], s.sparks[1], s.side, 0.0],
             ..Default::default()
         };
         f.arms[..N].copy_from_slice(&s.arms);

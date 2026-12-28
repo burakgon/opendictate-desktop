@@ -2,6 +2,29 @@
 
 All notable changes to OpenDictate are documented here.
 
+## [0.7.0] - 2026-12-28
+
+### The window
+- The window is new. *Home* shows what OpenDictate does, and lets you try it. *Meetings*, *Commands* and *Words* each have a page of their own.
+- The models stand where they are used, next to each other: who hears you, and who writes. A click changes them.
+- *Settings* is a small window with four pages. What belongs to dictation, commands or meetings is on their pages now.
+
+### Dictation
+- The words appear in the strip while you speak. That takes a speech model on your computer. With an online model you can switch it on, but then what you say is sent and paid for twice.
+- It sounds right for where you type: proper in e-mails, relaxed in chats, or as you like it in any app. You find that under *Words*. If you have used OpenDictate before, it goes on writing the way you speak until you change that.
+- Correct a name after it was typed, and it is spelled right from then on. The strip says so, and you can undo it. In other apps this works on a Mac, everywhere in the transcripts of your meetings.
+- Go back to an older dictation: hear it, have it written down by another model, and keep the better text. The sound stays on your computer for 7 days. You can change that, or switch it off, on *Home*.
+
+### Meetings
+- Save meetings as PDF, Word, text, Markdown or subtitles, one or many at once. You choose what goes in, and see what it looks like.
+- Save the sound of a meeting as a file.
+- Drop recordings anywhere on the window, as many as you like. They are written down one after the other.
+- Correct what was misheard, right in the transcript.
+- Read the transcript in another language, or in both.
+- Deleted meetings can be brought back for 30 days.
+- Select several meetings or dictations, and copy, save or delete them together.
+- Ask about your meetings on their page. Search only searches now.
+
 ## [0.6.1] - 2026-12-28
 
 ### Fixed

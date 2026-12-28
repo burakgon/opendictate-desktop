@@ -20,6 +20,8 @@ struct World {
     telling: bool,
     clips: usize,
     asked: Vec<String>,
+    /// The next translation has a line too few.
+    miscounts: bool,
 }
 
 struct Stage {
@@ -76,7 +78,13 @@ impl Stage {
             let status = if w.records.is_empty() { 200 } else { w.records.remove(0) };
             w.asked.push(String::from_utf8_lossy(body).into_owned());
             let body = String::from_utf8_lossy(body);
-            let answer = if body.contains("You answer questions about the user's meetings") {
+            let answer = if body.contains("You translate the transcript") {
+                // As many lines as there are, but the first time one too few.
+                let asked: Value = serde_json::from_str(&body).unwrap();
+                let lines: Vec<Value> = serde_json::from_str(asked["messages"][1]["content"].as_str().unwrap()).unwrap();
+                let short = std::mem::take(&mut w.miscounts) as usize;
+                json!({ "lines": lines[short..].iter().map(|l| format!("¡{}!", l["text"].as_str().unwrap())).collect::<Vec<_>>() }).to_string()
+            } else if body.contains("You answer questions about the user's meetings") {
                 "It is Ada. [M1:2]".to_string()
             } else if body.contains("You answer questions") {
                 "It is Ada. [1]".to_string()
@@ -198,6 +206,17 @@ async fn a_call_from_start_to_record() {
     }
     m.delete(&id).await.unwrap();
     assert!(m.view(&id).is_err() && m.list().is_empty());
+    // It can be brought back, with everything in it.
+    let gone = m.deleted();
+    assert!(gone.len() == 1 && gone[0].days == DAYS && gone[0].brief.title == "Budgit for Ada");
+    m.restore(&id).unwrap();
+    let back = m.view(&id).unwrap();
+    assert!(m.deleted().is_empty() && back.sound && back.lines.len() == v.lines.len() && back.meeting.summary.is_some());
+    m.delete(&id).await.unwrap();
+    m.sweep(now_ms() + (DAYS - 1) * DAY);
+    assert_eq!(m.deleted().len(), 1);
+    m.sweep(now_ms() + DAYS * DAY + 1000);
+    assert!(m.deleted().is_empty() && m.restore(&id).is_err());
 
     // Started by mistake: nothing said, nothing left.
     std::env::set_var("OPENDICTATE_TEST_AUDIO", wav("silence.wav", 30.0..31.0, 0.4));
@@ -782,6 +801,86 @@ async fn a_file_that_was_half_read_is_read_again() {
     third.meetings.retry(&id).unwrap();
     third.meetings.retry(&id).unwrap();
     assert!((third.written(&id).await.meeting.secs - 9.0).abs() < 0.1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_deleted_in_the_middle_goes_on_when_it_is_back() {
+    let s = Stage::new("middle").await;
+    // Nobody answers, so that it is still being written down.
+    s.settings.write().providers.custom.base_url = "http://127.0.0.1:9/v1".into();
+    let id = s.import(4.0);
+    s.meetings.delete(&id).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(s.meetings.view(&id).is_err() && !s.meetings.store.dir(&id).exists() && s.meetings.deleted().len() == 1);
+    let other = Stage::new("middle-ears").await;
+    s.settings.write().providers.custom.base_url = other.settings.read().providers.custom.base_url.clone();
+    s.meetings.restore(&id).unwrap();
+    assert!(!s.written(&id).await.lines.is_empty());
+    // For good.
+    s.meetings.delete(&id).await.unwrap();
+    s.meetings.forget(Some(&id)).unwrap();
+    assert!(s.meetings.deleted().is_empty() && s.meetings.restore(&id).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn several_files_one_after_the_other() {
+    let s = Stage::new("queue").await;
+    std::fs::create_dir_all(&s.root).unwrap();
+    let file = |name: &str, bytes: &[u8]| {
+        let path = s.root.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let pcm: Vec<f32> = (0..samples(4.0)).map(|i| (i as f32 * 0.4).sin() * 0.2).collect();
+    let sound = crate::audio::encode_wav(&pcm, 16_000).unwrap();
+    let ids = s.meetings.take(vec![file("First.wav", &sound), file("Broken.mp3", b"no sound"), file("Last.wav", &sound)]).unwrap();
+    // All of them are there at once, and those that wait say so.
+    assert!(ids.len() == 3 && s.meetings.list().len() == 3 && s.meetings.list().iter().all(|b| b.state != State::Ready));
+    s.until("the broken one", &ids[1], |v| v.meeting.state == State::Failed && v.work.is_none()).await;
+    for id in [&ids[0], &ids[2]] {
+        let v = s.written(id).await;
+        assert!((v.meeting.secs - 4.0).abs() < 0.1 && v.meeting.kind == Kind::File && !v.lines.is_empty());
+    }
+    // As files again, next to each other.
+    let out = s.root.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let parts = export::Parts { summary: true, transcript: true, notes: true, names: true, times: true };
+    let both = [ids[0].clone(), ids[2].clone()];
+    for end in [export::End::Pdf, export::End::Docx, export::End::Txt, export::End::Srt, export::End::Wav] {
+        let paths = s.meetings.save_all(&both, &How { end, parts, language: None }, &out).unwrap();
+        assert!(paths.len() == 2 && paths[0] != paths[1] && paths.iter().all(|p| std::fs::metadata(p).unwrap().len() > 60), "{paths:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transcript_is_corrected_and_translated() {
+    let s = Stage::new("translated").await;
+    let m = &s.meetings;
+    let id = s.import(4.0);
+    let lines = s.written(&id).await.lines;
+    assert!(lines.len() > 1);
+    m.set_line(&id, 0, "  Hi,\nI'm Ada. ").unwrap();
+    m.set_line(&id, 1, "   ").unwrap();
+    m.set_line(&id, 99, "Nobody").unwrap();
+    let v = m.view(&id).unwrap();
+    assert!(v.lines[0].text == "Hi, I'm Ada." && v.lines[1].text == lines[1].text && v.lines.len() == lines.len());
+
+    let asked = || s.world.lock().asked.len();
+    s.world.lock().miscounts = true;
+    let before = asked();
+    let said = m.translate(&id, "Spanish").await.unwrap();
+    assert!(said.len() == lines.len() && said[0] == "¡Hi, I'm Ada.!", "{said:?}");
+    assert_eq!(asked() - before, 3, "one that was too short, and its two halves");
+    // Known already, but for what has changed.
+    assert!(m.translate(&id, "Spanish").await.unwrap() == said && asked() - before == 3);
+    m.set_line(&id, 0, "Hello.").unwrap();
+    let how = How { end: export::End::Txt, parts: export::Parts { summary: false, transcript: true, notes: false, names: true, times: false }, language: Some("Spanish".into()) };
+    let text = String::from_utf8(m.file(&id, &how).unwrap()).unwrap();
+    assert!(text.contains("Hello.") && text.contains(&said[1]) && !text.contains(&said[0]), "{text}");
+    assert_eq!(m.translate(&id, "Spanish").await.unwrap()[0], "¡Hello.!");
+    assert_eq!(asked() - before, 4);
+    s.settings.write().meetings.llm = ModelRef::default();
+    assert!(m.translate(&id, "German").await.is_err() && m.translate(&id, "Spanish").await.is_ok());
 }
 
 #[tokio::test(flavor = "multi_thread")]

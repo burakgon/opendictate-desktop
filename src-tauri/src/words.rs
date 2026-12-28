@@ -24,7 +24,7 @@ fn is_tight(c: char) -> bool {
 }
 
 /// As in Arabic and Hebrew. The strip runs the other way, so it doesn't show them.
-fn runs_left(c: char) -> bool {
+pub fn runs_left(c: char) -> bool {
     matches!(u32::from(c), 0x0590..=0x08ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff)
 }
 
@@ -59,13 +59,18 @@ fn plain(word: &str) -> String {
 }
 
 /// How little two words have in common: 0 for the same, up to 1.
-fn apart(a: &str, b: &str) -> f32 {
+fn unlike(a: &str, b: &str) -> f32 {
     if a == b {
         return 0.0;
     }
     let same = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count() as f32;
     let long = a.chars().count().max(b.chars().count()).max(1) as f32;
     1.0 - same / long
+}
+
+/// The words of what has been understood so far, for the strip.
+pub fn apart(text: &str) -> Vec<String> {
+    split(text).into_iter().map(|(word, _)| word).collect()
 }
 
 /// The words of what was said. Empty, if they can't be shown.
@@ -99,7 +104,7 @@ pub fn typed(before: &str, after: &str) -> Vec<Word> {
             } else if j == m {
                 (n - i) as f32 * GONE
             } else {
-                let both = cost[i + 1][j + 1] + apart(&key_a[i], &key_b[j]) * 1.3;
+                let both = cost[i + 1][j + 1] + unlike(&key_a[i], &key_b[j]) * 1.3;
                 both.min(cost[i + 1][j] + GONE).min(cost[i][j + 1] + GONE)
             };
         }
@@ -122,7 +127,7 @@ pub fn typed(before: &str, after: &str) -> Vec<Word> {
     let mut i = 0;
     while i < n {
         let near = |x: f32, y: f32| (x - y).abs() < 1e-4;
-        if j < m && near(cost[i][j], cost[i + 1][j + 1] + apart(&key_a[i], &key_b[j]) * 1.3) {
+        if j < m && near(cost[i][j], cost[i + 1][j + 1] + unlike(&key_a[i], &key_b[j]) * 1.3) {
             words[i].typed = b[j].0.clone();
             last = Some(i);
             (i, j) = (i + 1, j + 1);

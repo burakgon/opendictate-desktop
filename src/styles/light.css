@@ -1,0 +1,229 @@
+/* The light above a page (src/light), and the top of the page that lies on it --------------------------------------------------- */
+
+.shine { position: absolute; z-index: 2; inset: 0 0 auto; height: 300px; overflow: hidden; opacity: var(--fades, 1); pointer-events: none; transition: opacity 0.45s; }
+.shine.is-off { opacity: 0; transition-duration: 0.1s; }
+.shine.is-away { visibility: hidden; }
+.shine canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pane > .scroll { position: relative; z-index: 1; }
+.by-moon { position: absolute; width: 0; height: 0; }
+/* What was said. The threads close, and are letters: at first made of lines, too. */
+.in-light { position: absolute; top: -15px; white-space: pre; font-size: 22px; line-height: 30px; opacity: calc(1 - var(--k, 0) * 2.4); font-weight: var(--medium); letter-spacing: -0.012em; color: var(--strong); }
+.in-light > span { display: block; opacity: 0; -webkit-mask-image: linear-gradient(90deg, #000 calc(var(--came) - 26px), transparent var(--came)); mask-image: linear-gradient(90deg, #000 calc(var(--came) - 26px), transparent var(--came)); }
+.in-light > .in-lines { position: absolute; inset: 0; -webkit-mask-image: linear-gradient(90deg, #000 calc(var(--came) - 30px), transparent var(--came)), repeating-linear-gradient(#000 0 1.2px, transparent 1.2px 2.8px); -webkit-mask-composite: source-in; mask-image: linear-gradient(90deg, #000 calc(var(--came) - 30px), transparent var(--came)), repeating-linear-gradient(#000 0 1.2px, transparent 1.2px 2.8px); mask-composite: intersect; }
+/* What is put right in it: as it was heard, and as it is typed (src/light/Light.tsx). */
+.put-right { position: relative; display: inline-block; height: 30px; vertical-align: top; }
+.put-right.too-much { clip-path: inset(-8px 0); }
+.put-right > i { position: absolute; top: 0; right: 0; font-style: normal; transform-origin: 50% 58%; }
+/* Those who speak there, and the screen some of them are on */
+.speaks-too { position: absolute; translate: -50% -50%; opacity: 0; scale: 0.5; transition: opacity 0.2s, scale 0.5s var(--spring); }
+.speaks-too.there { opacity: calc(1 - var(--k, 0) * 2.4); scale: 1; }
+:is(.speaks-too, .their-screen).there { transition-duration: 0.2s, 0.5s; }
+.speaks-too .face > span { box-shadow: 0 0 0 3px var(--pane); }
+.their-screen { position: absolute; top: 33px; width: 84px; height: 42px; border-radius: 12px; opacity: 0; scale: 0.8; background: rgb(var(--ink) / 0.05); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.09); transition: opacity 0.25s, scale 0.4s var(--settle); }
+.their-screen.there { opacity: calc(1 - var(--k, 0) * 2.4); scale: 1; }
+.stands-still { position: absolute; color: var(--strong); }
+
+/* The small moon in the bar: the large one goes there when the page is scrolled (Docked in src/light/Light.tsx). */
+.docked { position: absolute; left: calc(max(28px, 50% - var(--col) / 2) - 25px); top: 21px; width: 18px; height: 18px; color: var(--strong); opacity: var(--docks, 0); visibility: hidden; pointer-events: none; }
+.away .docked { visibility: visible; }
+.docked::before { content: ""; position: absolute; inset: -7px; }
+.away.past .docked { pointer-events: auto; }
+.docked .moon { transition: scale 0.35s var(--spring); }
+.docked:hover .moon { scale: 1.14; }
+
+/* The top of a page: what it is for, and beside that the light. As tall on every one. */
+.page-top { position: relative; container-type: inline-size; min-height: 192px; padding: 34px 0 0; }
+.page-top h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 0; font-size: 22px; line-height: 30px; font-weight: var(--semi); letter-spacing: -0.017em; color: var(--strong); }
+.page-top h2 .caps kbd { height: 27px; padding: 0 9px; border-radius: 7.5px; font-size: 14px; letter-spacing: 0; }
+/* As much as the light leaves it (src/light/Light.tsx). */
+.page-top > :is(h2, p) { max-width: clamp(200px, 100cqw - 304px, 350px); }
+.page-top > p { margin-top: 6px; font-size: 14px; line-height: 21px; color: var(--t2); text-wrap: pretty; }
+.page-does { display: flex; align-items: center; gap: 10px; margin-top: 20px; }
+.imports { min-height: 38px; padding: 0 16px 0 13px; border-radius: 19px; font-size: 14px; color: var(--t1); }
+
+.home > :has(> .three-ways) + .issue { padding-top: 18px; }
+
+/* What it does, in three parts. The light above them has all of the page. */
+.three-ways { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; margin: 0 -16px; padding: 178px 0 0; min-height: 0; }
+.three-ways[data-ways="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.one-way { position: relative; display: grid; justify-items: start; padding: 14px 14px 15px 16px; }
+.lit-way { position: absolute; inset: 0; border-radius: 16px; background: rgb(var(--ink) / 0.042); box-shadow: inset 0 0.5px 0 rgb(var(--ink) / 0.07); }
+.shows-it { position: absolute; inset: 0; border-radius: 16px; }
+.its-tool { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; height: 32px; pointer-events: none; }
+.its-tool > * { pointer-events: auto; }
+.page-top .one-way h2 { position: relative; display: block; max-width: 100%; margin-top: 12px; font-size: 16px; line-height: 22px; letter-spacing: -0.01em; transition: color 0.3s; pointer-events: none; }
+.one-way p { position: relative; margin-top: 2px; font-size: 13px; line-height: 19px; color: var(--t2); text-wrap: pretty; transition: color 0.3s; pointer-events: none; }
+/* All three can be used at any time. Only while it is about one of them the others step back. */
+.page-top.is-about > .one-way:not(.lit) h2 { color: rgb(var(--ink) / 0.62); }
+.is-about > .one-way:not(.lit) p { color: var(--t3); }
+.its-tool > .show-it { margin-left: auto; font-size: 12.5px; font-weight: var(--medium); color: var(--t2); opacity: 0; translate: -4px 0; pointer-events: none; transition: opacity 0.18s, translate 0.3s var(--out); }
+.one-way:hover .show-it, .shows-it:focus-visible ~ .its-tool .show-it { opacity: 1; translate: 0 0; }
+/* A key that records */
+.to-record.as-key, .tap-rec { width: 46px; height: 28px; padding: 0; border-radius: 8px; }
+.to-record.as-key { background: linear-gradient(#e94a4b, #d43335); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 2px 0 #8d2023, 0 3px 6px rgb(0 0 0 / 0.32); transition: translate 0.09s, box-shadow 0.12s, background-color 0.15s; }
+.to-record.as-key:active { translate: 0 2px; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 0 0 #8d2023; }
+.to-record.as-key::after { content: ""; position: absolute; inset: -7px; }
+.to-record.as-key .dot { width: 10px; height: 10px; }
+.tap-rec { display: grid; place-items: center; background: rgb(220 54 57 / 0.2); }
+.tap-rec .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--red); }
+.tap-rec.is-on .dot { animation: shines-now 0.9s ease-in-out infinite alternate; }
+@container pane (max-width: 640px) {
+  .page-top:not(.three-ways) h2 { max-width: 240px; font-size: 19px; line-height: 27px; }
+  .page-does:has(.imports) { margin-top: 46px; }
+  /* Beside the models there is only room for the sign. */
+  .bar .to-record.small { width: 32px; padding: 0; }
+  .bar .to-record.small > span { display: none; }
+  .bar .its-effort { display: none; }
+  .goes-so > .is-said { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
+  .three-ways { margin: 0 -10px; padding-top: 166px; }
+  .one-way { padding: 12px 8px 12px 10px; }
+  .page-top .one-way h2 { font-size: 14.5px; line-height: 20px; }
+  .one-way p { font-size: 12.5px; line-height: 17px; }
+  .its-tool > .show-it { display: none; }
+}
+/* The key in the sentence is one. */
+.tap-key { position: relative; border-radius: 8px; transition: translate 0.09s; }
+.tap-key::before { content: ""; position: absolute; inset: -6px; }
+.tap-key .caps { display: flex; }
+.tap-key .caps kbd { height: 27px; padding: 0 9px; border-radius: 7.5px; font-size: 14px; letter-spacing: 0; color: var(--strong); transition: color 0.3s, background-color 0.2s, box-shadow 0.2s; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.13), 0 2px 0 var(--cap-side), 0 3px 5px rgb(0 0 0 / 0.3); }
+.is-about > .one-way:not(.lit) .tap-key .caps kbd { color: var(--t2); }
+.tap-key:hover .caps kbd { background: linear-gradient(#4a4a4a, #343434); }
+.tap-key.down { translate: 0 2px; }
+.tap-key.down .caps kbd { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 0 0 var(--cap-side), 0 1px 2px rgb(0 0 0 / 0.3); }
+.tap-key:is(.on, .down) .caps kbd { color: #161616; background: linear-gradient(#f4f4f4, #dcdcdc); box-shadow: 0 0 20px rgb(255 255 255 / 0.3); }
+.change .tap-key:is(.on, .down) .caps kbd { color: #fff; background: linear-gradient(#7ba6f8, #5385ea); box-shadow: 0 0 20px rgb(91 143 240 / 0.5); }
+[data-theme="light"] .tap-key .caps kbd { box-shadow: inset 0 1px 0 #fff, 0 0 0 0.5px rgb(0 0 0 / 0.12), 0 2px 0 var(--cap-side), 0 3px 5px rgb(0 0 0 / 0.12); }
+[data-theme="light"] .tap-key:hover .caps kbd { background: linear-gradient(#fff, #f6f6f6); }
+[data-theme="light"] .tap-key:is(.on, .down) .caps kbd { color: #fff; background: linear-gradient(#4a4a4a, #303030); box-shadow: 0 0 16px rgb(0 0 0 / 0.2); }
+
+/* Lists: a row is one line, and the light goes along with the pointer --------------------------------------------------------------- */
+
+.rows { position: relative; }
+.lit-row { position: absolute; left: -12px; right: -12px; top: 0; height: 40px; border-radius: 10px; background: rgb(var(--ink) / 0.05); opacity: 0; transition: opacity 0.12s, translate 0.17s var(--out), height 0.17s var(--out); pointer-events: none; }
+.lit-row.on { opacity: 1; }
+.lit-row.comes-in { transition: opacity 0.12s; }
+.home .day { margin-top: 34px; }
+.home .day ul { margin: 0 -12px; }
+.home .day h2 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font-size: 12.5px; line-height: 18px; font-weight: var(--medium); color: var(--t2); }
+.home .day h2 > .tells { pointer-events: auto; }
+.home .day h2 > .tells .told { font-weight: 400; }
+.day h2 small { transition: color 0.15s; }
+.day h2 > .tells:hover small { color: var(--t1); }
+.day h2 > small, .day h2 > .tells > small { margin: 0; font-size: 12.5px; line-height: 18px; font-weight: 400; color: var(--t3); }
+.took { position: relative; border-radius: 10px; }
+.took:hover { background: none; }
+.took.open { margin: 2px 0; border-radius: 12px; background: rgb(var(--ink) / 0.05); box-shadow: none; }
+.take { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; column-gap: 13px; align-items: start; width: 100%; padding: 8px 12px; border-radius: 10px; }
+.take > :is(.app-icon, .moon) { margin: 0; }
+.take > time, .ends-at > time { padding-left: 18px; font-size: 12.5px; line-height: 24px; color: var(--t3); font-variant-numeric: tabular-nums; transition: opacity 0.12s; }
+.one-line { min-width: 0; font-size: 14px; line-height: 24px; color: var(--t1); white-space: nowrap; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); }
+.one-line > small { margin-left: 9px; font-size: 13.5px; line-height: 24px; color: var(--t3); }
+.one-line b { font-weight: var(--medium); }
+.one-line .wish { display: inline; margin: 0 9px 0 0; color: var(--t2); }
+.wish svg { display: inline-block; margin-right: 6px; vertical-align: -2px; color: var(--lit-text); }
+.took.open .one-line { padding: 1px 0; line-height: 22px; white-space: pre-line; overflow-wrap: anywhere; text-wrap: pretty; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+.took.open .wish { display: block; margin: 0; }
+.took.open .take { padding-bottom: 4px; }
+.took .near { position: absolute; right: 8px; top: 6px; }
+.took:is(:hover, :focus-within):not(.open):has(.near) .take > time { opacity: 0; }
+.took:not(:hover, :focus-within) .near { opacity: 0; }
+.how-said { padding: 2px 12px 12px 49px; }
+.how-said p { margin: 2px 0 6px; font-size: 13px; line-height: 20px; color: var(--t2); white-space: pre-line; text-wrap: pretty; }
+.how-said .label { margin-right: 8px; color: var(--t3); }
+.how-said .acts { display: flex; align-items: center; justify-content: flex-start; gap: 4px; margin: 8px 0 0; }
+.how-said .acts > .press:first-child { padding-left: 9px; }
+.how-said .acts > small { flex: 1; min-width: 0; margin-left: 8px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--t3); }
+.ends-at { display: flex; align-items: center; justify-content: flex-end; padding: 0; white-space: nowrap; }
+.to-do { padding: 0; background: none; font-size: 12.5px; line-height: 24px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.met b { display: inline; font-size: 14px; line-height: 24px; }
+.met small { display: inline; margin-top: 0; }
+/* Where there are only meetings, what came of each is told, too. */
+.take.big { grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 14px; align-items: center; padding: 9px 12px; }
+.take.big > span { min-width: 0; }
+.take.big b { display: block; font-size: 14.5px; line-height: 21px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.take.big .one-line { display: block; margin-top: 1px; font-size: 13.5px; line-height: 20px; color: var(--t2); }
+.take.big .ends-at { display: grid; justify-items: end; align-content: center; padding-left: 18px; }
+.take.big .ends-at :is(time, small) { padding: 0; font-size: 12.5px; line-height: 20px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.take.big .ends-at small { margin-top: 2px; }
+
+/* What of it is shown */
+.beside { position: relative; z-index: 2; top: auto; height: 32px; margin: 34px -4px -32px auto; }
+.beside.finds-it { position: sticky; z-index: 8; top: 64px; }
+.which-of { position: absolute; right: 0; top: 0; display: flex; justify-content: flex-end; width: min(752px, 100cqw - 56px); pointer-events: none; }
+.which-of > * { pointer-events: auto; }
+.which-of .base { background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.beside:not(.finds-it) + div .day:first-of-type { padding-top: 2px; }
+.beside + div .day:first-of-type { margin-top: 0; }
+.home .day h2 { top: 16px; height: 28px; line-height: 28px; margin-bottom: 6px; }
+.home .day h2 > small, .home .day h2 > .tells > small { margin: 0; line-height: 28px; }
+.pull { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 7px 0 10px; border-radius: 14px; font-size: 12.5px; font-weight: var(--medium); color: var(--t2); transition: color 0.15s, background-color 0.15s; }
+.pull:is(:hover, .on) { color: var(--t1); background: var(--on); }
+.pull svg { color: var(--t3); }
+
+.home .unfolds { margin: 8px 0 4px; }
+.home .stage { padding: 0; }
+
+@media (max-width: 1010px) {
+  .in-light { font-size: 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lit-row { transition: opacity 0.1s; }
+}
+
+/* Commands: what is asked for, and what becomes of a text --------------------------------------------------------------------------- */
+
+.wishes-for { padding-top: 34px; }
+.wishes-for > h3 { margin-bottom: 12px; font-size: 12.5px; line-height: 18px; font-weight: var(--medium); color: var(--t2); }
+.goes-so { margin: 0; border-radius: 16px; overflow: hidden; background: rgb(var(--ink) / 0.032); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.035); }
+.goes-so > div { position: relative; display: grid; grid-template-columns: 78px minmax(0, 1fr); column-gap: 14px; padding: 15px 20px 15px 18px; }
+.goes-so > div + div::before { content: ""; position: absolute; left: 18px; right: 18px; top: 0; height: 1px; background: rgb(var(--ink) / 0.055); }
+.goes-so dt { font-size: 13px; line-height: 24px; color: var(--t2); }
+.goes-so dd { position: relative; display: grid; align-items: start; margin: 0; }
+.goes-so p { grid-area: 1 / 1; font-size: 15px; line-height: 24px; white-space: pre-line; text-wrap: pretty; color: var(--t1); }
+.goes-so .holds-room { visibility: hidden; }
+.goes-so mark { margin: 0; padding: 2px 1px; border-radius: 3px; color: var(--t1); background: var(--lit-mark); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.goes-so .nothing { color: var(--t2); }
+.goes-so .is-said { align-items: center; padding-block: 11px; }
+.goes-so .made { color: var(--strong); -webkit-mask-image: linear-gradient(90deg, #000 calc(var(--came) * 116% - 16%), transparent calc(var(--came) * 116%)); mask-image: linear-gradient(90deg, #000 calc(var(--came) * 116% - 16%), transparent calc(var(--came) * 116%)); }
+.goes-so .passes { position: absolute; inset: -16px -20px; background: linear-gradient(90deg, transparent calc(var(--came) * 140% - 40%), rgb(108 158 255 / 0.17) calc(var(--came) * 140% - 14%), transparent calc(var(--came) * 140%)); pointer-events: none; }
+.page-top > p .caps { vertical-align: 1px; margin: 0 1px; }
+
+/* Questions about what was said ----------------------------------------------------------------------------------------------------- */
+
+.asking { margin-top: 30px; }
+.asking.about-one { margin-top: 26px; }
+.find.asks-them { gap: 11px; height: 46px; margin: 0; padding: 0 7px 0 16px; border-radius: 23px; font-size: 15px; color: var(--t2); cursor: text; }
+.asks-them input { flex: 1; min-width: 0; height: 100%; font-size: 15px; color: var(--t1); }
+.asks-them input::placeholder { color: var(--t2); opacity: 1; }
+.sends { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; color: var(--t3); background: rgb(var(--ink) / 0.06); scale: 0.9; transition: scale 0.35s var(--spring), color 0.15s, background-color 0.15s; }
+.sends.can { color: var(--pane); background: var(--strong); scale: 1; }
+.could-ask { display: flex; flex-wrap: wrap; gap: 2px 4px; margin: 8px 0 0 6px; }
+.could-ask button { height: 28px; padding: 0 10px; border-radius: 14px; font-size: 13px; color: var(--t2); transition: color 0.15s, background-color 0.15s; }
+.could-ask button:hover { color: var(--t1); background: var(--hover); }
+.replied { margin-top: 12px; padding: 12px 18px 8px; border-radius: 18px; background: rgb(var(--ink) / 0.04); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.045); }
+.replied > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-right: -8px; font-size: 13px; color: var(--t2); }
+.replied .answer { padding: 4px 0 0; }
+.replied .answer .says-so { max-width: 620px; max-height: none; margin: 0 0 16px; padding: 0; }
+.replied .thinks { padding: 10px 0; }
+.from-these { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin-bottom: 8px; }
+.replied .answer .from-these .hit { width: 100%; margin: 0; }
+.asking.about-one .thinks { padding: 14px 16px 0; min-height: 86px; }
+.didnt { padding: 14px 16px 0; font-size: 14px; line-height: 21px; color: var(--t2); }
+.you-asked { margin-top: 14px; }
+.you-asked .asks { margin: 0; display: grid; gap: 8px; }
+.you-asked .asked { padding: 11px 16px 14px; border-radius: 16px; background: rgb(var(--ink) / 0.04); }
+@keyframes blinks { 50% { opacity: 0; } }
+.home .day h2:has(> .pull) { width: auto; white-space: nowrap; }
+.home .day h2:has(> .pull) > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.day h2 > .pull { flex: none; position: relative; pointer-events: auto; align-self: center; margin: 0 -10px 0 auto; padding: 0 10px 0 8px; }
+.take > .tint { --s: 24px; margin: 0; }
+.take > svg { align-self: center; color: var(--t2); opacity: 0; transition: opacity 0.12s; }
+.take:is(:hover, :focus-visible) > svg { opacity: 1; }
+
+/* Words ------------------------------------------------------------------------------------------------------------------------------ */
+
+.adds-word { width: 264px; height: 38px; margin: 0; padding: 0 12px 0 13px; border-radius: 19px; font-size: 14px; color: var(--t2); cursor: text; }
+.adds-word input { flex: 1; min-width: 0; height: 100%; font-size: 14px; color: var(--t1); }
+.adds-word input::placeholder { color: var(--t2); opacity: 1; }
+.words-of .terms { min-height: 0; padding: 4px 0 0; }
+.words-of section + section { margin-top: 44px; }

@@ -62,6 +62,8 @@ export class Story {
   private waits = false;
   /** The text is typed. So it goes by itself when all is told. */
   private typed = false;
+  /** The recording that is running. */
+  private talks: number | null = null;
   /** Something that needs its size measured before it can be shown. */
   private measure = false;
 
@@ -113,7 +115,16 @@ export class Story {
   }
 
   /** Something happened. */
-  tell(s: Status) {
+  /** Returns whether it still says something. */
+  tell(s: Status): boolean {
+    // Words that come after their recording has ended.
+    if (s.live?.length && this.talks !== s.session) return false;
+    if (s.phase === "recording") this.talks = s.session;
+    else if (s.phase !== "notice" && s.session === this.talks) this.talks = null;
+    this.takes(s);
+    return true;
+  }
+  private takes(s: Status) {
     const plain = this.plain && s.session >= this.session ? this.plainOf(s) : null;
     if (plain) {
       const same = this.note?.title === plain.title && this.note.mood === plain.mood && !this.voice.leaves;
@@ -128,7 +139,7 @@ export class Story {
     }
     const h = hue(s.mode);
     if (s.phase === "recording") {
-      this.hint = s.hint;
+      if (s.hint !== null || !s.live) this.hint = s.hint;
       // A tap has become a command.
       if (this.voice.doing === "listen" && this.session === s.session && !this.voice.leaves) return this.voice.colour(h, false);
       this.fresh(s.session);

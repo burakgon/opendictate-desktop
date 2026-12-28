@@ -14,7 +14,7 @@ Until 0.5.3 there were packages as well. If you have one, open the AppImage once
 
 To type into other apps and to see a single key such as Right Ctrl, OpenDictate needs access to `/dev/uinput` and `/dev/input`. It offers to set that up: a small udev rule gives the person sitting at the computer access, at once and without logging out.
 
-If you would rather not, choose *How keys are heard: Through the desktop* under *Settings, Dictation, More* (key combinations only, on KDE Plasma, GNOME 48 and Hyprland), or bind `opendictate toggle` in your desktop's own settings.
+If you would rather not, choose *How keys are heard: Through the desktop* under *Settings, Shortcuts* (key combinations only, on KDE Plasma, GNOME 48 and Hyprland), or bind `opendictate toggle` in your desktop's own settings.
 
 To set the access up by hand:
 

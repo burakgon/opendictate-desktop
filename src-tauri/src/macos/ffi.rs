@@ -112,6 +112,7 @@ extern "C" {
         parameter: CFTypeRef,
         value: *mut CFTypeRef,
     ) -> AXError;
+    pub fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> AXError;
     pub fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, timeout_seconds: f32) -> AXError;
     pub fn AXValueCreate(kind: u32, value: *const c_void) -> CFTypeRef;
     pub fn AXValueGetValue(value: CFTypeRef, kind: u32, into: *mut c_void) -> bool;

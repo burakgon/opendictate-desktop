@@ -10,10 +10,10 @@ import { Comes, Copied, Fits, Swap, useMoment } from "../../components/parts";
 import { PlayIcon } from "../../components/PlayIcon";
 import { cx, Editable, firstOf, IconButton, MenuItem, MenuLine, Popover, Text, useGrows } from "../../components/ui";
 import { api, meetings, type Action, type Meeting, type Point, type Summary as Record_ } from "../../lib/api";
-import { clock } from "../../lib/format";
+import { clock, until } from "../../lib/format";
 import { isEnter } from "../../lib/keys";
 import { useLeaving } from "../../lib/leaving";
-import { quick, rise } from "../../lib/move";
+import { rise } from "../../lib/move";
 import { castOf, colourOf, inkOf, SOMEONE, YOU, type Cast } from "../../lib/people";
 import { pause, player, points, seek } from "../../lib/player";
 import { failed } from "../../lib/say";
@@ -172,7 +172,15 @@ function Owner({ m, cast, owner, onChange, onDelete }: { m: Meeting; cast: Cast[
   // Also when they only listened, or when nobody knows which voice is theirs.
   if (!cast.some((c) => c.me)) people.unshift({ label: m.me ?? "Me", who: YOU });
   return (
-    <Popover className="names-it" align="end" button={(props) => <IconButton {...props} className="whose" label="Who does it?"><More /></IconButton>}>
+    <Popover
+      className="names-it"
+      align="end"
+      button={(props) => (
+        <IconButton {...props} className="whose" label="Who does it?">
+          <More />
+        </IconButton>
+      )}
+    >
       {(close) => {
         const choose = (name: string | null) => {
           close();
@@ -218,8 +226,13 @@ function Owner({ m, cast, owner, onChange, onDelete }: { m: Meeting; cast: Cast[
   );
 }
 
+/** What has no room fades out. */
+const cuts = (el: HTMLElement | null) => {
+  const text = el?.firstElementChild;
+  if (text) el.toggleAttribute("data-cut", text.scrollWidth > text.clientWidth + 1);
+};
 /** Whether something is due in the next two days, or was already. */
-const soon = (date: string | null) => !!date && Date.parse(`${date}T00:00`) < new Date().setHours(0, 0, 0, 0) + 3 * 86_400_000;
+const soon = (date: string | null) => !!date && Date.parse(`${date}T00:00`) < new Date(Date.now()).setHours(0, 0, 0, 0) + 3 * 86_400_000;
 
 /** The sooner, the higher. What has no date stays behind what it was written down after. */
 function inOrder(actions: Action[]): { a: Action; i: number }[] {
@@ -233,10 +246,10 @@ function inOrder(actions: Action[]): { a: Action; i: number }[] {
 
 const FEW = 3;
 
-export function Summary({ m, change, onShow }: { m: Meeting; change: Change; onShow: (line: number) => void }) {
+export function Summary({ m, change, onShow, children }: { m: Meeting; change: Change; onShow: (line: number) => void; children?: ReactNode }) {
   const s = m.summary;
   // A place for a new point, while it is being written.
-  const [fresh, setFresh] = useState<{ section: Section; at: number } | null>(null);
+  const [fresh, setFresh] = useState<{ section: Section; at: number; owner?: string | null } | null>(null);
   const [all, setAll] = useState(false);
   const cast = useMemo(() => castIn(m), [m.speakers]);
   const placeOf = (owner: string | null) => m.speakers.findIndex((p) => p.label === owner);
@@ -246,9 +259,7 @@ export function Summary({ m, change, onShow }: { m: Meeting; change: Change; onS
     return cast[placeOf(owner)] ?? (owner === m.me || owner === "Me" ? YOU : castOf([...m.speakers, { label: owner, known: true, me: false }])[m.speakers.length]);
   };
   const owners = [...new Set((s?.actions ?? []).map((a) => a.owner))].sort((a, b) => Number(castFor(b).me) - Number(castFor(a).me) || Number(a === null) - Number(b === null));
-  const [sel, setSel] = useState<string | null | undefined>(undefined);
   if (!s) return null;
-  const owner = sel !== undefined && owners.includes(sel) ? sel : (owners[0] ?? null);
   const h = m.headings;
   const fixed = m.state !== "ready";
 
@@ -283,7 +294,10 @@ export function Summary({ m, change, onShow }: { m: Meeting; change: Change; onS
     return (
       <span
         onKeyDown={(e) => {
-          if (isEnter(e)) window.setTimeout(() => begin(section, i + 1), 0);
+          if (!isEnter(e)) return;
+          const whose = section === "actions" ? s.actions[i].owner : undefined;
+          const at = section === "actions" ? Math.max(...s.actions.map((a, k) => (a.owner === whose ? k : 0))) + 1 : i + 1;
+          window.setTimeout(() => begin(section, at, whose), 0);
         }}
       >
         <Editable
@@ -303,21 +317,22 @@ export function Summary({ m, change, onShow }: { m: Meeting; change: Change; onS
     );
   };
 
-  const begin = (section: Section, at: number) => {
+  const begin = (section: Section, at: number, owner?: string | null) => {
     // It wouldn't be seen among those that are folded away.
     if (section === "decisions") setAll(true);
-    setFresh({ section, at });
+    setFresh({ section, at, owner });
   };
-  const adding = (section: Section, at: number) =>
+  const adding = (section: Section, at: number, owner?: string | null) =>
     fresh?.section === section &&
-    fresh.at === at && (
+    fresh.at === at &&
+    fresh.owner === owner && (
       <Fresh
         key={`${section}:${at}`}
         task={section === "actions"}
         onDone={(v) => {
           setFresh(null);
           if (!v) return;
-          const point = section === "actions" ? { task: v, owner, due: null, due_date: null, refs: [], done: false } : { text: v, refs: [] };
+          const point = section === "actions" ? { task: v, owner: owner ?? null, due: null, due_date: null, refs: [], done: false } : { text: v, refs: [] };
           save((x) => void (listOf(x, section) as unknown[]).splice(at, 0, point));
         }}
       />
@@ -348,12 +363,11 @@ export function Summary({ m, change, onShow }: { m: Meeting; change: Change; onS
 
   // Where there is none, it can be filled in: nothing moves when it is offered.
   const due = (a: Action, i: number) => (
-    <span className={cx("due", !a.done && soon(a.due_date) && "soon", !a.due && "asks")} title={a.due_date ?? undefined}>
-      {text(a.due ?? "", "By when", (x, v) => void Object.assign(x.actions[i], { due: v || null, due_date: null }), "By when?")}
+    <span ref={cuts} className={cx("due", !a.done && soon(a.due_date) && "soon", !a.due && "asks")} title={a.due ?? undefined}>
+      {text(until(a.due_date, a.due), "By when", (x, v) => void Object.assign(x.actions[i], { due: v || null, due_date: null }), "By when?")}
     </span>
   );
-  const left = (o: string | null) => s.actions.filter((a) => a.owner === o && !a.done).length;
-  const own = inOrder(s.actions).filter((x) => x.a.owner === owner);
+  const open = s.actions.filter((a) => !a.done).length;
   const more = s.decisions.length - FEW;
   let n = 0;
   return (
@@ -363,62 +377,62 @@ export function Summary({ m, change, onShow }: { m: Meeting; change: Change; onS
           {text(s.overview, "Overview", (x, v) => void (x.overview = v), "What was it about?")}
         </motion.p>
       )}
+      {children}
 
       {s.actions.length > 0 && (
         <motion.section {...rise(n++)}>
           <h2>
             {h.actions}
-            {add("actions", (own[own.length - 1]?.i ?? s.actions.length - 1) + 1)}
+            <small>
+              <Swap text={open ? String(open) : "All done"} />
+            </small>
           </h2>
-          {(owners.length > 1 || owners[0] !== null) && (
-            <div className="who" role="tablist" aria-label="Whose">
-              {owners.map((o) => {
-                const c = castFor(o);
-                const on = o === owner;
-                const place = placeOf(o);
-                return (
-                  <button key={o ?? ""} type="button" role="tab" aria-selected={on} className={cx(on && "on", !left(o) && "free")} {...points(place < 0 ? null : { who: place })} onClick={() => setSel(o)}>
-                    {on && <motion.span layoutId={`who-${m.id}`} className="glide" transition={quick} />}
-                    <Avatar who={c} size={20} />
-                    <span>
-                      <Swap text={c.name} />
-                    </span>
-                    <small aria-label={left(o) ? `${left(o)} left` : "All done"}>
-                      <Swap text={left(o) ? String(left(o)) : "✓"} />
-                    </small>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          <Fits>
-            <ul key={owner ?? ""} style={{ "--who": colourOf(castFor(owner).hue), "--of": inkOf(castFor(owner).hue) } as CSSProperties}>
-              {own.map(({ a, i }, k) => (
-                <Fragment key={`${i}:${a.refs.join()}`}>
-                  <motion.li {...rise(Math.min(k, 8))}>
-                    <Statement
-                      m={m}
-                      cast={cast}
-                      refs={a.refs}
-                      origin={a.origin}
-                      className={cx("todo", a.done && "is")}
-                      onShow={onShow}
-                      before={<Ring done={a.done} fixed={fixed} onClick={() => tick(i, !a.done)} />}
-                      after={
-                        <>
-                          {(a.due || !fixed) && due(a, i)}
-                          {!fixed && <Owner m={m} cast={cast} owner={a.owner} onChange={(name) => save((x) => void (x.actions[i].owner = name))} onDelete={() => save((x) => void x.actions.splice(i, 1))} />}
-                        </>
-                      }
-                    >
-                      {editable("actions", i, a.task, "task")}
-                    </Statement>
-                  </motion.li>
-                  {adding("actions", i + 1)}
-                </Fragment>
-              ))}
-            </ul>
-          </Fits>
+          {/* Everybody once, and what they have to do beside it. */}
+          {owners.map((o) => {
+            const c = castFor(o);
+            const place = placeOf(o);
+            const own = inOrder(s.actions).filter((x) => x.a.owner === o);
+            const last = Math.max(...own.map((x) => x.i)) + 1;
+            return (
+              <div key={o ?? ""} className="of-one-person" style={{ "--who": colourOf(c.hue), "--of": inkOf(c.hue) } as CSSProperties}>
+                <span className="whose-name" {...points(place < 0 ? null : { who: place })}>
+                  <Avatar who={c} size={22} />
+                  <Swap text={c.name} />
+                  {!fixed && (
+                    <button type="button" className="add-one" aria-label={`Add a to-do for ${c.name}`} title="Add" onClick={() => begin("actions", last, o)}>
+                      <Plus size={14} />
+                    </button>
+                  )}
+                </span>
+                <Fits>
+                  <ul>
+                    {own.map(({ a, i }) => (
+                      <li key={`${i}:${a.refs.join()}`}>
+                        <Statement
+                          m={m}
+                          cast={cast}
+                          refs={a.refs}
+                          origin={a.origin}
+                          className={cx("todo", a.done && "is")}
+                          onShow={onShow}
+                          before={<Ring done={a.done} fixed={fixed} onClick={() => tick(i, !a.done)} />}
+                          after={
+                            <>
+                              {(a.due || !fixed) && due(a, i)}
+                              {!fixed && <Owner m={m} cast={cast} owner={a.owner} onChange={(name) => save((x) => void (x.actions[i].owner = name))} onDelete={() => save((x) => void x.actions.splice(i, 1))} />}
+                            </>
+                          }
+                        >
+                          {editable("actions", i, a.task, "task")}
+                        </Statement>
+                      </li>
+                    ))}
+                    {adding("actions", last, o)}
+                  </ul>
+                </Fits>
+              </div>
+            );
+          })}
         </motion.section>
       )}
 
@@ -477,7 +491,7 @@ function AskedOne({ m, i, onShow }: { m: Meeting; i: number; onShow: (line: numb
   const a = m.asked[i];
   const [is, set] = useMoment();
   return (
-    <motion.li className="asked" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }}>
+    <motion.li className="asked" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.1 } }}>
       <header>
         <b>{nameOf(a.question)}</b>
         <IconButton label="Copy the answer" title="Copy" onClick={() => api.copy(withoutMarks(a.answer)).then(set, failed)}>
@@ -498,8 +512,7 @@ function AskedOne({ m, i, onShow }: { m: Meeting; i: number; onShow: (line: numb
 export function Asked({ m, onShow }: { m: Meeting; onShow: (line: number) => void }) {
   if (!m.asked.length) return null;
   return (
-    <motion.section {...rise(4)}>
-      <h2>You asked</h2>
+    <div className="you-asked">
       <ul className="asks">
         <AnimatePresence initial={false}>
           {m.asked.map((a, i) => (
@@ -507,7 +520,7 @@ export function Asked({ m, onShow }: { m: Meeting; onShow: (line: number) => voi
           ))}
         </AnimatePresence>
       </ul>
-    </motion.section>
+    </div>
   );
 }
 

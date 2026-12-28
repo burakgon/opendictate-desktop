@@ -39,6 +39,14 @@ realfft = "3"
 symphonia = { version = "0.5", default-features = false, features = ["aac", "alac", "aiff", "caf", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# Meetings as files. The first two set the text of a PDF in any language, with the fonts of the system, and write it.
+parley = { version = "0.14", default-features = false, features = ["system"] }
+krilla = { version = "0.8.2", default-features = false, features = ["raster-images"] }
+# Where a line may end, also in Thai. It has to be the version parley has.
+icu_segmenter = { version = "~2.4.0", default-features = false, features = ["compiled_data"] }
+icu_provider = { version = "2.4", default-features = false }
+flate2 = "1"
+rusty_mp3 = "1.8"
 
 # Only for opendictate-engine: OpenDictate itself must not depend on it. With shared libraries it
 # uses the best there is on each computer: a graphics chip through Vulkan, or one of several
@@ -60,6 +68,8 @@ default-features = false
 
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.13"
+# Only for its feature: fontconfig is looked for when it is needed, not when OpenDictate starts.
+fontique = { version = "0.14", default-features = false, features = ["system", "fontconfig-dlopen"] }
 ashpd = { version = "0.13", default-features = false, features = ["tokio", "global_shortcuts", "settings"] }
 gdkwayland-sys = "0.18"
 gtk = "0.18"
@@ -74,7 +84,7 @@ zbus = { version = "5", default-features = false, features = ["tokio", "blocking
 rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
@@ -83,8 +93,11 @@ tauri-plugin-autostart = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 enigo = "0.6"
+# For the icons of apps. Tauri has it anyway.
+png = "0.18"
 windows-sys = { version = "0.61", features = [
-    "Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Registry", "Win32_System_Threading",
+    "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Threading",
     "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
 ] }
 

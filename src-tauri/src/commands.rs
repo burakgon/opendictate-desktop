@@ -22,7 +22,7 @@ use crate::{
     meetings::Meetings,
     platform::{self, Environment},
     providers::{self, Endpoint, ModelInfo, ProviderInfo},
-    settings::{ProviderConfig, Settings},
+    settings::{ModelRef, ProviderConfig, Settings},
     tray,
     updates::{Update, Updates},
 };
@@ -84,6 +84,9 @@ pub fn save_settings(app: AppHandle, engine: State<'_, Arc<Engine>>, state: Stat
     if old.general.theme != settings.general.theme || old.onboarded != settings.onboarded {
         tray::sync_theme(&app, &settings);
     }
+    if settings.dictation.keep_sound_days < old.dictation.keep_sound_days {
+        sweep_sounds(&app, &engine);
+    }
     if settings.meetings.llm.is_nobody() && !old.meetings.llm.is_nobody() {
         if let Some(meetings) = app.try_state::<Arc<Meetings>>() {
             meetings.nobody_writes();
@@ -91,6 +94,14 @@ pub fn save_settings(app: AppHandle, engine: State<'_, Arc<Engine>>, state: Stat
     }
     let _ = app.emit("od://settings", &settings);
     Ok(())
+}
+
+/// Deletes the sounds of dictations that have been kept long enough.
+pub fn sweep_sounds(app: &AppHandle, engine: &Engine) {
+    let days = engine.settings.read().dictation.keep_sound_days;
+    if engine.history.sweep(days, crate::history::now_ms()) {
+        let _ = app.emit("od://history", ());
+    }
 }
 
 #[tauri::command]
@@ -202,9 +213,49 @@ pub fn history_delete(engine: State<'_, Arc<Engine>>, id: u64) {
     engine.history.delete(id);
 }
 
+/// Takes back that it was deleted.
 #[tauri::command]
-pub fn history_clear(engine: State<'_, Arc<Engine>>) {
-    engine.history.clear();
+pub fn history_restore(engine: State<'_, Arc<Engine>>, id: u64) -> R<()> {
+    engine.history.restore(id).then_some(()).ok_or_else(|| "This dictation can’t be brought back any more.".into())
+}
+
+/// Deletes them for good: several, or all of them.
+#[tauri::command]
+pub fn history_clear(engine: State<'_, Arc<Engine>>, ids: Option<Vec<u64>>) {
+    engine.history.forget(ids.as_deref());
+}
+
+/// What was said, as a WAV file.
+#[tauri::command]
+pub async fn history_sound(engine: State<'_, Arc<Engine>>, id: u64) -> R<tauri::ipc::Response> {
+    let history = engine.history.clone();
+    let wav = tauri::async_runtime::spawn_blocking(move || history.sound(id)).await.map_err(err)?.map_err(|e| format!("{e:#}"))?;
+    Ok(tauri::ipc::Response::new(wav))
+}
+
+/// Has the same sound written down by another model.
+#[tauri::command]
+pub async fn history_again(engine: State<'_, Arc<Engine>>, id: u64, model: ModelRef) -> R<Entry> {
+    let engine = engine.inner().clone();
+    engine.write_again(id, model).await.map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn history_version(engine: State<'_, Arc<Engine>>, id: u64, index: usize) -> R<Entry> {
+    engine.choose_version(id, index).ok_or_else(|| "This dictation is no longer there.".into())
+}
+
+/// What an app is called, and its picture.
+#[tauri::command]
+pub async fn app_about(ids: Vec<String>) -> Vec<crate::apps::App> {
+    tauri::async_runtime::spawn_blocking(move || ids.iter().map(|id| crate::apps::about(id)).collect()).await.unwrap_or_default()
+}
+
+/// Shows a file in its folder.
+#[tauri::command]
+pub async fn show_file(app: AppHandle, path: String) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener().reveal_item_in_dir(path).map_err(err)
 }
 
 #[tauri::command]

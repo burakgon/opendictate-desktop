@@ -30,6 +30,9 @@ export const File = draw(<><path d="M4.3 2h4.9L13 5.8v6.5A1.7 1.7 0 0 1 11.3 14H
 export const Sun = draw(<><circle cx="8" cy="8" r="2.9" /><path d="M8 1.5v1.3M8 13.2v1.3M1.5 8h1.3M13.2 8h1.3M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9" /></>);
 export const Night = draw(<path d="M13.2 9.6A5.7 5.7 0 0 1 6.4 2.8a5.7 5.7 0 1 0 6.8 6.8Z" />);
 export const Wand = draw(<><path d="M3 13 9.8 6.2" /><path d="M11.5 1.8v3M10 3.3h3M13.6 7.3v2M12.6 8.3h2M6.6 2.3v1.8M5.7 3.2h1.8" /></>);
+export const House = draw(<path d="M2.500 7.200 8 2.500l5.500 4.700M4 6.200v6.300c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V6.200M6.700 13.300V9.700h2.600v3.600" />);
+/** The star of commands, as in the strip. */
+export const Star = draw(<path d="M8 1.6c.5 3.700 2.700 5.900 6.400 6.400C10.700 8.500 8.500 10.700 8 14.400 7.500 10.700 5.300 8.500 1.600 8 5.300 7.500 7.500 5.300 8 1.600Z" fill="currentColor" stroke="none" />);
 export const Someone = draw(<path d="M8 8.2a2.9 2.9 0 1 0 0-5.8 2.9 2.9 0 0 0 0 5.8ZM2.6 14.4c.500-2.7 2.7-4.3 5.4-4.3s4.9 1.6 5.4 4.3Z" fill="currentColor" stroke="none" />);
 export const People = draw(<><circle cx="6" cy="5.3" r="2.5" /><path d="M1.7 13.2a4.3 4.3 0 0 1 8.6 0M10.6 3.1a2.5 2.5 0 0 1 0 4.5M12 9.5a4.3 4.3 0 0 1 2.3 3.7" /></>);
 export const Chip = draw(<><rect x="4" y="4" width="8" height="8" rx="2" /><path d="M6.3 1.8v2M9.7 1.8v2M6.3 12.2v2M9.7 12.2v2M1.8 6.3h2M1.8 9.7h2M12.2 6.3h2M12.2 9.7h2" /></>);
@@ -58,6 +61,34 @@ export const Code = draw(<path d="M5.4 4.6 2 8l3.4 3.4M10.6 4.6 14 8l-3.4 3.4M9.
 export const Globe = draw(<><circle cx="8" cy="8" r="6" /><path d="M2.2 8h11.6M8 2c1.9 1.7 2.8 3.700 2.8 6S9.900 12.300 8 14c-1.900-1.700-2.800-3.700-2.800-6S6.100 3.700 8 2Z" /></>);
 export const Days = draw(<><rect x="2.300" y="3.200" width="11.400" height="10.500" rx="2.200" /><path d="M2.500 6.700h11M5.400 1.900v2.300M10.600 1.900v2.300" /></>);
 export const Book = draw(<path d="M8 4.1C6.6 3 4.7 2.6 2.3 2.7v9.6c2.4-.1 4.3.3 5.7 1.4 1.4-1.1 3.3-1.5 5.7-1.4V2.7C11.3 2.6 9.4 3 8 4.1ZM8 4.1v9.5" />);
+
+
+/* Things one can go to are solid, with a second tone behind: they are told apart at a glance. */
+const cut = (d: ReactNode) =>
+  function Solid({ size = 18 }: { size?: number }) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 20 20" fill="currentColor" className="solid" aria-hidden="true">
+        {d}
+      </svg>
+    );
+  };
+const turn = [0, 45, 90, 135, 180, 225, 270, 315];
+export const HomeSolid = cut(<><path className="behind" d="M4.200 8.200h11.600v6.900a2.500 2.500 0 0 1-2.500 2.500H6.700a2.500 2.500 0 0 1-2.500-2.500Z" /><path d="M8.560 2.630a2.200 2.200 0 0 1 2.880 0l6.130 5.260c.98.84.39 2.450-.91 2.450H3.340c-1.300 0-1.890-1.610-.91-2.450Z" /><path d="M8.100 17.600v-3.100a1.900 1.900 0 0 1 3.800 0v3.100Z" /></>);
+export const PeopleSolid = cut(<><g className="behind"><circle cx="14" cy="6.900" r="2.650" /><path d="M13.700 11.200c2.900 0 5.200 1.850 5.200 4.450 0 .85-.62 1.450-1.450 1.450h-3.100c.18-.4.27-.84.27-1.300 0-1.820-.88-3.400-2.260-4.450.43-.1.88-.15 1.340-.15Z" /></g><circle cx="7.300" cy="6.100" r="3.250" /><path d="M7.300 10.900c-3.400 0-6.100 2.050-6.100 4.850 0 .85.62 1.450 1.450 1.450h9.300c.83 0 1.450-.6 1.450-1.450 0-2.800-2.700-4.850-6.100-4.850Z" /></>);
+export const StarSolid = cut(<path d="M10 1.300c.62 4.800 3.300 7.900 8.700 8.700-5.400.8-8.080 3.900-8.700 8.700-.62-4.800-3.300-7.900-8.700-8.700 5.400-.8 8.080-3.900 8.700-8.700Z" />);
+export const BookSolid = cut(<><path className="behind" d="M5.700 2.200h1.700v15.600H5.700a2.500 2.500 0 0 1-2.500-2.500V4.700a2.500 2.500 0 0 1 2.500-2.500Z" /><path fillRule="evenodd" d="M6.900 2.200h7.400a2.500 2.500 0 0 1 2.500 2.500v10.600a2.500 2.500 0 0 1-2.500 2.500H6.900ZM11.150 6.300c-.27-.72-1.290-.72-1.560 0l-2.500 6.700h1.560l.52-1.480h2.400l.52 1.480h1.560Zm-.78 1.900.77 2.070H9.600Z" transform="translate(1.250 0)" /></>);
+export const GearSolid = cut(<><g className="behind">{turn.map((a) => <rect key={a} x="8.450" y="1.300" width="3.100" height="5" rx="1.250" transform={`rotate(${a} 10 10)`} />)}</g><path fillRule="evenodd" d="M10 3.700a6.300 6.300 0 1 0 0 12.600 6.300 6.300 0 0 0 0-12.600Zm0 3.750a2.550 2.550 0 1 1 0 5.100 2.550 2.550 0 0 1 0-5.100Z" /></>);
+export const KeysSolid = cut(<><rect className="behind" x="1.200" y="4.300" width="17.600" height="11.400" rx="3" /><path d="M4 6.900h1.900v1.900H4ZM7.350 6.900h1.900v1.900h-1.900ZM10.700 6.900h1.900v1.900h-1.900ZM14.050 6.900H16v1.900h-1.950ZM6.200 11.300h7.600v1.900H6.200Z" /></>);
+export const MicSolid = cut(<><path className="behind" d="M4.300 8.500a.85.85 0 0 1 1.700 0v.7a4 4 0 0 0 8 0v-.7a.85.85 0 0 1 1.700 0v.7a5.700 5.700 0 0 1-4.850 5.630v1.970h1.700a.85.85 0 0 1 0 1.700h-5.100a.85.85 0 0 1 0-1.700h1.700v-1.970A5.700 5.700 0 0 1 4.300 9.200Z" /><rect x="7" y="1.500" width="6" height="10.300" rx="3" /></>);
+export const ChipSolid = cut(<><path className="behind" d="M6.700 1.300h1.700v17.400H6.700ZM11.600 1.300h1.700v17.400h-1.700ZM1.300 6.700h17.400v1.700H1.300ZM1.300 11.600h17.400v1.700H1.300Z" /><path fillRule="evenodd" d="M6.400 3.700h7.200a2.700 2.700 0 0 1 2.700 2.700v7.200a2.700 2.700 0 0 1-2.700 2.700H6.400a2.700 2.700 0 0 1-2.700-2.700V6.400a2.700 2.700 0 0 1 2.700-2.700Zm1.500 3.400a.8.8 0 0 0-.8.8v4.200c0 .44.36.8.8.8h4.200a.8.8 0 0 0 .8-.8V7.900a.8.8 0 0 0-.8-.8Z" /></>);
+export const Shorter = draw(<path d="M2.500 4.200h11M2.500 8h6.800M2.500 11.800h3.600M13.700 8l-2 2M13.700 8l-2-2" />);
+export const List = draw(<><path d="M6.300 4.200h7.200M6.300 8h7.200M6.300 11.800h7.200" /><path d="M2.800 4.200h.010M2.800 8h.010M2.800 11.800h.010" strokeWidth="2.200" /></>);
+export const Smile = draw(<><circle cx="8" cy="8" r="6" /><path d="M5.500 9.400a3 3 0 0 0 5 0M6 6.300h.010M10 6.300h.010" /></>);
+export const Quote = draw(<path d="M6.500 5.200c-2 .3-3.200 1.600-3.200 3.500v1.900h3.200V7.900H4.900M12.700 5.200c-2 .3-3.200 1.600-3.200 3.500v1.900h3.200V7.900h-1.600" />);
+export const Loud = draw(<><path d="M2.600 6.300v3.400h2.300l3.300 2.700V3.600L4.900 6.300Z" fill="currentColor" /><path d="M10.700 6a2.900 2.900 0 0 1 0 4M12.600 4.100a5.500 5.500 0 0 1 0 7.800" /></>);
+export const Eye = draw(<><path d="M1.700 8S4 3.800 8 3.800 14.300 8 14.300 8 12 12.200 8 12.200 1.700 8 1.700 8Z" /><circle cx="8" cy="8" r="1.900" /></>);
+export const Right = draw(<path d="m6.200 3.500 4.500 4.500-4.500 4.500" />);
+export const Arrow = draw(<path d="M2.800 8h10M9.300 4.500 12.800 8l-3.500 3.500" />);
 
 /** The moon of the app's icon, small: the same lines as in the system tray (src-tauri/src/tray/moon.rs). */
 export const Logo = ({ size = 16 }: { size?: number }) => (

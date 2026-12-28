@@ -5,9 +5,11 @@ import { clock } from "../lib/format";
 import { firstOf } from "./ui";
 
 export interface Ref {
-  /** When it was said, in seconds. */
-  at: number;
+  /** When it was said, in seconds. Nothing: the whole of it is meant. */
+  at: number | null;
   title: string;
+  /** Which meeting it was, where there are several. */
+  mark?: ReactNode;
   go: () => void;
 }
 const MARKS = /((?:\s*\[\d+(?:[,–-]\s*\d+)*\])+)/g;
@@ -24,8 +26,9 @@ export function Answer({ text, refOf, big }: { text: string; refOf: (n: number) 
         .filter((x) => x.ref)
         .slice(0, 3)
         .map(({ n, ref }) => (
-          <button key={`${i}:${n}`} type="button" title={ref!.title} className="ref" onClick={ref!.go}>
-            {clock(ref!.at)}
+          <button key={`${i}:${n}`} type="button" title={ref!.title} className="ref" aria-label={ref!.title} onClick={ref!.go}>
+            {ref!.mark}
+            {ref!.at !== null && clock(ref!.at)}
           </button>
         ));
     });

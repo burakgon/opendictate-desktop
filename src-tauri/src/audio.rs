@@ -49,7 +49,12 @@ pub struct Recorder {
     pub level: Arc<AtomicU32>,
     /// The same in more detail, for the strip.
     pub ear: Arc<Ear>,
+    /// What has been recorded so far, for whoever wants to read along.
+    so_far: Arc<Mutex<Option<SoFar>>>,
 }
+
+/// The samples, and how many of them make a second.
+type SoFar = (Arc<Mutex<Vec<f32>>>, u32);
 
 /// Where a recording tells how loud it is.
 #[derive(Clone)]
@@ -67,11 +72,18 @@ impl Meter {
 
 impl Recorder {
     pub fn new() -> Self {
-        Self { active: Mutex::new(None), level: Arc::default(), ear: Arc::default() }
+        Self { active: Mutex::new(None), level: Arc::default(), ear: Arc::default(), so_far: Arc::default() }
     }
 
     fn meter(&self) -> Meter {
         Meter { level: self.level.clone(), ear: self.ear.clone() }
+    }
+
+    /// What was recorded from that sample on.
+    pub fn since(&self, from: usize) -> Option<Captured> {
+        let (samples, sample_rate) = self.so_far.lock().clone()?;
+        let samples = samples.lock();
+        Some(Captured { samples: samples.get(from..).unwrap_or_default().to_vec(), sample_rate })
     }
 
     pub fn is_recording(&self) -> bool {
@@ -93,12 +105,13 @@ impl Recorder {
         let meter = self.meter();
         meter.rest();
         let device_name = device_name.to_string();
+        let so_far = self.so_far.clone();
 
         // Testing aid: replay a WAV file instead of opening the microphone at all.
         if let Some(path) = test_audio() {
             let thread = thread::Builder::new()
                 .name("od-capture".into())
-                .spawn(move || replay_thread(&path, meter, stop_rx, ready_tx))
+                .spawn(move || replay_thread(&path, meter, &so_far, stop_rx, ready_tx))
                 .context("could not spawn the capture thread")?;
             let _ = ready_rx.recv();
             *guard = Some(Active { stop_tx, thread });
@@ -107,7 +120,7 @@ impl Recorder {
 
         let thread = thread::Builder::new()
             .name("od-capture".into())
-            .spawn(move || capture_thread(&device_name, meter, stop_rx, ready_tx))
+            .spawn(move || capture_thread(&device_name, meter, &so_far, stop_rx, ready_tx))
             .context("could not spawn the capture thread")?;
 
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
@@ -151,12 +164,14 @@ pub fn test_audio() -> Option<String> {
 }
 
 /// Plays back a WAV file's levels in real time, as if it were being recorded.
-fn replay_thread(path: &str, meter: Meter, stop_rx: mpsc::Receiver<()>, ready_tx: mpsc::Sender<Result<()>>) -> Result<Captured> {
+fn replay_thread(path: &str, meter: Meter, so_far: &Mutex<Option<SoFar>>, stop_rx: mpsc::Receiver<()>, ready_tx: mpsc::Sender<Result<()>>) -> Result<Captured> {
     let captured = std::fs::read(path).map_err(anyhow::Error::from).and_then(|b| decode_wav(&b));
     let _ = ready_tx.send(Ok(()));
     let captured = captured?;
     let (all, rate) = (&captured.samples, captured.sample_rate);
     let mut hearing = Hearing::new(meter.ear.clone(), rate);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    *so_far.lock() = Some((heard.clone(), rate));
     let began = Instant::now();
     let mut done = 0;
     while let Err(mpsc::RecvTimeoutError::Timeout) = stop_rx.recv_timeout(Duration::from_millis(10)) {
@@ -166,9 +181,11 @@ fn replay_thread(path: &str, meter: Meter, stop_rx: mpsc::Receiver<()>, ready_tx
         part.resize(due - done, 0.0);
         done = due;
         hearing.push(&part);
+        heard.lock().extend_from_slice(&part);
         let rms = (part.iter().map(|v| v * v).sum::<f32>() / part.len().max(1) as f32).sqrt();
         meter.level.store(rms.to_bits(), Ordering::Relaxed);
     }
+    *so_far.lock() = None;
     Ok(captured)
 }
 
@@ -272,6 +289,7 @@ where
 fn capture_thread(
     device_name: &str,
     meter: Meter,
+    so_far: &Mutex<Option<SoFar>>,
     stop_rx: mpsc::Receiver<()>,
     ready_tx: mpsc::Sender<Result<()>>,
 ) -> Result<Captured> {
@@ -303,6 +321,7 @@ fn capture_thread(
 
     let (stream, buffer, sample_rate) = match setup() {
         Ok(v) => {
+            *so_far.lock() = Some((v.1.clone(), v.2));
             let _ = ready_tx.send(Ok(()));
             v
         }
@@ -315,6 +334,7 @@ fn capture_thread(
     // Block until asked to stop (or the engine goes away).
     let _ = stop_rx.recv();
     drop(stream);
+    *so_far.lock() = None;
     let samples = std::mem::take(&mut *buffer.lock());
     Ok(Captured { samples, sample_rate })
 }

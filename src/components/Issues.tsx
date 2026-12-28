@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { api, type ModelRef } from "../lib/api";
 import { useLocal, useStatus } from "../lib/live";
 import { soft } from "../lib/move";
+import { openHow } from "../lib/how";
 import { useNav } from "../lib/nav";
 import { computer } from "../lib/platform";
 import { useStore, useUsable } from "../lib/store";
@@ -18,7 +19,8 @@ export function Issues({ page }: { page: "meetings" | "dictations" }) {
   const local = useLocal();
   const last = useStatus();
 
-  const models = <Button onClick={() => go({ page: "settings", tab: "models" })}>Open settings</Button>;
+  /** It is put right where it is chosen: the panel comes out of the button. */
+  const models = (step: string) => <Button onClick={(e) => openHow(page === "meetings" ? "meetings" : "home", { step, from: e.currentTarget })}>Choose another</Button>;
   const list: { id?: string; title: ReactNode; text?: ReactNode; action?: ReactNode; sign?: ReactNode }[] = [];
   /** Why a model can't be used, if it can't. */
   const missing = ({ provider, model }: ModelRef): string | null => {
@@ -27,7 +29,7 @@ export function Issues({ page }: { page: "meetings" | "dictations" }) {
     const m = local.find(model);
     return m ? (m.problem ?? `${m.name} isn’t on this ${computer} yet.`) : "Its model isn’t known any more.";
   };
-  const about = (title: string, model: ModelRef, soon?: string) => {
+  const about = (step: string, title: string, model: ModelRef, soon?: string) => {
     // What is on its way isn't trouble.
     const m = model.provider === "local" ? local.find(model.model) : undefined;
     if (soon && (m?.state === "coming" || m?.state === "trying")) {
@@ -47,7 +49,7 @@ export function Issues({ page }: { page: "meetings" | "dictations" }) {
       return true;
     }
     const text = missing(model);
-    if (text) list.push({ title, text, action: models });
+    if (text) list.push({ title, text, action: models(step) });
     return !!text;
   };
 
@@ -55,10 +57,10 @@ export function Issues({ page }: { page: "meetings" | "dictations" }) {
   if (providers.length > 0) {
     if (page === "meetings") {
       const { stt, llm } = settings.meetings;
-      if (!about("Meetings can be recorded, but not written down", stt, "You can record already. It is written down when the download is done.")) about("Meetings are written down, but not summed up", llm);
+      if (!about("writes", "Meetings can be recorded, but not written down", stt, "You can record already. It is written down when the download is done.")) about("sums", "Meetings are written down, but not summed up", llm);
     } else {
       const d = settings.dictation;
-      if (!about("OpenDictate can’t write down what you say yet", d.stt, "You can dictate as soon as the download is done.") && d.polish) about("What you say isn’t cleaned up", d.polish_model);
+      if (!about("writes", "OpenDictate can’t write down what you say yet", d.stt, "You can dictate as soon as the download is done.") && d.polish) about("tidies", "What you say isn’t tidied up", d.polish_model);
     }
   }
   if (page === "dictations" && system) {
@@ -73,7 +75,7 @@ export function Issues({ page }: { page: "meetings" | "dictations" }) {
     else if (!system.injection_ok) list.push({ title: "OpenDictate can’t type into other apps yet", action: general });
     if (!system.hotkeys.ok) {
       // On Linux it is mostly the permission to read the keyboard, which is given under General.
-      const shortcuts = <Button onClick={() => go({ page: "settings", tab: "dictation" })}>Open settings</Button>;
+      const shortcuts = <Button onClick={() => go({ page: "settings", tab: "keys" })}>Open settings</Button>;
       list.push({ title: "The shortcuts don’t work", text: system.hotkeys.message, action: env.os === "linux" && !env.input_access ? general : shortcuts });
     }
     if (last?.phase === "error" && last.retryable)

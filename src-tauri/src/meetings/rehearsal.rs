@@ -142,6 +142,8 @@ async fn rehearsal() {
         notes: &notes,
         transcript: None,
         people: named.people().iter().map(|p| labels[&p.id].clone()).collect(),
+        me: "",
+        translated: None,
     };
     println!("{}", doc.markdown());
     let s = &written.summary;

@@ -1,0 +1,139 @@
+/* Glass ------------------------------------------------------------------------------------------------------------------------
+
+   What one takes hold of is made of it, and what comes up above a page. What one reads never is. One sees it by its body,
+   which is lighter than what lies below it, not by a line around it: only its upper edge catches a little light, and more
+   when the pointer comes near. It bends what goes on behind it where the web view is able to (src/lib/glass.ts); in the
+   app on a Mac it is the glass of the system. */
+
+:root {
+  /* On a page, where nothing goes on behind it */
+  --key: rgb(255 255 255 / 0.115);
+  --key-over: rgb(255 255 255 / 0.165);
+  --push: rgb(255 255 255 / 0.2);
+  --push-over: rgb(255 255 255 / 0.26);
+  --push-text: #fff;
+  --track: rgb(46 46 46 / 0.72);
+  --track-rim: inset 0 0 0 0.5px rgb(255 255 255 / 0.03);
+  /* Above it */
+  --clear: rgb(58 58 58 / 0.72);
+  --clear-over: rgb(74 74 74 / 0.78);
+  --rim: inset 0 0.5px 0 rgb(255 255 255 / 0.17), inset 0 1px 1px rgb(255 255 255 / 0.045), inset 0 0 0 0.5px rgb(255 255 255 / 0.035);
+  --lift: var(--rim), 0 1px 2px rgb(0 0 0 / 0.26);
+  --thick: inset 0 0.5px 0 rgb(255 255 255 / 0.24), inset 0 0 0 0.5px rgb(255 255 255 / 0.08), 0 0 0 0.5px rgb(0 0 0 / 0.6);
+  --soft: blur(5px) saturate(1.5);
+  --blur: blur(22px) saturate(1.6);
+  --glow: rgb(255 255 255 / 0.075);
+  --glint: rgb(255 255 255 / 0.3);
+  --spring: cubic-bezier(0.3, 1.6, 0.5, 1);
+  --settle: cubic-bezier(0.3, 1.25, 0.5, 1);
+}
+:root[data-theme="light"] {
+  --key: rgb(255 255 255 / 0.82);
+  --key-over: #fff;
+  --push: #3a3a3a;
+  --push-over: #4b4b4b;
+  --track: rgb(222 222 222 / 0.78);
+  --track-rim: inset 0 0.5px 1px rgb(0 0 0 / 0.07);
+  --clear: rgb(252 252 252 / 0.68);
+  --clear-over: rgb(255 255 255 / 0.82);
+  --rim: inset 0 0.5px 0 #fff, inset 0 1.5px 1.5px -0.5px rgb(255 255 255 / 0.9), inset 0 -0.5px 0 rgb(255 255 255 / 0.9), inset 0 0 0 0.5px rgb(255 255 255 / 0.5);
+  --lift: var(--rim), 0 0 0 0.5px rgb(0 0 0 / 0.13), 0 1px 2px rgb(0 0 0 / 0.1), 0 3px 10px rgb(0 0 0 / 0.07);
+  --thick: var(--rim), 0 0 0 0.5px rgb(0 0 0 / 0.15);
+  --glow: rgb(255 255 255 / 0.7);
+  --glint: rgb(0 0 0 / 0.26);
+}
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring: linear(0, 0.091, 0.301, 0.548, 0.776, 0.955, 1.072, 1.133, 1.148, 1.132, 1.1, 1.063, 1.03, 1.005, 0.988, 0.98, 0.978, 0.981, 0.986, 0.991, 0.996, 1, 1.002, 1.003, 1.003, 1.003, 1);
+    --settle: linear(0, 0.106, 0.322, 0.548, 0.737, 0.873, 0.959, 1.007, 1.027, 1.031, 1.028, 1.021, 1.014, 1.008, 1.004, 1.001, 1, 0.999, 0.999, 0.999, 1);
+  }
+}
+
+/* The light of the pointer: on the edges near it, and in the one it is on. A press lights it up from there. */
+:is(.press, .push, .pick, .share, .tabs, .pill, .find, .finds, .player, .play, .round, .chip, .who-is, .to-record, .byline) { position: relative; isolation: isolate; }
+.player { position: absolute; }
+:is(.press, .push, .pick, .share, .tabs, .pill, .find, .finds, .player, .play, .round, .chip, .who-is, .to-record, .byline)::before { content: ""; position: absolute; z-index: 1; inset: 0; padding: 1px; border-radius: inherit; background: radial-gradient(76px at var(--lx, 50%) var(--ly, 0), var(--glint), transparent); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); opacity: var(--near, 0); transition: opacity 0.35s; pointer-events: none; }
+:is(.press, .push, .pick, .share, .pill, .find, .finds, .player, .play, .round, .to-record, .byline)::after { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: radial-gradient(64px at var(--lx, 50%) var(--ly, 50%), var(--glow), transparent); opacity: 0; transition: opacity 0.3s; pointer-events: none; }
+:is(.press, .push, .pick, .share, .pill, .find, .finds, .player, .play, .round, .to-record, .byline):hover::after { opacity: 1; }
+:is(.press, .push, .pick, .share, .play, .round, .to-record, .byline):active::after { background: radial-gradient(110px at var(--lx, 50%) var(--ly, 50%), rgb(255 255 255 / 0.3), rgb(255 255 255 / 0.08)); transition-duration: 0.06s; }
+:disabled:is(.press, .push, .pick, .share)::after { content: none; }
+
+/* It gives way a little, and springs back. */
+:is(.press, .push, .pick, .share, .play, .round, .to-record, .byline) { transition: scale 0.5s var(--spring), background-color 0.15s, color 0.15s, opacity 0.2s; }
+:is(.press, .pick, .share, .byline):active:not(:disabled) { scale: 1.045; transition-duration: 0.12s; }
+:is(.push, .to-record):active:not(:disabled) { scale: 1.03; transition-duration: 0.12s; }
+:is(.play, .round):active:not(:disabled) { scale: 1.09; transition-duration: 0.12s; }
+
+/* What floats above the page */
+.find { background: rgb(var(--ink) / 0.085); box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.07); }
+.find:hover { background: rgb(var(--ink) / 0.12); }
+[data-theme="light"] .find { background: rgb(255 255 255 / 0.5); box-shadow: var(--rim), 0 0 0 0.5px rgb(0 0 0 / 0.1); }
+.pill, .round, .bar :is(.press, .share, .finds) { background: var(--clear); box-shadow: var(--lift); -webkit-backdrop-filter: var(--soft); backdrop-filter: var(--soft) var(--lens,); }
+:is(.round, .bar :is(.press, .share)):hover { background: var(--clear-over); }
+.round { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; color: var(--t1); }
+/* Several that belong together lie in one drop. */
+.pill { display: flex; align-items: center; flex: none; height: 32px; padding: 2px; border-radius: 16px; }
+.pill .icon { border-radius: 14px; }
+.pill .share { height: 28px; margin: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.pill .share:is(:hover, .on) { background: var(--on); }
+.pill .share::before { content: none; }
+
+/* One of a few ----------------------------------------------------------------------------------------------------------------- */
+
+.tabs { --rd: 14px; flex: none; display: block; width: -moz-fit-content; width: fit-content; padding: 2px; border-radius: 16px; touch-action: none; }
+.tabs > .base { position: absolute; inset: 0; border-radius: inherit; background: var(--track); box-shadow: var(--track-rim); -webkit-backdrop-filter: var(--soft); backdrop-filter: var(--soft) var(--lens,); }
+.choices { position: relative; display: grid; grid-auto-flow: column; }
+.even .choices { grid-auto-columns: minmax(max-content, 1fr); }
+.choice { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 13px; border-radius: var(--rd); font-size: 12.5px; line-height: 18px; font-weight: var(--medium); color: var(--t2); white-space: nowrap; transition: color 0.2s; }
+.tabs > .choices { -webkit-mask-image: linear-gradient(90deg, #000 calc(var(--from, 0) * 1px), transparent 0 calc(var(--to, 0) * 1px), #000 0); mask-image: linear-gradient(90deg, #000 calc(var(--from, 0) * 1px), transparent 0 calc(var(--to, 0) * 1px), #000 0); }
+.tabs > .choices > .choice:hover { color: var(--t1); }
+.choice:focus-visible { outline: none; }
+.tabs:has(> .choices > .choice:focus-visible) > .drop { outline: 2px solid var(--focus); outline-offset: 1px; }
+.seen { position: absolute; inset: 2px; pointer-events: none; clip-path: var(--shows); }
+.seen > .choices { transform: scale(var(--larger, 1)); transform-origin: calc((var(--x, 0) + var(--w, 0) / 2) * 1px) 50%; }
+.seen .choice { color: var(--strong); }
+.tabs > .drop { position: absolute; left: 2px; top: 2px; width: calc(var(--w, 0) * 1px); height: calc(100% - 4px); border-radius: var(--rd); transform: translateX(calc(var(--x, 0) * 1px)) scale(var(--sx, 1), var(--sy, 1)); pointer-events: none; -webkit-backdrop-filter: none; backdrop-filter: var(--lens, none); }
+/* At rest it is a quiet surface. Up in the air it is clear, and all light is in its edge. */
+.tabs > .drop::before, .tabs > .drop::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.tabs > .drop::before { background: rgb(255 255 255 / 0.19); box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.2), inset 0 0 0 0.5px rgb(255 255 255 / 0.03), 0 1px 3px rgb(0 0 0 / 0.24); opacity: calc(1 - 0.72 * var(--up, 0)); }
+.tabs > .drop::after { background: linear-gradient(rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.02) 38%, rgb(255 255 255 / 0.07)); box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.9), inset 0 -0.5px 0 rgb(255 255 255 / 0.66), inset 0 0 0 0.5px rgb(255 255 255 / 0.3), inset 0 2px 5px -1px rgb(255 255 255 / 0.3), inset 0 -3px 6px -2px rgb(255 255 255 / 0.2), 0 5px 16px rgb(0 0 0 / 0.42), 0 1px 3px rgb(0 0 0 / 0.3); opacity: var(--up, 0); }
+[data-theme="light"] .tabs > .drop::before { background: #fff; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.09), 0 1px 3px rgb(0 0 0 / 0.16); }
+[data-theme="light"] .tabs > .drop::after { background: linear-gradient(rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.2) 40%, rgb(255 255 255 / 0.5)); box-shadow: inset 0 0.5px 0 #fff, inset 0 0 0 0.5px rgb(255 255 255 / 0.8), inset 0 2px 5px -1px #fff, 0 0 0 0.5px rgb(0 0 0 / 0.12), 0 6px 16px rgb(0 0 0 / 0.18), 0 1px 3px rgb(0 0 0 / 0.12); }
+.tabs[aria-disabled] { opacity: 0.45; }
+
+/* What comes up above everything ------------------------------------------------------------------------------------------------- */
+
+.sheet, .how, .box, .dialog, .toast, .told, .tip, .player { -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur) var(--lens,); }
+.sheet, .toast, .told, .tip, .player { box-shadow: var(--thick), var(--s2); }
+.how, .box, .dialog { box-shadow: var(--thick), var(--s3); }
+.toast, .told { background: var(--float); }
+
+/* What is in a menu gets clear while it opens. */
+:root:not([data-os="linux"]) .sheet.pops > .roll > div, :root:not([data-os="linux"]) .sheet.pop > * { animation: clears 0.24s ease-out both; }
+@keyframes clears { from { opacity: 0; filter: blur(5px); } }
+/* A switch. While it goes over, its knob is a drop, too (src/lib/glass.ts). */
+.switch i { transition: translate 0.46s var(--settle), background-color 0.2s; }
+input[type="range"]::-webkit-slider-thumb { transition: scale 0.4s var(--spring), background-color 0.15s, box-shadow 0.15s; }
+input[type="range"]:active::-webkit-slider-thumb { scale: 1.45 1.4; background: rgb(255 255 255 / 0.22); box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.95), inset 0 -0.5px 0 rgb(255 255 255 / 0.7), inset 0 0 0 0.5px rgb(255 255 255 / 0.4), inset 0 2px 4px -1px rgb(255 255 255 / 0.4), 0 3px 10px rgb(0 0 0 / 0.4); transition-duration: 0.12s; }
+[data-theme="light"] input[type="range"]:active::-webkit-slider-thumb { background: rgb(255 255 255 / 0.55); box-shadow: inset 0 0 0 0.5px #fff, 0 0 0 0.5px rgb(0 0 0 / 0.2), 0 3px 10px rgb(0 0 0 / 0.2); }
+
+/* In the app on a Mac it is the glass of the system: its web view has this once `useSystemAppearance` is on. What is ours is
+   only how dark it is. The system itself minds who wants to see nothing through it, or more contrast. */
+@supports (-apple-visual-effect: -apple-system-glass-material) {
+  :root[data-os="mac"] { --clear: rgb(20 20 20 / 0.42); --clear-over: rgb(44 44 44 / 0.42); --own: -apple-system-glass-material; }
+  :root[data-os="mac"][data-theme="light"] { --clear: rgb(255 255 255 / 0.2); --clear-over: rgb(255 255 255 / 0.5); }
+  [data-os="mac"] :is(.pill, .round, .tabs > .base, .sheet, .how, .box, .dialog, .toast, .told, .tip, .player, .bar :is(.press, .share, .finds):not(.pill *)) { -apple-visual-effect: var(--own); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+  [data-os="mac"] :is(.sheet, .how, .box, .dialog, .player, .tip) { background: rgb(24 24 24 / 0.5); }
+  [data-os="mac"] :is(.toast, .told) { background: rgb(44 44 44 / 0.5); }
+  [data-os="mac"][data-theme="light"] :is(.sheet, .how, .box, .dialog, .player, .tip, .toast, .told) { background: rgb(255 255 255 / 0.4); }
+}
+
+/* Whoever asks for it sees nothing through it. */
+@media (prefers-reduced-transparency: reduce) {
+  :root { --clear: #2a2a2a; --clear-over: #353535; --sheet: #262626; --float: #343434; --soft: none; --blur: none; }
+  :root[data-theme="light"] { --clear: #fafafa; --clear-over: #fff; --sheet: #f9f9f9; --float: #fdfdfd; }
+}
+@media (prefers-contrast: more) {
+  :root { --rim: inset 0 0 0 1px rgb(255 255 255 / 0.55); --clear: #242424; }
+  :root[data-theme="light"] { --rim: inset 0 0 0 1px rgb(0 0 0 / 0.55); --clear: #fff; }
+}

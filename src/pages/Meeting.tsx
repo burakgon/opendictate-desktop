@@ -8,19 +8,25 @@ import { Cover } from "../components/Cover";
 import { FIND, Find } from "../components/Find";
 import { Fix } from "../components/Fix";
 import { Issues } from "../components/Issues";
-import { Again, Ask, Copy, More, Out, Pen, People, Save, Search, Trash, Waves } from "../components/icons";
+import { Again, Back, Copy, More, Out, Pen, People, Save, Search, Trash, Waves } from "../components/icons";
 import { Copied, Swap, Tells, useMoment } from "../components/parts";
-import { finding, openSearch } from "../components/Search";
+import { AskOne } from "../components/AskField";
+import { finding } from "../components/Search";
 import { titleOf } from "../components/Side";
+import { Switcher } from "../components/Switcher";
 import { Button, cx, Editable, MenuItem, MenuLine, Notice, Popover } from "../components/ui";
 import { api, meetings, type Brief, type Meeting, type Progress } from "../lib/api";
 import { day, length, names, time } from "../lib/format";
-import { useBriefs, useMeeting, useNow } from "../lib/live";
+import { arrives } from "../components/RecordIt";
+import { scrolls, useLight } from "../light/Light";
+import { taking, useBriefs, useMeeting, useNow } from "../lib/live";
+import { comes, lands as arrivesAt, leaves } from "../lib/flight";
 import { fade, hazy, lands, quick, rise, soft } from "../lib/move";
-import { useNav, type Route } from "../lib/nav";
+import { openHow } from "../lib/how";
+import { useNav } from "../lib/nav";
 import { computer, keys } from "../lib/platform";
 import { hint, open as play, points, shut, toggle } from "../lib/player";
-import { failed, say } from "../lib/say";
+import { failed } from "../lib/say";
 import { castIn } from "../lib/sound";
 import { useStore } from "../lib/store";
 import { Correct, Rewrite } from "./meeting/Dialogs";
@@ -30,6 +36,11 @@ import { listenAgain, Who } from "./meeting/People";
 import { Player } from "./meeting/Player";
 import { Asked, Notes, Summary, type Change } from "./meeting/Summary";
 import { Words } from "./meeting/Words";
+import { SaveAs } from "./meeting/SaveAs";
+import { Reads, type Tongue } from "./meeting/Tongue";
+import { remove } from "../components/Deleted";
+import { useModelName } from "../components/ModelPicker";
+import { doing as whoDoes } from "../lib/catalog";
 
 type Tab = "summary" | "words" | "notes";
 const TABS: { id: Tab; name: string }[] = [
@@ -41,8 +52,11 @@ const LIVE: { id: Tab; name: string }[] = [
   { id: "notes", name: "Your notes" },
 ];
 
+/** How loud it is where something is recorded. */
+const room = () => taking.level[taking.level.length - 1] ?? 0;
+const HEARS = { kind: "records", hears: room } as const;
+
 /** Where to choose who sums up meetings. */
-const SUMMARIES: Route = { page: "settings", tab: "models", find: "services" };
 
 /** What is known about it in the list, or as much of that as the meeting itself tells. */
 function useBrief(m: Meeting): Brief {
@@ -64,18 +78,48 @@ export function MeetingPage({ id, line }: { id: string; line?: number }) {
 }
 
 function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number }) {
-  const { route } = useNav();
+  const { route, back } = useNav();
+  const top = useRef<HTMLElement>(null);
+  const [flew] = useState(() => comes(m.id));
+  // Whichever way it is left, it flies back when its row is there again.
+  useLayoutEffect(() => {
+    const [moon, title] = [top.current!.querySelector<HTMLElement>(".moon"), top.current!.querySelector("h1")];
+    arrivesAt(m.id, moon, title);
+    return () => leaves(m.id, moon?.isConnected ? moon : null, title, true);
+  }, []);
   const is = m.state === "recording";
   const b = useBrief(m);
   const [tab, setTab] = useState<Tab>(is || line !== undefined ? "words" : "summary");
   const [show, setShow] = useState<{ line: number } | undefined>(line === undefined ? undefined : { line });
   // `null` as long as nobody wants to find anything.
   const [query, setQuery] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"rewrite" | "correct" | null>(null);
+  const [dialog, setDialog] = useState<"rewrite" | "correct" | "save" | null>(null);
+  /** Somebody puts right what was misheard. */
+  const [edits, setEdits] = useState(false);
+  const [tongue, setTongue] = useState<Tongue | null>(null);
+  const { settings } = useStore();
+  const by = useModelName()("meeting_text", whoDoes(settings, "meeting_text"));
+  const translate = async (name: string | null) => {
+    setEdits(false);
+    if (!name) return setTongue(null);
+    setTongue({ name, lines: null, shows: "other" });
+    try {
+      const lines = await meetings.translate(m.id, name);
+      setTongue((t) => (t?.name === name ? { ...t, lines } : t));
+    } catch (e) {
+      setTongue(null);
+      failed(e);
+    }
+  };
   const [picked, setPicked] = useState("");
   const [away, setAway] = useState(false);
+  /** Its title has gone on below the bar, and stands in it now. */
+  const [named, setNamed] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
   const name = useRef<HTMLSpanElement>(null);
+  const foot = useRef<HTMLDivElement>(null);
+  // The button that was pressed becomes the bar of the recording.
+  useLayoutEffect(() => void (is && arrives(foot.current)), []);
 
   // After it the summary is what everybody waits for.
   const was = useRef(is);
@@ -83,6 +127,9 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
     was.current = is;
     setTab(is ? "words" : "summary");
   }
+  // As long as nothing can be read yet, the voice is what there is to see.
+  useLight(is ? HEARS : null);
+  useLayoutEffect(() => scrolls(0), [is]);
   useEffect(() => play(m), [m]);
   useEffect(() => () => shut(m.id), [m.id]);
 
@@ -102,6 +149,7 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
   const choose = (t: Tab) => {
     setTab(t);
     setQuery(null);
+    setEdits(false);
     setShow(undefined);
   };
 
@@ -145,19 +193,26 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
   const [hit, setHit] = useState(-1);
   const [hits, setHits] = useState(0);
   const places = () => [...(scroll.current?.querySelectorAll("[data-hit]") ?? [])];
+  const looks = useRef("");
+  const stop = (all: Element[], next: number) => {
+    setHit(next);
+    all.forEach((el, i) => el.toggleAttribute("data-now", i === next));
+    all[next].scrollIntoView({ block: "center", behavior: "smooth" });
+  };
   useLayoutEffect(() => {
     const all = places();
-    all.forEach((el) => el.removeAttribute("data-now"));
+    const fresh = looks.current !== (query ?? "").trim();
+    looks.current = (query ?? "").trim();
     setHits(all.length);
+    // While somebody types, the first place from here on comes into view by itself.
+    const from = scroll.current?.getBoundingClientRect().top ?? 0;
+    if (fresh && looks.current && all.length) return stop(all, Math.max(0, all.findIndex((el) => el.getBoundingClientRect().top >= from + 60)));
+    all.forEach((el) => el.removeAttribute("data-now"));
     setHit(-1);
   }, [query, view, m.lines]);
   const step = (back: boolean) => {
     const all = places();
-    if (!all.length) return;
-    const next = (Math.max(hit, back ? 0 : -1) + (back ? -1 : 1) + all.length) % all.length;
-    setHit(next);
-    all.forEach((el, i) => el.toggleAttribute("data-now", i === next));
-    all[next].scrollIntoView({ block: "center", behavior: "smooth" });
+    if (all.length) stop(all, (Math.max(hit, back ? 0 : -1) + (back ? -1 : 1) + all.length) % all.length);
   };
 
   const unsummed = m.state === "ready" && !m.summary && !m.work && !m.trouble && m.lines.length > 0;
@@ -167,29 +222,33 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
   const part = m.state === "transcribing" && m.secs > 0 ? m.written / m.secs : null;
   return (
     <>
-      <header className={cx("bar", away && "away")} data-tauri-drag-region="deep">
+      <div className={cx("scroll", away && "away", !hears && !is && "bare")} ref={scroll} onScroll={(e) => (setAway(e.currentTarget.scrollTop > 4), setNamed(e.currentTarget.scrollTop > 84), scrolls(e.currentTarget.scrollTop))}>
+      <header className="bar of-one" data-tauri-drag-region="deep">
         <span className="at">
-          <motion.b initial={false} animate={{ opacity: away ? 1 : 0, y: away ? 0 : 8 }} transition={quick}>
+          <Tells text="Back" keys={keys("[")}>
+            <button type="button" className="round" data-lens="" aria-label="Back" onClick={back}>
+              <Back size={17} />
+            </button>
+          </Tells>
+          <motion.b initial={false} animate={{ opacity: named ? 1 : 0, y: named ? 0 : 8 }} transition={quick}>
             {titleOf(m)}
           </motion.b>
         </span>
-        <div className="tabs" role="tablist" data-tauri-drag-region="false">
-          {(is ? LIVE : TABS).map((x) => (
-            <button key={x.id} type="button" role="tab" aria-selected={shown === x.id} className={cx(shown === x.id && "on")} onClick={() => choose(x.id)}>
-              {shown === x.id && <motion.span layoutId="tab" className="glide" transition={quick} />}
-              <span>
-                <Swap text={x.name} />
-              </span>
-            </button>
-          ))}
-        </div>
+        <Switcher label="What is shown" value={shown} set={choose} options={(is ? LIVE : TABS).map((x) => ({ value: x.id, name: x.name }))} />
         <span className="acts" data-tauri-drag-region="false">
           {query !== null ? (
             <motion.span {...fade} exit={undefined}>
               <Find value={query} onChange={setQuery} placeholder="Find in the transcript" at={query.trim() && (hit < 0 ? hits : `${hit + 1} of ${hits}`)} onEnter={step} onClose={() => setQuery(null)} />
             </motion.span>
+          ) : edits && shown === "words" ? (
+            <motion.span key="edits" className="while-edits" {...fade} exit={undefined}>
+              <small>Click a word and type</small>
+              <Button primary onClick={() => setEdits(false)}>
+                Done
+              </Button>
+            </motion.span>
           ) : (
-            <>
+            <span className="pill" data-lens="">
               {shown === "words" && !is && m.lines.length > 0 && (
                 <Tells text="Find in the transcript" keys={keys("F")}>
                   <button type="button" className="icon" aria-label="Find in the transcript" onClick={() => setQuery("")}>
@@ -197,23 +256,15 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
                   </button>
                 </Tells>
               )}
-              {!is && m.lines.length > 0 && m.state === "ready" && (
-                <Tells text="Ask about this meeting">
-                  <button type="button" className="icon" aria-label="Ask about this meeting" onClick={() => openSearch(m)}>
-                    <Ask />
-                  </button>
-                </Tells>
-              )}
-              {!is && (m.lines.length > 0 || !!m.notes.trim()) && <Share m={m} />}
+              {!is && (m.lines.length > 0 || !!m.notes.trim()) && <Share m={m} save={() => setDialog("save")} />}
               <Menu m={m} is={is} open={setDialog} rename={() => name.current?.focus()} pick={setPicked} />
-            </>
+            </span>
           )}
         </span>
       </header>
-      <div className={cx("scroll", !hears && !is && "bare")} ref={scroll} onScroll={(e) => setAway(e.currentTarget.scrollTop > 84)}>
         <article className="page">
-          <motion.header className="title" {...lands}>
-            <Cover b={b} size={76} opens part={part} />
+          <motion.header ref={top} className={cx("title", is && "of-now")} {...lands} initial={flew ? { opacity: 1 } : lands.initial}>
+            {!is && <Cover b={b} size={76} opens={!flew} part={part} />}
             <div>
               <h1>
                 <Editable
@@ -221,7 +272,7 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
                   className="named"
                   value={m.title}
                   label="Name of the meeting"
-                  hint={is ? "What is it about?" : titleOf({ ...m, state: "ready" })}
+                  hint={is ? "Add a title" : titleOf({ ...m, state: "ready" })}
                   onChange={(title) => {
                     change((x) => ({ ...x, title }));
                     meetings.rename(m.id, title).catch(failed);
@@ -265,21 +316,32 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
               {view === "summary" && (
                 <>
                   {unsummed && <Unwritten onWrite={() => setDialog("rewrite")} />}
-                  <Summary m={m} change={change} onShow={toLine} />
-                  <Asked m={m} onShow={toLine} />
+                  <Summary m={m} change={change} onShow={toLine}>
+                    {m.state === "ready" && m.lines.length > 0 && (
+                      <>
+                        <AskOne m={m} />
+                        <Asked m={m} onShow={toLine} />
+                      </>
+                    )}
+                  </Summary>
                   <motion.section {...rise(5)}>
                     <h2>Your notes</h2>
                     <Notes m={m} change={change} />
                   </motion.section>
                 </>
               )}
-              {view === "words" && (m.lines.length ? <Words m={m} scroll={scroll} query={query ?? ""} show={show} more={m.state === "transcribing"} /> : work ? !hitch && <Writing work={work} part={part} /> : !m.trouble && <p className="hint">Nobody said anything.</p>)}
+              {view === "words" && (m.lines.length ? (
+                <>
+                  {!edits && !m.work && <Reads tongue={tongue} by={by} set={(shows) => setTongue((t) => t && { ...t, shows })} choose={translate} edit={() => (setTongue((t) => t && { ...t, shows: "own" }), setEdits(true))} />}
+                  <Words m={m} scroll={scroll} query={query ?? ""} show={show} more={m.state === "transcribing"} edits={edits} onEdit={setEdits} tongue={tongue} />
+                </>
+              ) : work ? !hitch && <Writing work={work} part={part} /> : !m.trouble && <p className="hint">Nobody said anything.</p>)}
             </motion.div>
           </AnimatePresence>
         </article>
       </div>
       {(is || hears) && (
-        <div className="player">
+        <div className="player" data-lens="panel" ref={foot}>
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.div key={is ? "listens" : "plays"} className="inner" {...fade}>
               {is ? <Recorder /> : <Player m={m} onShow={toLine} />}
@@ -288,6 +350,7 @@ function Opened({ m, change, line }: { m: Meeting; change: Change; line?: number
         </div>
       )}
       {dialog === "rewrite" && <Rewrite m={m} onClose={() => setDialog(null)} />}
+      {dialog === "save" && <SaveAs list={[b]} tongue={tongue?.lines ? { name: tongue.name, lines: tongue.lines } : null} onClose={() => setDialog(null)} />}
       {dialog === "correct" && <Correct m={m} picked={picked} onClose={() => setDialog(null)} />}
     </>
   );
@@ -361,6 +424,7 @@ function About({ m, is }: { m: Meeting; is: boolean }) {
           </>
         )}
       </div>
+      {is && <p className="tells-them">Let everyone know. What is said appears here about a minute later.</p>}
     </>
   );
 }
@@ -393,7 +457,6 @@ function Writing({ work, part }: { work: Progress; part: number | null }) {
 /** Every word is there, only nobody has summed it up. */
 function Unwritten({ onWrite }: { onWrite: () => void }) {
   const { settings } = useStore();
-  const { go } = useNav();
   const can = !!settings.meetings.llm.provider;
   return (
     <motion.section className="card unwritten" {...rise(0)}>
@@ -402,14 +465,14 @@ function Unwritten({ onWrite }: { onWrite: () => void }) {
         <p>{can ? "It was only written down." : "It was only written down: no model is chosen that sums meetings up."}</p>
       </div>
       <span className="does">
-        <Button onClick={can ? onWrite : () => go(SUMMARIES)}>{can ? "Write a summary…" : "Choose a model"}</Button>
+        <Button onClick={(e) => (can ? onWrite() : openHow("meetings", { step: "sums", from: e.currentTarget }))}>{can ? "Write a summary…" : "Choose a model"}</Button>
       </span>
     </motion.section>
   );
 }
 
 /** Everything that takes it out of here. */
-function Share({ m }: { m: Meeting }) {
+function Share({ m, save }: { m: Meeting; save: () => void }) {
   const [is, set] = useMoment();
   const copy = (what: "record" | "transcript" | "everything") => meetings.copy(m.id, what).then(set, failed);
   return (
@@ -447,8 +510,8 @@ function Share({ m }: { m: Meeting }) {
               </MenuItem>
             )}
             <MenuLine />
-            <MenuItem icon={<Save />} onClick={item(() => meetings.save(m.id).then((p) => p && say("Saved"), failed))}>
-              Save as Markdown…
+            <MenuItem icon={<Save />} note="PDF, Word, subtitles, sound" onClick={() => (close(), window.setTimeout(save, 0))}>
+              Save as a file…
             </MenuItem>
           </>
         );
@@ -465,8 +528,8 @@ function Menu({ m, is, open, rename, pick }: { m: Meeting; is: boolean; open: (d
     if (await api.confirm("Delete the sound?", "The transcript and the summary stay. You won’t be able to listen to the meeting any more.", "Delete Sound")) meetings.deleteSound(m.id).catch(failed);
   };
   const deleteAll = async () => {
-    if (!(await api.confirm(`Delete “${titleOf(m)}”?`, `Its summary, transcript, notes and sound are deleted for good.${m.file ? " The Markdown file stays." : ""}`, "Delete"))) return;
-    meetings.delete(m.id).then(() => go({ page: "meetings" }, true), failed);
+    // It can be brought back, so nobody is asked.
+    await remove([m.id], () => go({ page: "meetings" }, true));
   };
   const discard = async () => {
     if (!(await api.confirm("Discard this recording?", `It is stopped, and nothing of it is kept on this ${computer}.`, "Discard"))) return;
@@ -496,7 +559,7 @@ function Menu({ m, is, open, rename, pick }: { m: Meeting; is: boolean; open: (d
             </MenuItem>
             {!is && (
               <>
-                <MenuItem icon={<Again />} disabled={!m.lines.length || !!m.work} onClick={item(() => (writer ? open("rewrite") : go(SUMMARIES)))}>
+                <MenuItem icon={<Again />} disabled={!m.lines.length || !!m.work} onClick={item(() => (writer ? open("rewrite") : openHow("meetings", { step: "sums", from: document.querySelector<HTMLElement>(".bar [aria-label=More]") ?? undefined })))}>
                   {again}
                 </MenuItem>
                 {m.sound && (
@@ -527,7 +590,7 @@ function Menu({ m, is, open, rename, pick }: { m: Meeting; is: boolean; open: (d
                   </MenuItem>
                 )}
                 <MenuItem bad icon={<Trash />} onClick={item(deleteAll)}>
-                  Delete the meeting…
+                  Delete the meeting
                 </MenuItem>
               </>
             )}
