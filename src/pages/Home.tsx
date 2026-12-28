@@ -199,7 +199,7 @@ export function Home() {
   const deleteAll = async (keys: string[]) => {
     const said = keys.filter((k) => /^e-?\d+$/.test(k)).map((k) => Number(k.slice(1)));
     const met = keys.filter((k) => !/^e-?\d+$/.test(k));
-    if (said.length > 1 && !(await api.confirm(`Delete ${count(said.length, "dictation")}?`, met.length ? `They are gone for good. The ${count(met.length, "meeting")} can be restored for 30 days.` : "They are gone for good.", "Delete"))) return;
+    if ((said.length > 1 || (said.length && met.length)) && !(await api.confirm(`Delete ${count(said.length, "dictation")}?`, met.length ? `${said.length === 1 ? "It is" : "They are"} gone for good. The ${count(met.length, "meeting")} can be restored for 30 days.` : "They are gone for good.", "Delete"))) return;
     endPicking();
     if (said.length === 1 && !met.length) return remove(said[0]);
     setEntries((l) => l && l.filter((x) => !said.includes(x.id)));

@@ -175,14 +175,16 @@ pub fn abilities(model: &str) -> Abilities {
     Abilities { speakers: local().is_ok_and(|l| l.is_here(VOICES)), times: true, terms }
 }
 
-/// Gets a model for dictation ready, while the user is still speaking.
 /// The rough text of a few seconds, for somebody who is still speaking. Nothing is listened to twice, and whoever stops
 /// waiting for it stops it.
 pub async fn glance(model: &str, samples: &[f32], language: Option<&str>, terms: &[String]) -> Result<String> {
     let local = local()?;
     let model = local.usable(model, language)?;
     let terms = if model.terms { terms } else { &[] };
-    let text = local.quick.hear(local.path(model), &to_i16(samples), language, terms, false, Duration::from_secs(20)).await;
+    let sound = to_i16(samples);
+    // Whoever only reads along gives up early. Whether something is wrong with the engine is for the real text to find out.
+    let text = tokio::time::timeout(Duration::from_secs(20), local.quick.hear(local.path(model), &sound, language, terms, false, Duration::from_secs(120)));
+    let text = text.await.map_err(|_| anyhow!("{} can’t keep up", model.id))?;
     Ok(text.map_err(|e| plainly(model, e))?.text)
 }
 
@@ -208,6 +210,7 @@ pub fn quickest(own: Option<&str>, language: Option<&str>) -> Option<String> {
     fits.first().map(|(_, id)| id.to_string())
 }
 
+/// Gets a model for dictation ready, while the user is still speaking.
 pub async fn warm_up(model: &str) {
     let Ok(local) = local() else { return };
     let Ok(model) = local.usable(model, None) else { return };

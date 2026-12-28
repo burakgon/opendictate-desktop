@@ -197,6 +197,11 @@ impl Store {
         let mut number = 1;
         meeting.id = loop {
             let id = if number == 1 { name.clone() } else { format!("{name}-{number}") };
+            // A deleted one may want to come back to its place.
+            if number < 100 && bin(&self.root).join(&id).exists() {
+                number += 1;
+                continue;
+            }
             match fs::create_dir(self.dir(&id)) {
                 Ok(()) => break id,
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && number < 100 => number += 1,
@@ -575,6 +580,13 @@ mod tests {
         assert_eq!(s.transcript(&b).lines.len(), 1);
         assert_eq!(Store::load(s.root.clone()).get(&b).unwrap().deleted, 0);
         // For good.
+        // The same file once more doesn't take the place of the one that was deleted.
+        let was = s.get(&b).unwrap();
+        s.discard(&b, 5).unwrap();
+        let twin = s.add(Meeting { id: String::new(), deleted: 0, ..was }).unwrap().id;
+        assert!(twin != b);
+        s.restore(&b).unwrap();
+        s.remove(&twin).unwrap();
         s.discard(&a, 10).unwrap();
         s.discard(&b, 20).unwrap();
         s.forget(|m| m.deleted < 15).unwrap();

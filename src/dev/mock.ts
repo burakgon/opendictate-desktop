@@ -880,6 +880,7 @@ const commands: Record<string, (a: any) => unknown> = {
     history = history.filter((h) => h.id !== a.id);
   },
   history_sound: (a) => hum(history.find((h) => h.id === a.id)?.audio_secs ?? 3),
+  was_misheard: (a) => String(a.was)[0].toLowerCase() === String(a.now)[0].toLowerCase(),
   app_about: (a) => (a.ids as string[]).map((id) => APPS[id] ?? { id, name: id, icon: null, kind: "other" }),
   history_restore: () => void (history = [...history, ...(took ? [took] : [])].sort((a, b) => b.ts - a.ts)),
   history_again: async (a) => {
