@@ -190,7 +190,7 @@ fn takes() -> Vec<Take> {
         told("cancelled", status("cancelled", "Cancelled", |_| {})),
         told("nothing", status("cancelled", "No speech detected", |_| {})),
         told("error", status("error", "OpenRouter didn’t answer in time.", |s| s.act = Some(Act::Retry))),
-        told("long-error", status("error", "The model “gpt-9” doesn’t exist, or your key may not use it. Choose another one in the settings, under Speech and AI, and then try again.", |s| s.act = Some(Act::Retry))),
+        told("long-error", status("error", "The model “gpt-9” doesn’t exist, or your key may not use it. Choose another one in OpenDictate, and then try again.", |s| s.act = Some(Act::Retry))),
         told("unpolished", notice("error", "Typed without cleaning it up", &crate::chatgpt::Problem::UsageLimit.to_string(), open())),
         told("recording", notice("recording", "Recording", "Let everyone know.", open())),
         told("recorded", notice("done", "Meeting recorded", "The summary follows in a moment.", None)),

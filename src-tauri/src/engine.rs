@@ -1211,7 +1211,7 @@ impl Engine {
             Prepared::Speech(wav, secs) => (wav, secs),
             Prepared::Silent => return Ok(Outcome::Nothing("No speech detected".into())),
             Prepared::Muted => {
-                return Err(anyhow!("No sound from the microphone. Is it muted, or is another one chosen in the settings, under Microphone?"))
+                return Err(anyhow!("No sound from the microphone. Is it muted, or is another one chosen in OpenDictate?"))
             }
         };
         self.process_wav(id, mode, wav, secs, turn).await

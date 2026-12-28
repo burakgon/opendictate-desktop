@@ -112,7 +112,7 @@ src-tauri/src/
     summary.rs         draft, check, long meetings in parts, answers to questions
     store.rs           the files, and searching them
     across.rs          questions about all meetings at once
-    export.rs          Markdown and rich text
+    export/            meetings as files: Markdown, rich text, PDF, Word, subtitles, sound
 assets/icons/          the drawings behind src-tauri/icons, small sizes drawn for themselves (Assets.car is made of OpenDictate.icon with actool)
 ```
 
