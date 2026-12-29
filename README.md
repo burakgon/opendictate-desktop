@@ -221,5 +221,5 @@ To [Dictate](https://github.com/DevEmperor/DictateKeyboard) by DevEmperor, the A
 
 <p align="center">
   <a href="https://bgnresearch.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/made-dark.png" /><img src="docs/pictures/made.png" width="200" alt="Made by BGN Research" /></picture></a><br />
-  <sub><a href="LICENSE">MIT</a> © Burak Gon</sub>
+  <sub><a href="LICENSE">MIT</a> © BGN Research</sub>
 </p>
