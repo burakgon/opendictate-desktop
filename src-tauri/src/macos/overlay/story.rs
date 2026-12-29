@@ -85,7 +85,7 @@ impl Note {
                 mood: match (s.about, &s.act) {
                     ("recording", _) => Mood::Red,
                     ("error", _) => Mood::Fails,
-                    (_, Some(Act::RecordCall)) => Mood::Asks,
+                    (_, Some(Act::RecordCall | Act::HearPlaying)) => Mood::Asks,
                     _ => Mood::Tick,
                 },
                 title,
@@ -94,6 +94,7 @@ impl Note {
                     let name = match a {
                         Act::RecordCall => "Record",
                         Act::Unlearn(_) => "Undo",
+                        Act::HearPlaying => "Allow",
                         _ => "Open",
                     };
                     (name, a)

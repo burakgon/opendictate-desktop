@@ -19,6 +19,14 @@ pub fn in_call() -> Option<bool> {
     Some(apps.iter().any(|app| !app.starts_with("com.apple.") || OF_APPLE.contains(&app.as_str())))
 }
 
+/// Whether the microphone is in use. Where the system tells nothing else, before macOS 14, that may be a call.
+pub fn somebody_listens() -> bool {
+    #[cfg(target_os = "macos")]
+    return crate::macos::system_audio::microphone_in_use();
+    #[cfg(not(target_os = "macos"))]
+    return true;
+}
+
 #[cfg(target_os = "linux")]
 pub fn in_call() -> Option<bool> {
     let list = |what: &str| {

@@ -25,6 +25,8 @@ pub const TARGET_RATE: u32 = 16_000;
 pub struct Captured {
     pub samples: Vec<f32>,
     pub sample_rate: u32,
+    /// When the first of the samples was heard. Nobody knows that of a file.
+    pub began: Option<Instant>,
 }
 
 impl Captured {
@@ -53,8 +55,33 @@ pub struct Recorder {
     so_far: Arc<Mutex<Option<SoFar>>>,
 }
 
-/// The samples, and how many of them make a second.
-type SoFar = (Arc<Mutex<Vec<f32>>>, u32);
+/// A recording that goes on.
+#[derive(Clone)]
+struct SoFar {
+    samples: Arc<Mutex<Vec<f32>>>,
+    rate: u32,
+    clock: Arc<Clock>,
+}
+
+/// Tells when a recording began, by when its sound arrives. That may be late, but never early: the
+/// earliest it can have begun is right.
+#[derive(Default)]
+pub struct Clock(Mutex<Option<(Instant, usize)>>);
+
+impl Clock {
+    /// So many more samples have just arrived.
+    pub fn tick(&self, samples: usize, rate: u32) {
+        let now = Instant::now();
+        let mut known = self.0.lock();
+        let all = known.map_or(0, |(_, n)| n) + samples;
+        let begins = now.checked_sub(Duration::from_secs_f64(all as f64 / f64::from(rate.max(1)))).unwrap_or(now);
+        *known = Some((known.map_or(begins, |(b, _)| b.min(begins)), all));
+    }
+
+    pub fn began(&self) -> Option<Instant> {
+        self.0.lock().map(|(began, _)| began)
+    }
+}
 
 /// Where a recording tells how loud it is.
 #[derive(Clone)]
@@ -81,9 +108,10 @@ impl Recorder {
 
     /// What was recorded from that sample on.
     pub fn since(&self, from: usize) -> Option<Captured> {
-        let (samples, sample_rate) = self.so_far.lock().clone()?;
+        let SoFar { samples, rate, clock } = self.so_far.lock().clone()?;
         let samples = samples.lock();
-        Some(Captured { samples: samples.get(from..).unwrap_or_default().to_vec(), sample_rate })
+        let began = clock.began().map(|b| b + Duration::from_secs_f64(from as f64 / f64::from(rate.max(1))));
+        Some(Captured { samples: samples.get(from..).unwrap_or_default().to_vec(), sample_rate: rate, began })
     }
 
     pub fn is_recording(&self) -> bool {
@@ -171,7 +199,9 @@ fn replay_thread(path: &str, meter: Meter, so_far: &Mutex<Option<SoFar>>, stop_r
     let (all, rate) = (&captured.samples, captured.sample_rate);
     let mut hearing = Hearing::new(meter.ear.clone(), rate);
     let heard = Arc::new(Mutex::new(Vec::new()));
-    *so_far.lock() = Some((heard.clone(), rate));
+    let clock = Arc::new(Clock::default());
+    clock.tick(0, rate);
+    *so_far.lock() = Some(SoFar { samples: heard.clone(), rate, clock: clock.clone() });
     let began = Instant::now();
     let mut done = 0;
     while let Err(mpsc::RecvTimeoutError::Timeout) = stop_rx.recv_timeout(Duration::from_millis(10)) {
@@ -186,7 +216,7 @@ fn replay_thread(path: &str, meter: Meter, so_far: &Mutex<Option<SoFar>>, stop_r
         meter.level.store(rms.to_bits(), Ordering::Relaxed);
     }
     *so_far.lock() = None;
-    Ok(captured)
+    Ok(Captured { began: clock.began(), ..captured })
 }
 
 /// Prefix for PipeWire/PulseAudio sources, recorded through the `pulse` ALSA device.
@@ -293,18 +323,19 @@ fn capture_thread(
     stop_rx: mpsc::Receiver<()>,
     ready_tx: mpsc::Sender<Result<()>>,
 ) -> Result<Captured> {
-    type Running = (Listening, Arc<Mutex<Vec<f32>>>, u32);
-    let setup = || -> Result<Running> {
+    let setup = || -> Result<(Listening, SoFar)> {
         let device = find_input_device(device_name)?;
         let config = device.default_input_config().context("the microphone has no usable configuration")?;
         let sample_rate = config.sample_rate().0;
         let buffer = Arc::new(Mutex::new(Vec::<f32>::with_capacity(sample_rate as usize * 30)));
         let window = (sample_rate / 30).max(1) as usize;
         let (mut sum, mut count) = (0f32, 0usize);
-        let into = buffer.clone();
+        let clock = Arc::new(Clock::default());
+        let (into, ticks) = (buffer.clone(), clock.clone());
         let mut hearing = Hearing::new(meter.ear.clone(), sample_rate);
         let deliver = move |mono: &[f32]| {
             into.lock().extend_from_slice(mono);
+            ticks.tick(mono.len(), sample_rate);
             hearing.push(mono);
             for v in mono {
                 sum += v * v;
@@ -316,14 +347,14 @@ fn capture_thread(
             }
         };
         let stream = open_stream(&device, config, deliver, || {})?;
-        Ok((stream, buffer, sample_rate))
+        Ok((stream, SoFar { samples: buffer, rate: sample_rate, clock }))
     };
 
-    let (stream, buffer, sample_rate) = match setup() {
-        Ok(v) => {
-            *so_far.lock() = Some((v.1.clone(), v.2));
+    let (stream, recording) = match setup() {
+        Ok((stream, recording)) => {
+            *so_far.lock() = Some(recording.clone());
             let _ = ready_tx.send(Ok(()));
-            v
+            (stream, recording)
         }
         Err(e) => {
             let _ = ready_tx.send(Err(anyhow!("{e:#}")));
@@ -335,8 +366,8 @@ fn capture_thread(
     let _ = stop_rx.recv();
     drop(stream);
     *so_far.lock() = None;
-    let samples = std::mem::take(&mut *buffer.lock());
-    Ok(Captured { samples, sample_rate })
+    let samples = std::mem::take(&mut *recording.samples.lock());
+    Ok(Captured { samples, sample_rate: recording.rate, began: recording.clock.began() })
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -548,7 +579,7 @@ pub fn decode_wav(bytes: &[u8]) -> Result<Captured> {
         }
     };
     let samples = raw.chunks(ch).map(|f| f.iter().sum::<f32>() / f.len() as f32).collect();
-    Ok(Captured { samples, sample_rate: spec.sample_rate })
+    Ok(Captured { samples, sample_rate: spec.sample_rate, began: None })
 }
 
 // ---------------------------------------------------------------------------------------------

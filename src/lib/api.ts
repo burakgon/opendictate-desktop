@@ -38,6 +38,10 @@ export type HotkeyMode = "toggle" | "hold" | "hybrid";
 export type HotkeyBackend = "auto" | "evdev" | "portal" | "native" | "disabled";
 export type SelectionMethod = "copy" | "primary" | "none";
 export type OutputMethod = "paste" | "type" | "clipboard";
+/** They are taken out of the recording, silent for as long, stopped for as long (Linux), or left alone. */
+export type Playing = "left_out" | "muted" | "paused" | "heard";
+/** Whether OpenDictate can hear what the computer plays. */
+export type Hearing = "granted" | "denied" | "undetermined" | "unsupported";
 export type PasteShortcut = "auto" | "ctrl_v" | "ctrl_shift_v" | "shift_insert";
 export type OverlayPosition = "bottom" | "top";
 /** How much a model thinks before it answers. */
@@ -133,7 +137,10 @@ export interface Settings {
     sound_volume: number;
     max_seconds: number;
     trim_silence: boolean;
-    pause_media: boolean;
+    /** What happens to music and videos while somebody dictates. */
+    playing: Playing;
+    /** It was said once that macOS has to allow that. */
+    playing_offered: boolean;
   };
   output: {
     method: OutputMethod;
@@ -186,7 +193,7 @@ export interface Status {
   detail: string | null;
   about: "" | "recording" | "error" | "done";
   /** What a click does (only on macOS, where the strip can be clicked). */
-  act: "record_call" | "retry" | "cancel" | { show: string } | { unlearn: string } | null;
+  act: "record_call" | "retry" | "cancel" | "hear_playing" | { show: string } | { unlearn: string } | null;
   /** How to end the recording, for whoever has not done it often. */
   hint: string | null;
   /** What was said, word by word, and what is typed for it. Empty, if that can't be shown. */
@@ -542,7 +549,7 @@ export const api = {
   updateGo: (page: string | null) => invoke<void>("update_go", { page }),
   updateSeen: () => invoke<void>("update_seen"),
   /** macOS: shows the system prompt for a privacy permission. */
-  requestPermission: (kind: "accessibility" | "microphone") => invoke<void>("request_permission", { kind }),
+  requestPermission: (kind: "accessibility" | "microphone" | "system_audio") => invoke<void>("request_permission", { kind }),
   /** macOS: opens System Settings → Privacy & Security at the given pane. */
   openPrivacySettings: (pane: "accessibility" | "microphone" | "input_monitoring" | "system_audio") =>
     invoke<void>("open_privacy_settings", { pane }),
@@ -626,7 +633,7 @@ export const meetings = {
   deleteSound: (id: string) => invoke<void>("meeting_delete_sound", { id }),
   soundPath: (id: string) => invoke<string | null>("meeting_sound_path", { id }),
   sound: (id: string) => invoke<ArrayBuffer>("meeting_sound", { id }),
-  hearing: () => invoke<{ system: "granted" | "denied" | "undetermined" | "unsupported" }>("meeting_hearing"),
+  hearing: () => invoke<{ system: Hearing }>("meeting_hearing"),
 };
 
 /** Subscribes to a backend event for the lifetime of the component. */

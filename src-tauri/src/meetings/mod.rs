@@ -10,7 +10,7 @@ pub mod ask;
 pub mod calls;
 pub mod capture;
 pub mod commands;
-mod echo;
+pub mod echo;
 pub mod export;
 pub(crate) mod flac;
 pub mod import;

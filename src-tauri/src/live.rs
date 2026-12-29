@@ -13,6 +13,7 @@ use crate::{
     audio::{self, Captured, TARGET_RATE},
     engine::{is_hallucination, Engine},
     local,
+    playing::{self, During},
     providers::{self, Endpoint, SttRequest},
     settings::Settings,
     words,
@@ -27,6 +28,8 @@ const SHORT: f32 = 1.2;
 const LONG: f32 = 16.0;
 /// Seconds of silence that end one.
 const PAUSE: f32 = 0.45;
+/// So many seconds before what is new help to tell it from what is only being played.
+const BEFORE: f32 = 4.0;
 /// Whoever needs longer for a phrase can't keep up with somebody who speaks.
 const SLOW: Duration = Duration::from_millis(2600);
 
@@ -75,15 +78,19 @@ pub async fn read_along(engine: Arc<Engine>, reader: Reader, settings: Settings,
     // How much of the rest was there the last time.
     let mut known = 0;
     let mut slow = 0;
+    let mut rate = 0.0;
     while goes_on() {
         tokio::time::sleep(LOOK).await;
-        let Some(raw) = engine.recorder().since(from) else { continue };
-        let (length, rate) = (raw.samples.len(), raw.sample_rate as f32);
+        let before = from.min((BEFORE * rate) as usize);
+        let Some(raw) = engine.recorder().since(from - before) else { continue };
+        rate = raw.sample_rate as f32;
+        let length = raw.samples.len().saturating_sub(before);
         if ((length - known.min(length)) as f32) < NEW * rate {
             continue;
         }
         known = length;
-        let Ok((pcm, part)) = tokio::task::spawn_blocking(move || prepare(raw)).await else { return };
+        let here = engine.clone();
+        let Ok((pcm, part)) = tokio::task::spawn_blocking(move || prepare(&raw, before, |len| here.played(&raw, len))).await else { return };
         let (piece, settled) = match part {
             Part::Nothing => {
                 // The last moment may be the beginning of a word.
@@ -137,8 +144,14 @@ enum Part {
     Open,
 }
 
-fn prepare(raw: Captured) -> (Vec<f32>, Part) {
-    let pcm = audio::resample_to_16k(&raw.samples, raw.sample_rate);
+/// `before`: so many of the samples aren't new. `played`: what was playing at the same time.
+fn prepare(raw: &Captured, before: usize, played: impl Fn(usize) -> Option<During>) -> (Vec<f32>, Part) {
+    let mut pcm = audio::resample_to_16k(&raw.samples, raw.sample_rate);
+    if let Some(own) = played(pcm.len()).and_then(|played| playing::own(&pcm, &played, playing::threads())) {
+        pcm = own.samples;
+    }
+    let old = (before as f32 * TARGET_RATE as f32 / raw.sample_rate.max(1) as f32) as usize;
+    pcm.drain(..old.min(pcm.len()));
     let part = look(&pcm);
     (pcm, part)
 }

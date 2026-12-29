@@ -50,6 +50,7 @@ pub fn create(app: &AppHandle, position: OverlayPosition) -> tauri::Result<()> {
         Act::Retry => tauri::Manager::state::<std::sync::Arc<Engine>>(&app).send(Input::Trigger(Trigger::Retry)),
         Act::Unlearn(word) => drop(crate::commands::change_settings(&app, |s| s.unlearn(&word)).inspect_err(|e| log::warn!("{e:#}"))),
         Act::Cancel => tauri::Manager::state::<std::sync::Arc<Engine>>(&app).send(Input::Trigger(Trigger::Cancel)),
+        Act::HearPlaying => tauri::Manager::state::<std::sync::Arc<Engine>>(&app).ask_to_hear_what_plays(),
     });
     Ok(())
 }

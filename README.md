@@ -35,6 +35,7 @@ OpenDictate is a small app for macOS, Windows and Linux. There is no account to 
 - **Tidied up, if you like.** Punctuation is added, "um"s and false starts are left out, and "new paragraph", "as a list" or "scratch that" is done instead of written.
 - **You see it coming.** The words appear in the strip while you speak, if you have a speech model on your computer.
 - **Right for where you type.** Proper in an e-mail, relaxed in a chat, and as you like it in any other app.
+- **Without the music.** A video goes on in the background? It plays on, and is left out of your text. If you would rather have silence, your computer is muted while you speak.
 - **With your words.** Names and terms you use a lot are spelled the way you wrote them down. Correct a name once, and it is remembered.
 - **Never lost.** If writing it down fails, the recording is kept and can be tried again. You can also go back to an older dictation, hear it, and have it written by another model.
 
@@ -157,7 +158,7 @@ You choose where speech becomes text. **On your computer** it is free, private, 
 <table>
   <tr>
     <th align="left">Mac</th>
-    <td><a href="https://github.com/burakgon/opendictate-desktop/releases/latest/download/OpenDictate-Mac-Apple-Silicon.dmg">Apple silicon</a> or <a href="https://github.com/burakgon/opendictate-desktop/releases/latest/download/OpenDictate-Mac-Intel.dmg">Intel</a>, with macOS 12.3 or later. Signed and notarized. Recording calls needs macOS 14.4.</td>
+    <td><a href="https://github.com/burakgon/opendictate-desktop/releases/latest/download/OpenDictate-Mac-Apple-Silicon.dmg">Apple silicon</a> or <a href="https://github.com/burakgon/opendictate-desktop/releases/latest/download/OpenDictate-Mac-Intel.dmg">Intel</a>, with macOS 12.3 or later. Signed and notarized. Recording calls, and keeping music out of a dictation, needs macOS 14.4.</td>
   </tr>
   <tr>
     <th align="left">Windows</th>
@@ -175,7 +176,7 @@ At the first start it takes a minute to choose where speech becomes text, and to
 <summary><b>On a Mac</b>: what it asks you for</summary>
 
 - **Microphone:** macOS asks the first time you dictate or record.
-- **System audio:** macOS asks the first time you record a call. OpenDictate listens to the computer's sound only while it records one.
+- **System audio:** macOS asks the first time you record a call, or when you want music and videos to stay out of your dictations. OpenDictate listens to the computer's sound only while you record or dictate.
 - **Accessibility** (System Settings, Privacy & Security): lets it paste into other apps, read the text you select, and watch single keys such as Right ⌘. Without it, texts are put on the clipboard.
 - **fn as the shortcut:** set *System Settings, Keyboard, Press 🌐 key to* to *Do Nothing*.
 - **Reminder:** if you like, OpenDictate asks whether to record when a call begins. It looks at which app uses the microphone, not at what is said.

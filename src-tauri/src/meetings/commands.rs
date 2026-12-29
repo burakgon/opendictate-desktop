@@ -202,7 +202,7 @@ fn end(app: AppHandle) {
 #[cfg(target_os = "linux")]
 pub fn make_room(app: &AppHandle) {
     let (engine, meetings) = (app.state::<Arc<Engine>>(), app.state::<Arc<Meetings>>());
-    if engine.busy() || engine.can_retry() || meetings.recording() || meetings.answering() {
+    if engine.busy() || engine.owes_words() || meetings.recording() || meetings.answering() {
         return tray::show_main(app, None);
     }
     end(app.clone());

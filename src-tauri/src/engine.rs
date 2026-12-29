@@ -35,10 +35,11 @@ use crate::{
     meetings::{self, Meetings},
     output::{InsertOutcome, Output},
     overlay,
+    playing::{self, During, Meanwhile, Played},
     providers::{self, msg, ChatOptions, Endpoint, Reasoning, SttRequest},
     history::Version,
     live,
-    settings::{HotkeyMode, ModelRef, SelectionMethod, Settings, Tone},
+    settings::{HotkeyMode, ModelRef, Playing, SelectionMethod, Settings, Tone},
     tray,
     words::{self, Word},
 };
@@ -204,6 +205,9 @@ pub enum Act {
     /// Ends what is being recorded, and types nothing.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Cancel,
+    /// Music and videos may be heard, to keep them out of the text.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    HearPlaying,
 }
 
 /// Something to say that isn't about dictating.
@@ -217,27 +221,54 @@ pub struct Notice {
     pub act: Option<Act>,
 }
 
-/// A recording after resampling and trimming.
+/// A WAV file, and how many seconds it goes on for.
+type Recording = (Arc<Vec<u8>>, f32);
+
+/// A recording after resampling and trimming. If something was taken out of it, because it was playing, the whole one is
+/// there as well: maybe it was the user after all.
 enum Prepared {
-    Speech(Arc<Vec<u8>>, f32),
-    /// Only background noise.
-    Silent,
+    Speech(Recording, Option<Recording>),
+    /// Only background noise, or only what was playing.
+    Silent(Option<Recording>),
     /// Digital silence: the microphone is probably muted.
     Muted,
 }
 
-/// A recording whose transcription failed, kept so it can be retried.
+/// A recording that is kept so it can be retried.
 #[derive(Clone)]
-struct FailedJob {
+struct KeptJob {
+    id: u64,
     wav: Arc<Vec<u8>>,
     secs: f32,
     mode: Mode,
+    /// It couldn't be written down. Otherwise only the computer seemed to speak in it.
+    failed: bool,
+}
+
+/// The last of them.
+#[derive(Default)]
+struct Kept(Option<KeptJob>);
+
+impl Kept {
+    /// Whatever couldn't be written down matters more than what may have been a video. Dictations can overtake each other.
+    fn keep(&mut self, job: KeptJob) {
+        if self.0.as_ref().is_none_or(|k| (k.failed, k.id) < (job.failed, job.id)) {
+            self.0 = Some(job);
+        }
+    }
+
+    /// This one was written down. Then nobody misses the ones before it.
+    fn written(&mut self, id: u64) {
+        self.0.take_if(|k| k.id <= id);
+    }
 }
 
 pub struct Engine {
     app: AppHandle,
     pub settings: Arc<RwLock<Settings>>,
     recorder: Arc<Recorder>,
+    /// What is done about music and videos while somebody dictates.
+    meanwhile: Mutex<Option<Meanwhile>>,
     pub output: Arc<Output>,
     pub llm: Llm,
     pub history: Arc<History>,
@@ -256,7 +287,7 @@ pub struct Engine {
     turns: Arc<Turnstile>,
     /// Serialises everything that touches the clipboard or presses keys.
     io_lock: tokio::sync::Mutex<()>,
-    failed: Mutex<Option<FailedJob>>,
+    kept: Mutex<Kept>,
     /// Cleaning up didn't work the last time, and the user knows.
     unpolished: AtomicBool,
     /// When somebody last dictated something, in milliseconds since 1970. 0: not yet.
@@ -269,6 +300,8 @@ pub struct Engine {
 /// How often the strip tells how to end a dictation.
 const TOLD: u64 = 3;
 const FEEDBACK_DELAY_MS: u64 = 130;
+/// How long it takes to hear that a dictation begins.
+const CHIME_MS: u64 = 260;
 /// A second tap within this time after the first one starts a voice command instead.
 const DOUBLE_TAP_MS: u64 = 450;
 
@@ -284,6 +317,7 @@ impl Engine {
             app,
             settings,
             recorder: Arc::new(Recorder::new()),
+            meanwhile: Mutex::new(None),
             output: Arc::new(Output::new()),
             llm,
             history,
@@ -297,7 +331,7 @@ impl Engine {
             inflight: Mutex::new(HashMap::new()),
             turns: Arc::new(Turnstile::default()),
             io_lock: tokio::sync::Mutex::new(()),
-            failed: Mutex::new(None),
+            kept: Mutex::default(),
             unpolished: AtomicBool::new(false),
             used: AtomicU64::new(0),
             #[cfg(not(target_os = "linux"))]
@@ -358,9 +392,14 @@ impl Engine {
         Some(self.used.load(Ordering::Relaxed)).filter(|at| *at > 0)
     }
 
-    /// The last recording couldn't be written down, and is kept to try it again.
+    /// The last recording is kept to try it again.
     pub fn can_retry(&self) -> bool {
-        self.failed.lock().is_some()
+        self.kept.lock().0.is_some()
+    }
+
+    /// Something the user said couldn't be written down. It is only kept until OpenDictate ends.
+    pub fn owes_words(&self) -> bool {
+        self.kept.lock().0.as_ref().is_some_and(|k| k.failed)
     }
 
     /// Updates everything that reflects "OpenDictate is listening or working": the tray icon,
@@ -455,7 +494,7 @@ impl Engine {
             }
             let id = engine.next_id.fetch_add(1, Ordering::Relaxed);
             let time = Duration::from_millis(match notice.act {
-                Some(Act::RecordCall) => 12_000,
+                Some(Act::RecordCall | Act::HearPlaying) => 12_000,
                 _ if notice.error => 7000,
                 Some(_) => 5000,
                 None => 3500,
@@ -476,6 +515,43 @@ impl Engine {
         if let Some(m) = self.app.try_state::<Arc<Meetings>>() {
             m.dictating(dictating);
         }
+    }
+
+    /// Keeps music and videos out of what is being dictated. `listened`: somebody else did, before this recording.
+    fn mind_what_plays(&self, settings: &Settings, mode: Mode, delayed: bool, listened: bool) {
+        let what = settings.audio.playing;
+        if what == Playing::Paused {
+            tauri::async_runtime::spawn(crate::media::pause_playing());
+        }
+        let later = match what {
+            // Once it is clear that somebody dictates, and the chime is over.
+            Playing::Muted => CHIME_MS + if delayed { FEEDBACK_DELAY_MS } else { 0 } + if mode == Mode::Pending { settings.hotkeys.hold_threshold_ms } else { 0 },
+            // Whatever plays before somebody listens to it can't be told from the user.
+            _ => 0,
+        };
+        let app = self.app.clone();
+        // In a call the others have to be heard, and in a meeting that is being recorded.
+        let others = move || app.try_state::<Arc<Meetings>>().is_some_and(|m| m.recording()) || meetings::calls::in_call().unwrap_or(listened);
+        *self.meanwhile.lock() = Meanwhile::begin(what, Duration::from_millis(later), others);
+    }
+
+    /// Everything can be heard again. Returns what was played.
+    fn mind_no_more(&self) -> Option<Arc<Mutex<Played>>> {
+        let played = self.meanwhile.lock().take().map(Meanwhile::end);
+        tauri::async_runtime::spawn(crate::media::resume_paused());
+        played
+    }
+
+    /// What was played while `captured` was recorded, which is `len` samples long at 16 kHz.
+    pub fn played(&self, captured: &Captured, len: usize) -> Option<During> {
+        let played = self.meanwhile.lock().as_ref()?.played();
+        let played = played.lock();
+        played.since(captured.began?, len)
+    }
+
+    /// OpenDictate ends.
+    pub fn close(&self) {
+        drop(self.meanwhile.lock().take().map(Meanwhile::end));
     }
 
     fn schedule(&self, session: u64, kind: TimerKind, after: Duration) {
@@ -711,11 +787,13 @@ impl Engine {
             self.fail(id, mode, problem);
             return;
         }
+        let listened = settings.audio.playing == Playing::Muted && meetings::calls::somebody_listens();
         if let Err(e) = self.recorder.start(&settings.audio.input_device) {
             log::error!("microphone error: {e:#}");
             self.fail(id, mode, format!("Microphone error: {e:#}"));
             return;
         }
+        self.mind_what_plays(&settings, mode, delay_feedback, listened);
         let session = Session {
             id,
             slot,
@@ -745,9 +823,6 @@ impl Engine {
         }
         self.schedule(id, TimerKind::MaxDuration, Duration::from_secs(settings.audio.max_seconds.max(5) as u64));
 
-        if settings.audio.pause_media {
-            tauri::async_runtime::spawn(crate::media::pause_playing());
-        }
         // Get everything ready while the user speaks: a connection, or a model on this computer.
         if let Ok(ep) = Endpoint::resolve(&settings.providers, &settings.dictation.stt.provider) {
             let http = self.llm.http.clone();
@@ -832,7 +907,7 @@ impl Engine {
             Phase::Recording(s) => {
                 self.recorder.cancel();
                 self.leave_out_of_meeting(false);
-                tauri::async_runtime::spawn(crate::media::resume_paused());
+                self.mind_no_more();
                 (s.id, s.mode, s.feedback)
             }
             Phase::Idle => {
@@ -872,7 +947,7 @@ impl Engine {
         }
         let mut st = self.status("error", mode, id);
         st.message = Some(message);
-        st.retryable = self.failed.lock().is_some();
+        st.retryable = self.kept.lock().0.as_ref().is_some_and(|k| k.id == id);
         st.act = st.retryable.then_some(Act::Retry);
         self.emit_status(st);
         let settings = self.settings.read().clone();
@@ -920,8 +995,9 @@ impl Engine {
             }
         };
         self.leave_out_of_meeting(false);
-        tauri::async_runtime::spawn(crate::media::resume_paused());
-        let captured = match self.recorder.stop() {
+        let captured = self.recorder.stop();
+        let played = self.mind_no_more();
+        let captured = match captured {
             Ok(c) => c,
             Err(e) => {
                 self.fail(session.id, session.mode, format!("Recording failed: {e:#}"));
@@ -937,7 +1013,9 @@ impl Engine {
         }
         self.sound(Sound::Stop);
         let id = session.id;
-        self.spawn_processing(id, mode, move |engine, turn| async move { engine.process(id, mode, captured, turn).await });
+        self.spawn_processing(id, mode, move |engine, turn| async move { engine.process(id, mode, captured, played, turn).await });
+        #[cfg(target_os = "macos")]
+        self.offer_to_hear_what_plays();
     }
 
     /// Runs a processing job in the background, holding a place in the insertion queue.
@@ -1028,36 +1106,50 @@ impl Engine {
         }
     }
 
-    /// Resamples, trims and encodes a recording. `None` when there is no speech in it.
-    fn prepare_audio(settings: &Settings, captured: Captured) -> Result<Prepared> {
-        let captured = match audio::test_audio() {
-            Some(path) => audio::decode_wav(&std::fs::read(&path)?)?,
-            None => captured,
-        };
-        let pcm = audio::resample_to_16k(&captured.samples, captured.sample_rate);
-        let analysis = audio::analyse(&pcm);
-        if !analysis.has_speech {
-            // Digital silence (not just a quiet room) usually means a muted or wrong microphone.
-            let peak = pcm.iter().fold(0f32, |m, v| m.max(v.abs()));
-            return Ok(if pcm.len() > audio::TARGET_RATE as usize / 2 && peak < 0.0005 { Prepared::Muted } else { Prepared::Silent });
+    /// Resamples, trims and encodes a recording, without what was `played` meanwhile. `None` when there is no speech in it.
+    fn prepare_audio(settings: &Settings, captured: Captured, played: Option<Arc<Mutex<Played>>>) -> Result<Prepared> {
+        let mut pcm = audio::resample_to_16k(&captured.samples, captured.sample_rate);
+        // Digital silence (not just a quiet room) usually means a muted or wrong microphone.
+        let peak = pcm.iter().fold(0f32, |m, v| m.max(v.abs()));
+        let mut spoken = true;
+        let mut heard = None;
+        if let Some(played) = played.zip(captured.began).and_then(|(p, began)| p.lock().since(began, pcm.len())) {
+            match playing::own(&pcm, &played, playing::threads()) {
+                Some(own) => {
+                    log::info!("something was playing, and is left out: {:.1} s of the user's own words", own.spoken);
+                    spoken = own.spoken > playing::A_WORD;
+                    heard = Some(std::mem::replace(&mut pcm, own.samples));
+                }
+                None => log::info!("something was playing, but the microphone didn't hear it"),
+            }
         }
-        let slice = if settings.audio.trim_silence { &pcm[analysis.start..analysis.end] } else { &pcm[..] };
-        let secs = slice.len() as f32 / audio::TARGET_RATE as f32;
-        Ok(Prepared::Speech(Arc::new(audio::encode_wav(slice, audio::TARGET_RATE)?), secs))
+        // Also whether there is speech in it.
+        let write = |pcm: &[f32]| -> Result<(Recording, bool)> {
+            let analysis = audio::analyse(pcm);
+            let slice = if analysis.has_speech && settings.audio.trim_silence { &pcm[analysis.start..analysis.end] } else { pcm };
+            let secs = slice.len() as f32 / audio::TARGET_RATE as f32;
+            Ok(((Arc::new(audio::encode_wav(slice, audio::TARGET_RATE)?), secs), analysis.has_speech))
+        };
+        let whole = heard.map(|h| write(&h)).transpose()?.map(|(whole, _)| whole);
+        Ok(match write(&pcm)? {
+            (own, true) if spoken => Prepared::Speech(own, whole),
+            _ if pcm.len() > audio::TARGET_RATE as usize / 2 && peak < 0.0005 => Prepared::Muted,
+            _ => Prepared::Silent(whole),
+        })
     }
 
     /// Transcribes a prepared recording. On failure the audio is kept for [`Trigger::Retry`].
-    async fn transcribe(&self, settings: &Settings, wav: Arc<Vec<u8>>, secs: f32, mode: Mode) -> Result<String> {
+    async fn transcribe(&self, id: u64, settings: &Settings, wav: Arc<Vec<u8>>, secs: f32, mode: Mode) -> Result<String> {
         let d = &settings.dictation;
         let started = Instant::now();
         match self.write_down(settings, &d.stt, wav.as_ref().clone()).await {
             Ok(text) => {
                 log::info!("transcribed {:.1}s of audio in {} ms", secs, started.elapsed().as_millis());
-                *self.failed.lock() = None;
+                self.kept.lock().written(id);
                 Ok(text)
             }
             Err(e) => {
-                *self.failed.lock() = Some(FailedJob { wav, secs, mode });
+                self.kept.lock().keep(KeptJob { id, wav, secs, mode, failed: true });
                 Err(e)
             }
         }
@@ -1138,6 +1230,44 @@ impl Engine {
         })
     }
 
+    /// Something plays that could be kept out of the text, but macOS has to be asked. Said once, after the dictation.
+    #[cfg(target_os = "macos")]
+    fn offer_to_hear_what_plays(self: &Arc<Self>) {
+        {
+            let s = self.settings.read();
+            // Without the strip there is nothing to click on.
+            if s.audio.playing != Playing::LeftOut || s.audio.playing_offered || !s.general.show_overlay {
+                return;
+            }
+        }
+        let engine = self.clone();
+        std::thread::spawn(move || {
+            if !playing::could_help() {
+                return;
+            }
+            if let Err(e) = crate::commands::change_settings(&engine.app, |s| s.audio.playing_offered = true) {
+                log::warn!("it could not be remembered that this was said: {e:#}");
+            }
+            engine.notify(Notice {
+                text: "Keep videos out of your text?".into(),
+                detail: Some("macOS asks you to allow it.".into()),
+                act: Some(Act::HearPlaying),
+                ..Default::default()
+            });
+        });
+    }
+
+    /// Has macOS ask whether OpenDictate may hear what is played.
+    #[cfg(target_os = "macos")]
+    pub fn ask_to_hear_what_plays(self: &Arc<Self>) {
+        let engine = self.clone();
+        crate::macos::system_audio::request_permission(move |allowed| {
+            if allowed {
+                engine.notify(Notice { text: "Videos stay out of your text now".into(), ..Default::default() });
+            }
+        });
+    }
+
     /// Somebody has put a word right that was typed for them: it is remembered, and they are told.
     #[cfg(target_os = "macos")]
     fn learned(self: &Arc<Self>, was: String, word: String) {
@@ -1201,31 +1331,41 @@ impl Engine {
         tokio::task::spawn_blocking(move || output.capture_selection(method, terminal).0).await.ok().flatten()
     }
 
-    async fn process(self: Arc<Self>, id: u64, mode: Mode, captured: Captured, turn: Turn) -> Result<Outcome> {
+    async fn process(self: Arc<Self>, id: u64, mode: Mode, captured: Captured, played: Option<Arc<Mutex<Played>>>, turn: Turn) -> Result<Outcome> {
         let settings = self.settings.read().clone();
-        let prepared = {
-            let settings = settings.clone();
-            tokio::task::spawn_blocking(move || Self::prepare_audio(&settings, captured)).await??
-        };
-        let (wav, secs) = match prepared {
-            Prepared::Speech(wav, secs) => (wav, secs),
-            Prepared::Silent => return Ok(Outcome::Nothing("No speech detected".into())),
+        // It takes a moment to tell the user from what was playing.
+        let takes = played.as_ref().is_some_and(|p| p.lock().any());
+        if takes {
+            self.step(id, mode, "transcribing", None, vec![]);
+        }
+        let prepared = tokio::task::spawn_blocking(move || Self::prepare_audio(&settings, captured, played)).await??;
+        let (outcome, whole) = match prepared {
+            Prepared::Speech((wav, secs), whole) => {
+                if !takes {
+                    self.step(id, mode, "transcribing", None, vec![]);
+                }
+                (self.clone().process_wav(id, mode, wav, secs, turn).await?, whole)
+            }
+            Prepared::Silent(whole) => (Outcome::Nothing("No speech detected".into()), whole),
             Prepared::Muted => {
                 return Err(anyhow!("No sound from the microphone. Is it muted, or is another one chosen in OpenDictate?"))
             }
         };
-        self.process_wav(id, mode, wav, secs, turn).await
+        if let (Outcome::Nothing(_), Some((wav, secs))) = (&outcome, whole) {
+            log::info!("nothing but what was playing: the whole recording can be written down from the menu");
+            self.kept.lock().keep(KeptJob { id, wav, secs, mode, failed: false });
+        }
+        Ok(outcome)
     }
 
     async fn process_wav(self: Arc<Self>, id: u64, mode: Mode, wav: Arc<Vec<u8>>, secs: f32, turn: Turn) -> Result<Outcome> {
         let started = Instant::now();
         let settings = self.settings.read().clone();
-        self.step(id, mode, "transcribing", None, vec![]);
 
         if mode == Mode::Command {
             // Read the selection while the transcription is in flight.
             let selection_fut = self.capture_selection(settings.command.selection_method);
-            let transcript_fut = self.transcribe(&settings, wav, secs, mode);
+            let transcript_fut = self.transcribe(id, &settings, wav, secs, mode);
             let (selection, transcript) = tokio::join!(selection_fut, transcript_fut);
             return self.run_command(id, &settings, transcript?, selection, secs, started, &turn).await;
         }
@@ -1236,7 +1376,7 @@ impl Engine {
         let place = async {
             if tidies && settings.dictation.tones.iter().any(|t| t.tone != Tone::Natural) { active_app::active_app().await } else { None }
         };
-        let (raw, place) = tokio::join!(self.transcribe(&settings, wav.clone(), secs, mode), place);
+        let (raw, place) = tokio::join!(self.transcribe(id, &settings, wav.clone(), secs, mode), place);
         let raw = raw?;
         if settings.command.enabled {
             if let Some(instruction) = strip_trigger_word(&raw, &settings.command.trigger_word) {
@@ -1349,9 +1489,9 @@ impl Engine {
         let _ = self.app.emit("od://history", &saved);
     }
 
-    /// Re-runs the last recording whose transcription failed.
+    /// Re-runs the last recording that was kept.
     fn retry(self: &Arc<Self>) {
-        let Some(job) = self.failed.lock().take() else {
+        let Some(job) = self.kept.lock().0.take() else {
             log::info!("nothing to retry");
             return;
         };
@@ -1361,8 +1501,11 @@ impl Engine {
         if settings.general.show_overlay && self.recording_id().is_none() {
             overlay::show(&self.app, settings.general.overlay_position);
         }
-        let FailedJob { wav, secs, mode } = job;
-        self.spawn_processing(id, mode, move |engine, turn| async move { engine.process_wav(id, mode, wav, secs, turn).await });
+        let KeptJob { wav, secs, mode, .. } = job;
+        self.spawn_processing(id, mode, move |engine, turn| async move {
+            engine.step(id, mode, "transcribing", None, vec![]);
+            engine.process_wav(id, mode, wav, secs, turn).await
+        });
     }
 
     /// Applies a saved prompt to the selected text without speaking.
@@ -1549,7 +1692,53 @@ pub fn is_credit(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::Replacement;
+    use crate::{
+        meetings::{
+            echo::tests::room,
+            speech::tests::{hiss, voice},
+        },
+        playing::tests::{mix, video},
+        settings::Replacement,
+    };
+
+    #[test]
+    fn what_could_not_be_written_down_is_not_forgotten() {
+        let job = |id, failed| KeptJob { id, wav: Arc::default(), secs: 1.0, mode: Mode::Dictate, failed };
+        let mut kept = Kept::default();
+        let mut after = |what: &dyn Fn(&mut Kept)| {
+            what(&mut kept);
+            kept.0.as_ref().map(|k| k.id)
+        };
+        assert_eq!(after(&|k| k.keep(job(1, true))), Some(1));
+        // Maybe a word, maybe only the video.
+        assert_eq!(after(&|k| k.keep(job(2, false))), Some(1));
+        assert_eq!(after(&|k| k.keep(job(4, true))), Some(4));
+        // An older one took longer.
+        assert_eq!(after(&|k| k.keep(job(3, true))), Some(4));
+        assert_eq!(after(&|k| k.written(3)), Some(4));
+        assert_eq!(after(&|k| k.written(5)), None);
+        assert_eq!(after(&|k| k.keep(job(7, false))), Some(7));
+        assert_eq!(after(&|k| k.keep(job(6, false))), Some(7));
+        assert_eq!(after(&|k| k.keep(job(6, true))), Some(6));
+    }
+
+    #[test]
+    fn the_whole_recording_stays_when_something_was_playing() {
+        const RATE: usize = audio::TARGET_RATE as usize;
+        let (secs, began) = (6.0, Instant::now());
+        let heard = room(&video(secs), 0.5, 0.04);
+        let mut user = vec![0f32; heard.len()];
+        user[RATE * 2..RATE * 4].copy_from_slice(&voice(2.0, 0.2, 110.0));
+        let prepared = |mic: Vec<f32>, plays: bool| {
+            let played = plays.then(|| Arc::new(Mutex::new(Played::all(video(secs), began))));
+            Engine::prepare_audio(&Settings::default(), Captured { samples: mic, sample_rate: RATE as u32, began: Some(began) }, played).unwrap()
+        };
+        let noise = hiss(secs, 0.0008);
+        assert!(matches!(prepared(mix(&[&heard, &noise]), true), Prepared::Silent(Some((_, whole))) if whole > 4.0));
+        assert!(matches!(prepared(mix(&[&heard, &user, &noise]), true), Prepared::Speech((_, own), Some((_, whole))) if own < whole));
+        assert!(matches!(prepared(mix(&[&user, &noise]), false), Prepared::Speech(_, None)));
+        assert!(matches!(prepared(noise, false), Prepared::Silent(None)));
+    }
 
     #[test]
     fn replacements_respect_word_boundaries() {

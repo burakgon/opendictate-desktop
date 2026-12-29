@@ -6,15 +6,18 @@
 //! the path from speaker to microphone that explains the recording best, subtract what came along
 //! it, and turn down what is left of it.
 
-use std::sync::Arc;
+use std::{
+    ops::{Range, RangeInclusive},
+    sync::Arc,
+};
 
 use realfft::{num_complex::Complex32, ComplexToReal, RealFftPlanner, RealToComplex};
 
 use super::speech::{samples, RATE};
 
 const FRAME: usize = 640; // 40 ms
-const HOP: usize = 160; // 10 ms
-const BINS: usize = FRAME / 2 + 1;
+pub const HOP: usize = 160; // 10 ms
+pub const BINS: usize = FRAME / 2 + 1;
 /// Length of the path in frames: the first reflections of a room.
 const TAPS: usize = 10;
 /// Frames the path is estimated over, and how far apart these estimates are.
@@ -24,8 +27,10 @@ const STEP: usize = 250;
 /// One of them may also have begun later than it seems.
 const EARLIEST: f32 = -0.65;
 const LATEST: f32 = 0.9;
+/// When so many seconds of it got lost, one filter doesn't fit what comes before and after it.
+const LOST: f32 = 0.008;
 
-struct Spectra {
+pub struct Spectra {
     forward: Arc<dyn RealToComplex<f32>>,
     inverse: Arc<dyn ComplexToReal<f32>>,
     window: Vec<f32>,
@@ -43,22 +48,21 @@ impl Spectra {
         len.div_ceil(HOP) + FRAME / HOP - 1
     }
 
-    /// All frames of `audio`, one after the other. Frame `t` begins at sample `(t - 3) * HOP`.
-    fn analyse(&self, audio: impl Fn(isize) -> f32, len: usize) -> Vec<Complex32> {
-        let count = Self::frames(len);
-        let mut out = vec![Complex32::default(); count * BINS];
+    /// These `frames` of `audio`, one after the other. Frame `t` begins at sample `(t - 3) * HOP`.
+    fn analyse(&self, audio: impl Fn(isize) -> Option<f32>, frames: Range<usize>) -> Vec<Complex32> {
+        let mut out = vec![Complex32::default(); frames.len() * BINS];
         let mut time = vec![0f32; FRAME];
-        for t in 0..count {
+        for (t, out) in frames.zip(out.chunks_exact_mut(BINS)) {
             let begin = (t * HOP) as isize - (FRAME - HOP) as isize;
             for (i, v) in time.iter_mut().enumerate() {
-                *v = audio(begin + i as isize) * self.window[i];
+                *v = audio(begin + i as isize).unwrap_or(0.0) * self.window[i];
             }
-            self.forward.process(&mut time, &mut out[t * BINS..(t + 1) * BINS]).expect("sizes match");
+            self.forward.process(&mut time, out).expect("sizes match");
         }
         out
     }
 
-    fn synthesise(&self, frames: &mut [Complex32], len: usize) -> Vec<f32> {
+    pub fn synthesise(&self, frames: &mut [Complex32], len: usize) -> Vec<f32> {
         let mut out = vec![0f32; len];
         let mut time = vec![0f32; FRAME];
         // The windows overlap four times, which adds up to 2; the transform scales by FRAME.
@@ -88,9 +92,24 @@ const SILENCE: f32 = 1e-7; // -70 dBFS
 /// How many samples later the microphone hears what the speakers play, where it can be told.
 fn delay(mic: &[f32], system: &[f32]) -> Option<isize> {
     let (earliest, latest) = ((EARLIEST * RATE as f32) as isize, (LATEST * RATE as f32) as isize);
-    let size = (mic.len() + latest as usize).next_power_of_two();
-    let mut planner = RealFftPlanner::<f32>::new();
-    let (forward, inverse) = (planner.plan_fft_forward(size), planner.plan_fft_inverse(size));
+    delay_within(&Correlation::new((mic.len() + latest as usize).next_power_of_two()), mic, system, earliest..=latest)
+}
+
+struct Correlation {
+    size: usize,
+    forward: Arc<dyn RealToComplex<f32>>,
+    inverse: Arc<dyn ComplexToReal<f32>>,
+}
+
+impl Correlation {
+    fn new(size: usize) -> Self {
+        let mut planner = RealFftPlanner::<f32>::new();
+        Self { size, forward: planner.plan_fft_forward(size), inverse: planner.plan_fft_inverse(size) }
+    }
+}
+
+fn delay_within(Correlation { size, forward, inverse }: &Correlation, mic: &[f32], system: &[f32], range: RangeInclusive<isize>) -> Option<isize> {
+    let (size, earliest, latest) = (*size, *range.start(), *range.end());
     let spectrum = |audio: &[f32]| {
         let mut time = audio.to_vec();
         time.resize(size, 0.0);
@@ -120,7 +139,7 @@ fn delay(mic: &[f32], system: &[f32]) -> Option<isize> {
 
 /// The filter from `x` (speakers, `TAPS` frames back) to `y` (microphone) for one frequency.
 /// Frames in which the user speaks say little about it, so they count less, the louder they are.
-fn path(x: &dyn Fn(usize, usize) -> Complex32, y: &dyn Fn(usize) -> Complex32, frames: std::ops::Range<usize>) -> Option<[Complex32; TAPS]> {
+fn path(x: &dyn Fn(usize, usize) -> Complex32, y: &dyn Fn(usize) -> Complex32, frames: Range<usize>) -> Option<[Complex32; TAPS]> {
     let mut h = [Complex32::default(); TAPS];
     let mean = frames.clone().map(|t| y(t).norm_sqr()).sum::<f32>() / frames.len() as f32;
     if mean <= 0.0 {
@@ -199,88 +218,199 @@ fn solve(mut r: [[Complex32; TAPS]; TAPS], mut p: [Complex32; TAPS]) -> Option<[
     Some(p)
 }
 
+/// How much later the microphone hears what the speakers play.
+pub struct Delays {
+    /// In samples, and around which one of the recording. Two clocks drift apart.
+    found: Vec<(usize, isize)>,
+    usual: isize,
+}
+
+impl Delays {
+    /// Looks for them with so many threads. Both tracks cover the same time. `None` when nothing came from the speakers to
+    /// the microphone: the user wears headphones.
+    pub fn find(mic: &[f32], system: &[f32], threads: usize) -> Option<Self> {
+        let len = mic.len().min(system.len());
+        let (mic, system) = (&mic[..len], &system[..len]);
+        if len < samples(1.0) || power(system) < SILENCE || power(mic) < SILENCE {
+            return None;
+        }
+        // Wherever a piece of the recording shows one clearly.
+        let window = samples(8.0);
+        let begins: Vec<usize> = (0..len).step_by(window / 2).collect();
+        let mut found: Vec<(usize, isize)> = each(threads, &begins, |begin| {
+            let end = (begin + window).min(len);
+            let (m, s) = (&mic[*begin..end], &system[*begin..end]);
+            if end - begin < samples(1.0) || power(m) < SILENCE || power(s) < SILENCE {
+                return None;
+            }
+            delay(m, s).map(|d| ((begin + end) / 2, d))
+        })
+        .into_iter()
+        .flatten()
+        .collect();
+        if found.is_empty() {
+            return None;
+        }
+        // One odd value between equal neighbours is a mistake.
+        let near = |a: isize, b: isize| (a - b).abs() < samples(0.02) as isize;
+        let mut sorted: Vec<isize> = found.iter().map(|(_, d)| *d).collect();
+        sorted.sort_unstable();
+        let usual = sorted[sorted.len() / 2];
+        let agree: Vec<bool> = (0..found.len())
+            .map(|i| near(found[i].1, usual) || (i > 0 && near(found[i].1, found[i - 1].1)) || found.get(i + 1).is_some_and(|n| near(found[i].1, n.1)))
+            .collect();
+        let mut keep = agree.iter();
+        found.retain(|_| *keep.next().unwrap_or(&false));
+        if found.is_empty() {
+            found.push((0, usual));
+        }
+        Some(Self { found, usual })
+    }
+
+    /// A busy computer loses a little sound now and then, and from there on the rest is heard sooner or later than before.
+    /// Looks for that from second to second, and returns the pieces in between with their own delays. None, if nothing got
+    /// lost. Meetings go on for too long to look that closely.
+    pub fn pieces(&self, mic: &[f32], system: &[f32], threads: usize) -> Vec<(Range<usize>, Self)> {
+        let (window, apart, most) = (samples(1.0), samples(LOST) as isize, samples(0.15) as isize);
+        let len = mic.len().min(system.len());
+        let begins: Vec<usize> = (0..=len.saturating_sub(window)).step_by(window / 4).collect();
+        let correlation = Correlation::new((window + 2 * most as usize).next_power_of_two());
+        let found: Vec<(usize, isize)> = each(threads, &begins, |begin| {
+            let first = *begin as isize - self.at(begin + window / 2) - most;
+            let near: Vec<f32> = (first..first + window as isize + 2 * most).map(|i| usize::try_from(i).ok().and_then(|i| system.get(i)).copied().unwrap_or(0.0)).collect();
+            let mic = mic.get(*begin..begin + window)?;
+            if power(mic) < SILENCE || power(&near) < SILENCE {
+                return None;
+            }
+            delay_within(&correlation, mic, &near, -2 * most..=0).map(|d| (*begin, *begin as isize - first + d))
+        })
+        .into_iter()
+        .flatten()
+        .collect();
+        let near = |a: usize, b: usize| (found[a].1 - found[b].1).abs() < apart;
+        // One odd value between equal neighbours is a mistake here as well.
+        let odd = |i: usize| i > 0 && i + 1 < found.len() && near(i - 1, i + 1) && !near(i - 1, i);
+        let mut pieces: Vec<Vec<(usize, isize)>> = vec![];
+        for (begin, delay) in (0..found.len()).filter(|i| !odd(*i)).map(|i| found[i]) {
+            match pieces.last_mut() {
+                Some(piece) if piece.last().is_some_and(|(_, last)| (last - delay).abs() < apart) => piece.push((begin, delay)),
+                _ => pieces.push(vec![(begin, delay)]),
+            }
+        }
+        if pieces.len() < 2 {
+            return vec![];
+        }
+        let piece = |found: Vec<(usize, isize)>| {
+            let covers = found[0].0..(found[found.len() - 1].0 + window).min(len);
+            let usual = found[found.len() / 2].1;
+            (covers, Self { found: found.into_iter().map(|(begin, d)| (begin + window / 2, d)).collect(), usual })
+        };
+        pieces.into_iter().map(piece).collect()
+    }
+
+    fn at(&self, sample: usize) -> isize {
+        self.found.iter().min_by_key(|(at, _)| at.abs_diff(sample)).map_or(self.usual, |(_, d)| *d)
+    }
+
+    /// In seconds.
+    pub fn usual(&self) -> f32 {
+        self.usual as f32 / RATE as f32
+    }
+}
+
+/// What the microphone heard, and what of it the speakers explain, as frames of [`BINS`] each.
+pub struct Explained {
+    pub spectra: Spectra,
+    pub count: usize,
+    pub heard: Vec<Complex32>,
+    pub echo: Vec<Complex32>,
+    /// What was played, 20 ms before it was heard.
+    pub played: Vec<Complex32>,
+}
+
 /// The microphone track without what came out of the speakers, and how many seconds later it was
 /// heard there. Both tracks cover the same time. `None` when there is nothing to remove: the user
 /// wears headphones.
 pub fn cancel(mic: &[f32], system: &[f32]) -> Option<(Vec<f32>, f32)> {
     let len = mic.len().min(system.len());
     let (mic, system) = (&mic[..len], &system[..len]);
-    if len < samples(1.0) || power(system) < SILENCE || power(mic) < SILENCE {
-        return None;
-    }
-    // The delay, wherever a piece of the recording shows one clearly.
-    let window = samples(8.0);
-    let mut delays: Vec<(usize, isize)> = (0..len)
-        .step_by(window / 2)
-        .filter_map(|begin| {
-            let end = (begin + window).min(len);
-            let (m, s) = (&mic[begin..end], &system[begin..end]);
-            if end - begin < samples(1.0) || power(m) < SILENCE || power(s) < SILENCE {
-                return None;
-            }
-            delay(m, s).map(|d| ((begin + end) / 2, d))
-        })
-        .collect();
-    if delays.is_empty() {
-        return None;
-    }
-    // One odd value between equal neighbours is a mistake.
-    let near = |a: isize, b: isize| (a - b).abs() < samples(0.02) as isize;
-    let mut sorted: Vec<isize> = delays.iter().map(|(_, d)| *d).collect();
-    sorted.sort_unstable();
-    let usual = sorted[sorted.len() / 2];
-    let agree: Vec<bool> = (0..delays.len())
-        .map(|i| near(delays[i].1, usual) || (i > 0 && near(delays[i].1, delays[i - 1].1)) || delays.get(i + 1).is_some_and(|n| near(delays[i].1, n.1)))
-        .collect();
-    let mut keep = agree.iter();
-    delays.retain(|_| *keep.next().unwrap_or(&false));
-    if delays.is_empty() {
-        delays.push((0, usual));
-    }
-    let delay_at = |sample: usize| delays.iter().min_by_key(|(at, _)| at.abs_diff(sample)).map_or(usual, |(_, d)| *d);
+    let delays = Delays::find(mic, system, 1)?;
+    let Explained { spectra, count, heard, echo, .. } = explain(mic, system, &delays, 0..len, 1);
+    subtract(&heard, &echo, count).map(|mut out| (spectra.synthesise(&mut out, len), delays.usual()))
+}
 
+/// Finds the way from the speakers to the microphone in a `part` of a recording, with so many threads.
+pub fn explain(mic: &[f32], system: &[f32], delays: &Delays, part: Range<usize>, threads: usize) -> Explained {
     let spectra = Spectra::new();
-    let count = Spectra::frames(len);
-    let y = spectra.analyse(|i| usize::try_from(i).ok().and_then(|i| mic.get(i)).copied().unwrap_or(0.0), len);
+    let count = Spectra::frames(part.len());
+    let within = |audio: &[f32], i: isize| usize::try_from(part.start as isize + i).ok().and_then(|i| audio.get(i)).copied();
+    let y = spectra.analyse(|i| within(mic, i), 0..count);
     // What the microphone should have heard, block by block, blended from one to the next.
-    let mut echo = vec![Complex32::default(); count * BINS];
+    let mut blocks = vec![];
     let mut begin = 0;
-    let mut shifted: Option<(isize, Vec<Complex32>)> = None;
     while begin < count {
         let end = (begin + BLOCK).min(count);
         // The last block reaches back so that it is as long as the others.
         let from = end.saturating_sub(BLOCK);
         let middle = (from + (end - from) / 2) * HOP;
         // A little earlier than measured: the strongest path need not be the first one.
-        let shift = delay_at(middle) - 2 * HOP as isize;
-        if shifted.as_ref().is_none_or(|(s, _)| *s != shift) {
-            let x = spectra.analyse(|i| usize::try_from(i - shift).ok().and_then(|i| system.get(i)).copied().unwrap_or(0.0), len);
-            shifted = Some((shift, x));
-        }
-        let Some((_, x)) = &shifted else { break };
-        let far: f32 = x[from * BINS..end * BINS].iter().map(|v| v.norm_sqr()).sum();
-        if far / ((end - from) * FRAME * FRAME) as f32 > SILENCE {
-            for bin in 1..BINS {
-                let past = |t: usize, l: usize| if t >= l { x[(t - l) * BINS + bin] } else { Complex32::default() };
-                let near = |t: usize| y[t * BINS + bin];
-                let Some(h) = path(&past, &near, from..end) else { continue };
-                for t in begin..end {
-                    let predicted: Complex32 = (0..TAPS).map(|l| h[l] * past(t, l)).sum();
-                    // Fades in over the first half of the block and out over the second.
-                    let position = t - begin;
-                    let fade_in = if begin == 0 { 1.0 } else { (position as f32 / STEP as f32).min(1.0) };
-                    let fade_out = if end == count || position < STEP { 1.0 } else { 1.0 - (position - STEP) as f32 / STEP as f32 };
-                    echo[t * BINS + bin] += predicted * fade_in.min(fade_out);
-                }
-            }
-        }
+        blocks.push((begin, end, from, delays.at(part.start + middle) - 2 * HOP as isize));
         if end == count {
             break;
         }
         begin += STEP;
     }
+    let mut echo = vec![Complex32::default(); count * BINS];
+    let mut played = vec![Complex32::default(); count * BINS];
+    for some in blocks.chunks(threads.max(1)) {
+        let done = each(threads, some, |(begin, end, from, shift)| {
+            let first = from.saturating_sub(TAPS);
+            let x = spectra.analyse(|i| within(system, i - shift), first..*end);
+            let predicted = predict(&x, first, &y, *begin..*end, *from, count);
+            (x, begin - first, predicted)
+        });
+        for ((begin, end, ..), (x, skip, predicted)) in some.iter().zip(done) {
+            played[begin * BINS..end * BINS].copy_from_slice(&x[skip * BINS..]);
+            echo[begin * BINS..end * BINS].iter_mut().zip(predicted.into_iter().flatten()).for_each(|(e, p)| *e += p);
+        }
+    }
+    Explained { spectra, count, heard: y, echo, played }
+}
 
-    subtract(&y, &echo, count).map(|mut out| (spectra.synthesise(&mut out, len), usual as f32 / RATE as f32))
+/// What the microphone heard of the speakers in these `frames`, judged by all that is heard from `from` on. `x` begins with
+/// the frame `first`.
+fn predict(x: &[Complex32], first: usize, y: &[Complex32], frames: Range<usize>, from: usize, count: usize) -> Option<Vec<Complex32>> {
+    let Range { start: begin, end } = frames;
+    let far: f32 = x[(from - first) * BINS..(end - first) * BINS].iter().map(|v| v.norm_sqr()).sum();
+    if far / ((end - from) * FRAME * FRAME) as f32 <= SILENCE {
+        return None;
+    }
+    let mut out = vec![Complex32::default(); (end - begin) * BINS];
+    for bin in 1..BINS {
+        let past = |t: usize, l: usize| if t >= l { x[(t - l - first) * BINS + bin] } else { Complex32::default() };
+        let near = |t: usize| y[t * BINS + bin];
+        let Some(h) = path(&past, &near, from..end) else { continue };
+        for t in begin..end {
+            let predicted: Complex32 = (0..TAPS).map(|l| h[l] * past(t, l)).sum();
+            // Fades in over the first half of the block and out over the second.
+            let position = t - begin;
+            let fade_in = if begin == 0 { 1.0 } else { (position as f32 / STEP as f32).min(1.0) };
+            let fade_out = if end == count || position < STEP { 1.0 } else { 1.0 - (position - STEP) as f32 / STEP as f32 };
+            out[position * BINS + bin] = predicted * fade_in.min(fade_out);
+        }
+    }
+    Some(out)
+}
+
+/// Does the same to each of them, several at a time.
+fn each<T: Sync, R: Send>(threads: usize, of: &[T], what: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    if threads < 2 || of.len() < 2 {
+        return of.iter().map(what).collect();
+    }
+    std::thread::scope(|s| {
+        let parts: Vec<_> = of.chunks(of.len().div_ceil(threads)).map(|part| s.spawn(|| part.iter().map(&what).collect::<Vec<R>>())).collect();
+        parts.into_iter().flat_map(|p| p.join().expect("it only calculates")).collect()
+    })
 }
 
 /// Subtracts the echo and turns down what the subtraction leaves of it.
@@ -375,7 +505,7 @@ pub mod tests {
     fn windows_add_up() {
         let audio = voice(1.3, 0.3, 150.0);
         let spectra = Spectra::new();
-        let mut frames = spectra.analyse(|i| usize::try_from(i).ok().and_then(|i| audio.get(i)).copied().unwrap_or(0.0), audio.len());
+        let mut frames = spectra.analyse(|i| usize::try_from(i).ok().and_then(|i| audio.get(i)).copied(), 0..Spectra::frames(audio.len()));
         let back = spectra.synthesise(&mut frames, audio.len());
         assert!(audio.iter().zip(&back).all(|(a, b)| (a - b).abs() < 1e-4));
     }
