@@ -1,12 +1,9 @@
 <h1 align="center">
-  <img src="assets/logo.svg" width="112" alt="" /><br />
-  OpenDictate
+  <a href="https://bgnresearch.com/opendictate/"><picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/opendictate.png" />
+    <img src="docs/pictures/opendictate.webp" width="100%" alt="OpenDictate: type by talking, in any app. The figure of BGN Research speaks, and its voice becomes threads of light that end in a moon of lines." />
+  </picture></a>
 </h1>
-
-<p align="center">
-  Type by talking, in any app.<br />
-  And when you meet, get back what was decided, who does what, and by when.
-</p>
 
 <p align="center">
   <a href="https://github.com/burakgon/opendictate-desktop/releases/latest/download/OpenDictate-Mac-Apple-Silicon.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/mac-dark.png" /><img src="docs/pictures/mac.png" width="214" alt="Download for Mac" /></picture></a>
@@ -15,21 +12,22 @@
 </p>
 
 <p align="center">
+  <a href="https://bgnresearch.com/opendictate/"><b>See it, and watch the film</b></a><br />
   <sub>Free and open source. A Mac with Intel needs <a href="https://github.com/burakgon/opendictate-desktop/releases/latest/download/OpenDictate-Mac-Intel.dmg">another file</a>. <a href="CHANGELOG.md">What is new</a></sub>
 </p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/pictures/dictation-dark.png" />
-    <source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/dictation.png" />
-    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/dictation-dark.webp" />
-    <img src="docs/pictures/dictation.webp" width="860" alt="Somebody taps a key and speaks. A small strip at the edge of the screen shows the voice, turns it into words and puts them right, and they fly into the mail that is open." />
-  </picture>
-</p>
+Tap a key and speak. What you meant to say stands where your cursor is. And when you meet, you get back what was decided, who does what, and by when.
 
 OpenDictate is a small app for macOS, Windows and Linux. There is no account to make, and no server of ours behind it. What you say is written down on your own computer, without the internet, or by the online service you like best. For everything else it uses the ChatGPT plan you may already pay for, an API key of yours, or a model on your own computer.
 
 ## Dictation
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/dictation.png" />
+    <img src="docs/pictures/dictation.webp" width="100%" alt="Somebody says: um, so, let’s meet on Thursday, no, wait, Friday at ten. The hesitation falls away. Then the strip of OpenDictate hears it, and the finished sentence flies into the mail that is open." />
+  </picture>
+</p>
 
 Tap <kbd>Right ⌘</kbd>, speak, and tap it again. A second or so later your words are where your cursor is.
 
@@ -53,10 +51,8 @@ Hold the key instead of tapping it, and say what should happen to the text you h
 
 <p align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/pictures/command-dark.png" />
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/command.png" />
-    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/command-dark.webp" />
-    <img src="docs/pictures/command.webp" width="860" alt="A stiff paragraph is selected. Somebody holds the key and says: make this shorter and a bit more friendly. The strip says that it changes the selected text, and a short, friendly sentence takes its place." />
+    <img src="docs/pictures/command.webp" width="100%" alt="A stiff paragraph is selected. Somebody holds the key and says: make this shorter and friendlier. The voice becomes a blue star, and a short, friendly sentence takes the place of the old one." />
   </picture>
 </p>
 
@@ -75,6 +71,13 @@ These are the keys. You can choose others.
 | **Cancel** | <kbd>Esc</kbd> | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
 
 ## Meetings
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/voices.png" />
+    <img src="docs/pictures/voices.webp" width="100%" alt="Five people talk around a moon, each voice in a colour of its own. The rings of the moon come apart and lie down as the lines of one page: what was decided, and who does what by when." />
+  </picture>
+</p>
 
 Press **Record meeting**. There is nothing to choose: OpenDictate finds out by itself whether it is a call or people around a table. When you stop, you get what came out of it in a few sentences, what was decided, and who does what by when.
 
@@ -135,6 +138,10 @@ You choose where speech becomes text. **On your computer** it is free, private, 
 [Which models we suggest, and what they cost](docs/models.md)
 
 ## Privacy
+
+<p align="center">
+  <img src="docs/pictures/pocket.webp" width="100%" alt="Nobody else has to hear it. The figure slips the glowing Moon into the inner pocket of its coat." />
+</p>
 
 - Sound and text go to the services you chose, and to nobody else. There is no telemetry.
 - With a speech model on your computer, the sound doesn't leave it at all.
@@ -210,6 +217,6 @@ To [Dictate](https://github.com/DevEmperor/DictateKeyboard) by DevEmperor, the A
 <br />
 
 <p align="center">
-  <a href="https://bgnresearch.com"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/made-dark.png" /><img src="docs/pictures/made.png" width="200" alt="Made by BGN Research" /></picture></a><br />
+  <a href="https://bgnresearch.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/made-dark.png" /><img src="docs/pictures/made.png" width="200" alt="Made by BGN Research" /></picture></a><br />
   <sub><a href="LICENSE">MIT</a> © Burak Gon</sub>
 </p>
