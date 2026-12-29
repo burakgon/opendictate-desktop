@@ -1,7 +1,7 @@
 <h1 align="center">
-  <a href="https://bgnresearch.com/opendictate/"><picture>
+  <a href="https://bgnresearch.com/opendictate/#film"><picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/opendictate.png" />
-    <img src="docs/pictures/opendictate.webp" width="100%" alt="OpenDictate: type by talking, in any app. The figure of BGN Research speaks, and its voice becomes threads of light that end in a moon of lines." />
+    <img src="docs/pictures/opendictate.webp" width="100%" alt="OpenDictate: type by talking, in any app. A laptop opens in the dark, one key lights up, somebody speaks, and the finished sentence stands in a mail." />
   </picture></a>
 </h1>
 
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://bgnresearch.com/opendictate/"><b>See it, and watch the film</b></a><br />
+  <a href="https://bgnresearch.com/opendictate/#film"><b>Watch the film</b></a> &nbsp;·&nbsp; <a href="https://bgnresearch.com/opendictate/"><b>Walk through it</b></a><br />
   <sub>Free and open source. A Mac with Intel needs <a href="https://github.com/burakgon/opendictate-desktop/releases/latest/download/OpenDictate-Mac-Intel.dmg">another file</a>. <a href="CHANGELOG.md">What is new</a></sub>
 </p>
 
@@ -25,11 +25,11 @@ OpenDictate is a small app for macOS, Windows and Linux. There is no account to 
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/dictation.png" />
-    <img src="docs/pictures/dictation.webp" width="100%" alt="Somebody says: um, so, let’s meet on Thursday, no, wait, Friday at ten. The hesitation falls away. Then the strip of OpenDictate hears it, and the finished sentence flies into the mail that is open." />
+    <img src="docs/pictures/dictation.webp" width="100%" alt="The strip of OpenDictate at the bottom of a laptop’s screen. Somebody says: um, so, let’s meet on Thursday, no, wait, Friday at ten. The key is tapped, the hesitation burns away, and “Let’s meet on Friday at ten.” flies into the open mail." />
   </picture>
 </p>
 
-Tap <kbd>Right ⌘</kbd>, speak, and tap it again. A second or so later your words are where your cursor is.
+**Say it the way it comes.** Tap <kbd>Right ⌘</kbd>, speak, and tap it again. A second or so later your words are where your cursor is.
 
 - **In every app.** Mail, chat, editor or terminal: the text is simply pasted, and what was on your clipboard comes back afterwards.
 - **Tidied up, if you like.** Punctuation is added, "um"s and false starts are left out, and "new paragraph", "as a list" or "scratch that" is done instead of written.
@@ -47,12 +47,12 @@ Tap <kbd>Right ⌘</kbd>, speak, and tap it again. A second or so later your wor
 
 ## Commands
 
-Hold the key instead of tapping it, and say what should happen to the text you have selected. If nothing is selected, something new is written.
+**Hold it to change what’s there.** Hold the key instead of tapping it, and say what should happen to the text you have selected. If nothing is selected, something new is written.
 
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/command.png" />
-    <img src="docs/pictures/command.webp" width="100%" alt="A stiff paragraph is selected. Somebody holds the key and says: make this shorter and friendlier. The voice becomes a blue star, and a short, friendly sentence takes the place of the old one." />
+    <img src="docs/pictures/command.webp" width="100%" alt="The key glows blue while it is held. A list is selected in a mail, somebody says: make this one friendly sentence, and ask her to find the venue. The sentence takes the place of the list." />
   </picture>
 </p>
 
@@ -75,11 +75,11 @@ These are the keys. You can choose others.
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/voices.png" />
-    <img src="docs/pictures/voices.webp" width="100%" alt="Five people talk around a moon, each voice in a colour of its own. The rings of the moon come apart and lie down as the lines of one page: what was decided, and who does what by when." />
+    <img src="docs/pictures/voices.webp" width="100%" alt="A laptop records on a round table at night. Five people speak, and over whoever speaks a lamp of their own colour lights up. Then the page they get: what was decided, and who does what by when." />
   </picture>
 </p>
 
-Press **Record meeting**. There is nothing to choose: OpenDictate finds out by itself whether it is a call or people around a table. When you stop, you get what came out of it in a few sentences, what was decided, and who does what by when.
+**Five people talk. You get one page.** Press **Record meeting**. There is nothing to choose: OpenDictate finds out by itself whether it is a call or people around a table. When you stop, you get what came out of it in a few sentences, what was decided, and who does what by when.
 
 <p align="center">
   <picture>
@@ -140,7 +140,10 @@ You choose where speech becomes text. **On your computer** it is free, private, 
 ## Privacy
 
 <p align="center">
-  <img src="docs/pictures/pocket.webp" width="100%" alt="Nobody else has to hear it. The figure slips the glowing Moon into the inner pocket of its coat." />
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/local.png" />
+    <img src="docs/pictures/local.webp" width="100%" alt="The laptop is closed, and only a thin line of light is left. It can all stay on your computer." />
+  </picture>
 </p>
 
 - Sound and text go to the services you chose, and to nobody else. There is no telemetry.
