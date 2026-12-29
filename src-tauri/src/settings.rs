@@ -420,14 +420,42 @@ pub struct AudioSettings {
     pub sound_volume: f32,
     pub max_seconds: u32,
     pub trim_silence: bool,
-    /// Pause playing music/videos (MPRIS) while recording, resume afterwards.
-    pub pause_media: bool,
+    /// What happens to music and videos while somebody dictates.
+    pub playing: Playing,
+    /// The user was told that they can be kept out of the text. macOS wants to be asked for that.
+    pub playing_offered: bool,
+    /// Until 0.7 they could only be paused.
+    #[serde(skip_serializing)]
+    pause_media: bool,
 }
 
 impl Default for AudioSettings {
     fn default() -> Self {
-        Self { input_device: String::new(), sounds: true, sound_volume: 0.5, max_seconds: 300, trim_silence: true, pause_media: false }
+        Self {
+            input_device: String::new(),
+            sounds: true,
+            sound_volume: 0.5,
+            max_seconds: 300,
+            trim_silence: true,
+            playing: Playing::default(),
+            playing_offered: false,
+            pause_media: false,
+        }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Playing {
+    /// They play on, and are taken out of the recording.
+    #[default]
+    LeftOut,
+    /// The computer is silent for as long.
+    Muted,
+    /// They stop, and go on afterwards (Linux).
+    Paused,
+    /// Nothing: whatever the microphone hears is written down.
+    Heard,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -512,7 +540,7 @@ fn or_default<'a>(value: &'a str, default: &'a str) -> &'a str {
 }
 
 /// Bumped when settings need migrating; see [`Settings::migrate`].
-pub const SETTINGS_VERSION: u32 = 5;
+pub const SETTINGS_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -589,6 +617,10 @@ impl Settings {
         if self.version < 5 {
             // Nobody's e-mails sound different from one day to the next without their asking for it.
             self.dictation.tones = tones(Tone::Natural, Tone::Natural);
+        }
+        // Only on Linux could they ever be paused.
+        if self.version < 6 && self.audio.pause_media && cfg!(target_os = "linux") {
+            self.audio.playing = Playing::Paused;
         }
         self.version = SETTINGS_VERSION;
         self
@@ -748,6 +780,18 @@ mod tests {
         // Chosen later: kept.
         let m = load(r#"{"version": 3, "providers": {"groq": {"api_key": "k"}}, "meetings": {"keep_audio_days": null}}"#);
         assert_eq!((m.stt.provider.as_str(), m.keep_audio_days), ("openrouter", None));
+    }
+
+    #[test]
+    fn who_had_videos_paused_still_does() {
+        let load = |json: &str| serde_json::from_str::<Settings>(json).unwrap().migrate();
+        let paused = if cfg!(target_os = "linux") { Playing::Paused } else { Playing::LeftOut };
+        assert_eq!(load(r#"{"version": 5, "audio": {"pause_media": true}}"#).audio.playing, paused);
+        assert_eq!(load(r#"{"version": 5, "audio": {"pause_media": false}}"#).audio.playing, Playing::LeftOut);
+        // What was chosen since then counts.
+        let s = load(r#"{"version": 6, "audio": {"pause_media": true, "playing": "muted"}}"#);
+        assert_eq!(s.audio.playing, Playing::Muted);
+        assert!(!serde_json::to_string(&s).unwrap().contains("pause_media"));
     }
 
     #[test]

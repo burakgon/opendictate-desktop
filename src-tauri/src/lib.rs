@@ -26,6 +26,7 @@ mod output;
 mod outside;
 mod overlay;
 mod platform;
+mod playing;
 mod providers;
 #[cfg(target_os = "windows")]
 mod registry;
@@ -224,6 +225,7 @@ pub fn run() {
         }
         let config_dir = app.path().app_config_dir()?;
         let data_dir = app.path().app_data_dir()?;
+        playing::unmute_after_a_crash(&data_dir);
         let settings_path = config_dir.join("settings.json");
         let settings = Settings::load(&settings_path);
         log::info!("settings: {}", settings_path.display());
@@ -448,6 +450,9 @@ pub fn run() {
             }
         }
         RunEvent::Exit => {
+            if let Some(e) = app.try_state::<Arc<Engine>>() {
+                e.close();
+            }
             if let Some(m) = app.try_state::<Arc<Meetings>>() {
                 m.close();
             }

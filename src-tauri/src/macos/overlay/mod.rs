@@ -252,7 +252,7 @@ impl Told {
         let title = Look { font: &with.title, colour: &grey(244, 1.0), line: 18.0, lines: 1, wide: 200.0 };
         // First what stands after the words, to know how much room there is for them.
         let mut does = note.does.as_ref().map(|(label, _)| Button::new(&all, label, false, 0.0, &title, scale));
-        let mut close = matches!(note.does, Some((_, Act::RecordCall))).then(|| Button::new(&all, "Not now", true, 0.0, &title, scale));
+        let mut close = matches!(note.does, Some((_, Act::RecordCall | Act::HearPlaying))).then(|| Button::new(&all, "Not now", true, 0.0, &title, scale));
         let digits = Look { font: &with.digits, colour: &grey(163, 1.0), line: 18.0, lines: 1, wide: 80.0 };
         let secs = (note.mood == Mood::Red).then(|| Line::fixed(&all, "0:00", &digits, scale));
         let buttons = does.as_ref().map_or(0.0, |b| GAP + b.wide) + close.as_ref().map_or(0.0, |b| 4.0 + b.wide);

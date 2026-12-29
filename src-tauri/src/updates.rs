@@ -391,8 +391,8 @@ impl Updates {
             bail!("A meeting is being recorded. Update when it is over: OpenDictate has to start again for it.");
         }
         // Whoever asks for it knows that something they said couldn't be written down. If that happens now, they don't.
-        let kept = engine.can_retry();
-        let fine = || !meetings.recording() && (kept || !engine.can_retry()) && (self.now().asked || self.nobody_minds());
+        let kept = engine.owes_words();
+        let fine = || !meetings.recording() && (kept || !engine.owes_words()) && (self.now().asked || self.nobody_minds());
         self.change(|u| u.step = Step::Installing);
         self.silence().await;
         // Files of programs that run can't be replaced there.
@@ -504,7 +504,7 @@ impl Updates {
         let onboarded = engine.settings.read().onboarded;
         let rested = engine.used().is_none_or(|at| now_ms().abs_diff(at) > REST);
         // A recording that couldn't be written down is only kept until OpenDictate ends.
-        let idle = !engine.busy() && !engine.can_retry() && !meetings.recording() && !meetings.answering() && !meetings.at_work() && !crate::local::at_work();
+        let idle = !engine.busy() && !engine.owes_words() && !meetings.recording() && !meetings.answering() && !meetings.at_work() && !crate::local::at_work();
         // Whoever was asked whether to record a call may still say yes.
         onboarded && rested && idle && !crate::meetings::ask::asked() && !in_sight(&self.app)
     }

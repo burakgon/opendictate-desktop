@@ -4,7 +4,7 @@
 
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
-import { meetings, type Brief, type ChatGpt, type Local, type LocalModel, type Meeting, type Now, type Status, type Update, api, errorText } from "./api";
+import { meetings, type Brief, type ChatGpt, type Hearing, type Local, type LocalModel, type Meeting, type Now, type Status, type Update, api, errorText } from "./api";
 import { Cell, useCell } from "./cell";
 import { introduce } from "./people";
 
@@ -142,6 +142,18 @@ export function useChatGpt(): ChatGpt | null {
 export function useLocal(): Local & { find: (id: string) => LocalModel | undefined } {
   const all = useCell(local, (l) => l);
   return { ...all, find: (id) => all.models.find((m) => m.id === id) };
+}
+
+/** Whether the computer can be heard. That is allowed outside of this window, so it is asked again and again. */
+export function useHearing(): Hearing | null {
+  const [state, setState] = useState<Hearing | null>(null);
+  useEffect(() => {
+    const look = () => meetings.hearing().then((h) => setState(h.system), console.error);
+    look();
+    const id = window.setInterval(look, 3000);
+    return () => window.clearInterval(id);
+  }, []);
+  return state;
 }
 
 /** What there is to know about newer versions. */

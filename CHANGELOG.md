@@ -2,6 +2,14 @@
 
 All notable changes to OpenDictate are documented here.
 
+## [0.8.0] - 2026-12-29
+
+### Dictation
+- Music and videos stay out of your text. If a video plays while you dictate, it plays on, and is left out. The same goes for commands, and for the words you see while you speak.
+- On a Mac you have to allow it once, unless you have already recorded a call. It needs macOS 14.4 or later. On Linux it needs `parec`, from the package pulseaudio-utils or libpulse.
+- If you would rather have silence, your computer can be muted while you speak. You choose on *Home*, under *Hears you*. In a call, or while a meeting is recorded, it is never muted.
+- Meetings are recorded as before: everybody is heard, in the room and on the computer.
+
 ## [0.7.0] - 2026-12-28
 
 ### The window

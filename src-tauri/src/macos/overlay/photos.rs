@@ -197,6 +197,7 @@ fn takes() -> Vec<Take> {
         told("ready", notice("done", "The summary is ready", "Outage, Pro price, support hire, Lisbon", open())),
         told("trouble", notice("error", "The meeting needs you", "The disk is full. Make some room, then open the meeting to go on.", open())),
         told("call", notice("done", "Record this call?", "OpenDictate can take notes.", Some(Act::RecordCall))),
+        told("playing", notice("done", "Keep videos out of your text?", "macOS asks you to allow it.", Some(Act::HearPlaying))),
     ];
     let mut over = take("cancel", vec![(0.0, records(Mode::Dictate, None))], 9.0, &[1.5, 2.2, 3.0]);
     over.mouse = Some((2.0, 9.0, 40.0));

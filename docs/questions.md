@@ -20,6 +20,16 @@ That happens on a Mac, in apps that say where the text is, such as Notes, Safari
 
 From a small speech model on your computer, if there is one. What is typed in the end is written by the model you chose. If you only use an online model, no words are shown, because everything you say would have to be sent and paid for twice. You can switch that on all the same, on *Home* under *Hears you*.
 
+## A video plays while I dictate. Does it end up in my text?
+
+No, it is left out. While you dictate, OpenDictate also listens to what your computer plays, and takes that out of what the microphone hears. Nothing of it is kept or sent. On a Mac you have to allow it once, and it needs macOS 14.4 or later. On Linux it needs `parec`, from the package pulseaudio-utils or libpulse. If the video is as loud as you are, a word of it may still slip through now and then.
+
+If OpenDictate hears nobody but the video, it types nothing. Should it be wrong about that, choose *Retry Last Dictation* in its menu: then everything the microphone heard is written down.
+
+If you would rather have silence, choose *Mute while I speak* on *Home*, under *Hears you*. The computer is muted only while you speak, and never in a call.
+
+Only dictations and commands are treated like that. In a meeting everybody is heard, in the room and on the computer.
+
 ## How does it learn from my corrections?
 
 If you correct a name in a transcript, it is on the page *Words* from then on, and is spelled right everywhere. On a Mac that also works in other apps, if they let OpenDictate read the field you dictated into: it looks at that field for a short while, only at the text it typed itself, and nothing of it leaves your computer. You can switch it off on the page *Words*.

@@ -7,15 +7,16 @@ import { List, Mic, Typing } from "../../components/icons";
 import { Swap } from "../../components/parts";
 import { Button, cx, Keys } from "../../components/ui";
 import { useLight, type What } from "../../light/Light";
-import { api, errorText, useDefaultPrompts, useEvent, type OutputMethod, type PasteShortcut } from "../../lib/api";
+import { api, errorText, useDefaultPrompts, useEvent, type Hearing, type OutputMethod, type PasteShortcut, type Playing } from "../../lib/api";
 import { LANGUAGES } from "../../lib/catalog";
+import { useHearing } from "../../lib/live";
 import { quick } from "../../lib/move";
 import { useNav } from "../../lib/nav";
-import { isLinux, isMac } from "../../lib/platform";
+import { computer, isLinux, isMac } from "../../lib/platform";
 import { failed } from "../../lib/say";
 import { useStore } from "../../lib/store";
 import { shares } from "../settings/Keys";
-import { Instructions, useWorld, type Row } from "../settings/parts";
+import { Instructions, Unfolds, useWorld, type Row } from "../settings/parts";
 import type { Way } from "./parts";
 
 /** The microphones there are. The name of the chosen one is needed before anybody asks for the others. */
@@ -152,6 +153,35 @@ function Tries() {
   );
 }
 
+/** To keep out what is played, OpenDictate has to hear it. What that takes, where it can't yet. */
+const TAKES: Partial<Record<Hearing, [title: string, text: string]>> = {
+  undetermined: ["macOS asks you first", "OpenDictate has to hear what this Mac plays to keep it out."],
+  denied: ["macOS doesn’t allow it yet", "Switch it on under Screen & System Audio Recording."],
+  unsupported: isMac ? ["It needs macOS 14.4 or later", "You can have this Mac muted while you speak instead."] : ["It needs parec", "You find it in the package pulseaudio-utils or libpulse."],
+};
+function HearsPlaying() {
+  const state = useHearing();
+  const takes = state && TAKES[state];
+  // It goes away as it was, once it is allowed.
+  const last = useRef(takes);
+  if (takes) last.current = takes;
+  const [title, text] = takes || last.current || ["", ""];
+  return (
+    <Unfolds open={!!takes}>
+      <div className="line-of">
+        <span className="says">
+          <b>{title}</b>
+          <span className="p">{text}</span>
+        </span>
+        <div className="does">
+          {state === "undetermined" && <Button onClick={() => api.requestPermission("system_audio").catch(failed)}>Allow…</Button>}
+          {state === "denied" && <Button onClick={() => api.openPrivacySettings("system_audio").catch(failed)}>Open System Settings</Button>}
+        </div>
+      </div>
+    </Unfolds>
+  );
+}
+
 /** The key is chosen on the keyboard, in the settings: one key does two things. */
 export function Starts({ of }: { of: "dictate" | "commands" }) {
   const { settings: s, os } = useWorld();
@@ -259,12 +289,32 @@ export const Dictate: Way = {
               turn: ({ update }, v) => update((s) => void (s.audio.trim_silence = v)),
               words: "trim silence pauses",
             },
-            pause: {
-              name: "Pause music and videos",
-              when: () => isLinux,
-              on: ({ settings: s }) => s.audio.pause_media,
-              turn: ({ update }, v) => update((s) => void (s.audio.pause_media = v)),
-              words: "media player mpris",
+            playing: {
+              name: "Music and videos",
+              title: "Music and videos while I speak",
+              why: ({ settings: s }) =>
+                ({
+                  left_out: `They play on, and only your words are typed. What this ${computer} plays is compared with what your microphone hears, and isn’t kept.`,
+                  muted: `This ${computer} is silent while you speak. In a call, or while a meeting is recorded, it isn’t.`,
+                  paused: "They go on as soon as you are done.",
+                  heard: "If your microphone hears them, their words may be typed with yours.",
+                })[s.audio.playing],
+              control: ({ settings: s, update }) => (
+                <Pick<Playing>
+                  label="Music and videos"
+                  value={s.audio.playing}
+                  set={(v) => update((s) => void (s.audio.playing = v))}
+                  options={[
+                    { value: "left_out", name: "Keep out of the text", hint: "They play on" },
+                    { value: "muted", name: "Mute while I speak" },
+                    ...(isLinux ? [{ value: "paused" as const, name: "Pause while I speak" }] : []),
+                    { value: "heard", name: "Do nothing", hint: "Their words may be typed, too" },
+                  ]}
+                />
+              ),
+              below: ({ settings: s }) => s.audio.playing === "left_out" && <HearsPlaying />,
+              words: "background noise sound speakers youtube spotify film podcast pause mute media player mpris",
+              options: ["Keep out of the text", "Mute while I speak"],
             },
           },
         },

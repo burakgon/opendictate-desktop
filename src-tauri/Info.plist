@@ -4,9 +4,9 @@
 <dict>
   <key>NSMicrophoneUsageDescription</key>
   <string>OpenDictate listens while you dictate or record a meeting, and turns what is said into text.</string>
-  <!-- Asked for the first time a call is recorded (macOS 14.4 and later). -->
+  <!-- Asked for the first time a call is recorded, or music and videos are to stay out of a dictation (macOS 14.4 and later). -->
   <key>NSAudioCaptureUsageDescription</key>
-  <string>When you record a call, OpenDictate also listens to what your Mac plays, so that everyone in the call is written down.</string>
+  <string>OpenDictate listens to what your Mac plays, so that everyone in a call you record is written down, and so that music and videos stay out of what you dictate.</string>
   <!-- The icon with light, dark and tinted versions in Assets.car, for macOS 26 and later. -->
   <key>CFBundleIconName</key>
   <string>OpenDictate</string>

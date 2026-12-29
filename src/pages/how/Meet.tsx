@@ -1,11 +1,11 @@
 // A meeting: it is recorded, written down and summed up, and it is kept.
 
-import { useEffect, useState } from "react";
 import { Pairs, Pick } from "../../components/controls";
 import { Days, Folder, Note } from "../../components/icons";
 import { Area, Button, Notice, Text } from "../../components/ui";
-import { api, meetings } from "../../lib/api";
+import { api } from "../../lib/api";
 import { LANGUAGES } from "../../lib/catalog";
+import { useHearing } from "../../lib/live";
 import { computer, isLinux, isMac } from "../../lib/platform";
 import { failed } from "../../lib/say";
 import { useTemplates } from "../../lib/store";
@@ -15,13 +15,7 @@ import type { Way } from "./parts";
 
 /** Whether calls can be heard on this computer. */
 export function Hearing() {
-  const [state, setState] = useState<string | null>(null);
-  useEffect(() => {
-    const look = () => meetings.hearing().then((h) => setState(h.system), console.error);
-    look();
-    const id = window.setInterval(look, 3000);
-    return () => window.clearInterval(id);
-  }, []);
+  const state = useHearing();
   if (state === "denied")
     return (
       <Notice title="OpenDictate may not hear what this Mac plays" action={<Button onClick={() => api.openPrivacySettings("system_audio").catch(failed)}>Open System Settings</Button>}>

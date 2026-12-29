@@ -81,11 +81,11 @@ pub fn environment() -> Environment {
     }
 }
 
-/// Asks for a macOS privacy permission (`accessibility` or `microphone`): shows the system prompt
-/// the first time, and opens the matching System Settings pane once the user has answered.
+/// Asks for a macOS privacy permission (`accessibility`, `microphone` or `system_audio`): shows the system
+/// prompt the first time, and opens the matching System Settings pane once the user has answered.
 #[cfg(target_os = "macos")]
 pub fn request_permission(kind: &str) -> anyhow::Result<()> {
-    use crate::macos::permissions;
+    use crate::macos::{permissions, system_audio};
     match kind {
         "accessibility" => {
             if !permissions::accessibility_trusted() {
@@ -102,6 +102,14 @@ pub fn request_permission(kind: &str) -> anyhow::Result<()> {
             }
             "granted" => Ok(()),
             _ => permissions::open_privacy_pane("microphone"),
+        },
+        "system_audio" => match system_audio::permission() {
+            "undetermined" => {
+                system_audio::request_permission(|_| ());
+                Ok(())
+            }
+            "denied" => permissions::open_privacy_pane("system_audio"),
+            _ => Ok(()),
         },
         other => anyhow::bail!("unknown permission '{other}'"),
     }

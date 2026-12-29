@@ -63,14 +63,29 @@ impl Track {
 #[derive(Default)]
 struct Inbox {
     samples: Mutex<Vec<f32>>,
+    /// When the last of them was heard. Whoever wants both keeps `samples` locked meanwhile.
+    heard: Mutex<Option<Instant>>,
     rate: AtomicU32,
     failed: AtomicBool,
+    /// It matters to the hundredth of a second when something was played. In a meeting it doesn't.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    prompt: bool,
 }
 
 impl Inbox {
+    /// For a source that doesn't tell when it heard something: just now.
     fn deliver(self: &Arc<Self>) -> impl FnMut(&[f32]) + Send + 'static {
+        let mut deliver = self.deliver_from();
+        move |mono| deliver(mono, Instant::now())
+    }
+
+    fn deliver_from(self: &Arc<Self>) -> impl FnMut(&[f32], Instant) + Send + 'static {
         let inbox = self.clone();
-        move |mono| inbox.samples.lock().extend_from_slice(mono)
+        move |mono, heard| {
+            let mut samples = inbox.samples.lock();
+            samples.extend_from_slice(mono);
+            *inbox.heard.lock() = Some(heard);
+        }
     }
 }
 
@@ -134,7 +149,7 @@ fn sink_in(info: &str) -> Option<String> {
 
 /// The same, looked up every few seconds.
 #[cfg(target_os = "linux")]
-fn default_sink() -> String {
+pub fn default_sink() -> String {
     static LAST: Mutex<Option<(Instant, String)>> = Mutex::new(None);
     let mut last = LAST.lock();
     if let Some((_, sink)) = last.as_ref().filter(|(when, _)| when.elapsed() < Duration::from_secs(4)) {
@@ -152,9 +167,10 @@ fn monitor(inbox: &Arc<Inbox>) -> Result<Source> {
     // By its name: a recording doesn't follow when another output becomes the default.
     let sink = default_sink();
     let source = if sink.is_empty() { "@DEFAULT_MONITOR@".to_string() } else { format!("{sink}.monitor") };
+    let (name, latency, bytes) = if inbox.prompt { ("Dictation", 20, 640) } else { ("Meeting", 60, 3200) };
     let mut child = crate::outside::command("parec")
-        .args(["-d", &source, "--raw", "--format=s16le", "--rate=16000", "--channels=1", "--latency-msec=60"])
-        .args(["--client-name=OpenDictate", "--stream-name=Meeting"])
+        .args(["-d", &source, "--raw", "--format=s16le", "--rate=16000", "--channels=1", &format!("--latency-msec={latency}")])
+        .args(["--client-name=OpenDictate", &format!("--stream-name={name}")])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -164,7 +180,7 @@ fn monitor(inbox: &Arc<Inbox>) -> Result<Source> {
     inbox.rate.store(RATE as u32, Ordering::Relaxed);
     let (failed, mut deliver) = (inbox.clone(), inbox.deliver());
     thread::spawn(move || {
-        let mut buf = [0u8; 3200];
+        let mut buf = vec![0u8; bytes];
         while out.read_exact(&mut buf).is_ok() {
             let mono: Vec<f32> = buf.chunks_exact(2).map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32_768.0).collect();
             deliver(&mono);
@@ -216,7 +232,7 @@ fn open(track: Track, microphone: &str, inbox: &Arc<Inbox>, elapsed: f64) -> Res
             }
             #[cfg(target_os = "macos")]
             {
-                let tap = crate::macos::system_audio::Tap::start(inbox.deliver())?;
+                let tap = crate::macos::system_audio::Tap::start(inbox.deliver_from())?;
                 inbox.rate.store(tap.rate, Ordering::Relaxed);
                 Ok(Source::Tap(tap))
             }
@@ -261,6 +277,34 @@ fn device_now(track: Track, microphone: &str) -> String {
         Track::System => crate::macos::system_audio::output_device(),
         #[cfg(target_os = "windows")]
         Track::System => cpal::default_host().default_output_device().and_then(|d| d.name().ok()).unwrap_or_default(),
+    }
+}
+
+/// Hears what the computer plays, for somebody who isn't recording a meeting. Dropping it ends that.
+pub struct Ears {
+    _source: Source,
+    inbox: Arc<Inbox>,
+    device: String,
+}
+
+impl Ears {
+    /// `elapsed`: how many seconds of a test have been played already.
+    pub fn open(elapsed: f64) -> Result<Self> {
+        let inbox = Arc::new(Inbox { prompt: true, ..Default::default() });
+        let device = device_now(Track::System, "");
+        Ok(Self { _source: open(Track::System, "", &inbox, elapsed)?, inbox, device })
+    }
+
+    /// What has come since the last time, how many samples of it make a second, and when the last of them was played.
+    pub fn take(&self) -> Option<(Vec<f32>, u32, Instant)> {
+        let mut samples = self.inbox.samples.lock();
+        let heard = (*self.inbox.heard.lock())?;
+        (!samples.is_empty()).then(|| (std::mem::take(&mut *samples), self.inbox.rate.load(Ordering::Relaxed), heard))
+    }
+
+    /// It has stopped working, or the sound comes out of something else now.
+    pub fn stale(&self) -> bool {
+        self.inbox.failed.load(Ordering::Relaxed) || device_now(Track::System, "") != self.device
     }
 }
 

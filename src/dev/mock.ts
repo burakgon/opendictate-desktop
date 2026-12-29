@@ -283,11 +283,13 @@ let settings: Settings = {
     folder: "",
     remind: true,
   },
-  audio: { input_device: "", sounds: true, sound_volume: 0.5, max_seconds: 300, trim_silence: true, pause_media: false },
+  audio: { input_device: "", sounds: true, sound_volume: 0.5, max_seconds: 300, trim_silence: true, playing: "left_out", playing_offered: true },
   output: { method: "paste", paste_shortcut: "auto", restore_clipboard: true },
   general: { show_overlay: true, overlay_position: "bottom", show_tray_icon: true, history_enabled: true, history_limit: 500, start_hidden: false, theme: "system", check_updates: true },
 };
 const first = structuredClone(settings);
+/** Whether the computer can be heard: `?hears=undetermined`. */
+let hears = query.get("hears") ?? (scene === "trouble" ? "denied" : "granted");
 if (scene === "nobody") settings.dictation.polish_model = settings.command.llm = settings.meetings.llm = { provider: "", model: "" };
 
 let chatgpt: ChatGpt = {
@@ -873,7 +875,7 @@ const commands: Record<string, (a: any) => unknown> = {
   input_devices: () => [{ id: "MacBook Microphone", label: "MacBook Microphone" }, { id: "USB Audio", label: "USB Audio" }],
   system_status: () => system,
   // In the app the user allows it in the system's settings.
-  request_permission: (a) => void window.setTimeout(() => Object.assign(system.environment, a.kind === "accessibility" ? { accessibility: true } : { microphone: "granted" }), 700),
+  request_permission: (a) => void window.setTimeout(() => (a.kind === "system_audio" ? (hears = "granted") : Object.assign(system.environment, a.kind === "accessibility" ? { accessibility: true } : { microphone: "granted" })), 700),
   history_list: () => history,
   history_delete: (a) => {
     took = history.find((h) => h.id === a.id) ?? null;
@@ -1105,7 +1107,7 @@ const commands: Record<string, (a: any) => unknown> = {
   meeting_delete_sound: (a) => ((find(a.id).sound = false), changed(a.id)),
   meeting_sound_path: () => null,
   meeting_sound: (a) => silence(find(a.id).secs),
-  meeting_hearing: () => ({ system: scene === "trouble" ? "denied" : "granted" }),
+  meeting_hearing: () => ({ system: hears }),
   "plugin:window|is_maximized": () => false,
   at_login: () => true,
 };
